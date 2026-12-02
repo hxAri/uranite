@@ -1,0 +1,22 @@
+package testing
+
+from uranite.collection import ArrayList
+from uranite.errors import Error, Throwable
+from uranite.iterators import Iterable
+from uranite.io import puts
+from uranite.testing import assertEqualStr, assertTrue
+
+public function main() -> I32:
+    ArrayList<Int> items = [ 1, 2, 3 ]
+    Iterable<Int> iterable = items
+    assertEqualStr( "[1, 2, 3]", iterable.toString(), "Iterable<Int> toString" )
+    puts( iterable )
+    try:
+        raise new Error( "Something wrong!", 1, None )
+    except Throwable as e:
+        assertEqualStr( "Something wrong!", e.getMessage(), "caught Throwable message" )
+        puts( e )
+    finally:
+        puts( "Puqi" )
+    puts( "interface render OK" )
+    return 0
