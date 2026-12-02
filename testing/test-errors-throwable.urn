@@ -13,7 +13,7 @@ public function main() -> I32:
     assertEqualStr( "fatal", err.getMessage(), "Error getMessage" )
     assertEqualStr( "", err.getFile(), "Error getFile" )
     assertEqualI64( 0, err.getLine(), "Error getLine" )
-    assertEqualStr( "fatal", err.toString(), "Error toString" )
+    assertEqualStr( "Traceback (most recent call last):\nuranite.errors.error.Error: 1: fatal", err.toString(), "Error toString" )
     ?Throwable errPrev = err.getPrevious()
     assertTrue( errPrev == None, "Error getPrevious is None" )
     putsln( "Error as Throwable OK" )
