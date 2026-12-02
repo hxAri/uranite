@@ -410,7 +410,12 @@ namespace uranite::compiler {
 			}
 			bool isVisibleIdentifier = moduleDeclaration->access == ast::AccessModifier::Public || exportedIdentifiers.count( declarationIdentifier );
 			if( isVisibleIdentifier == false && moduleDeclaration->access != ast::AccessModifier::Default ) {
-				continue;
+				bool isModuleInternalDependency = moduleDeclaration->kind == ast::Node::Kind::FunctionDeclaration ||
+					moduleDeclaration->kind == ast::Node::Kind::ConstantDeclaration ||
+					moduleDeclaration->kind == ast::Node::Kind::ExternDeclaration;
+				if( isModuleInternalDependency == false ) {
+					continue;
+				}
 			}
 			if( isSelectiveImportOperation && declarationIdentifier.empty() == false && selectivelyImportedIdentifiers.count( declarationIdentifier ) == 0 ) {
 				if( moduleDeclaration->kind != ast::Node::Kind::ConstantDeclaration && moduleDeclaration->kind != ast::Node::Kind::FunctionDeclaration && moduleDeclaration->kind != ast::Node::Kind::ExternDeclaration ) {
@@ -591,6 +596,24 @@ namespace uranite::compiler {
 		for( ast::nodes::ImportDeclarationSharedPointer& importDeclaration : program.imports ) {
 			if( importDeclaration == nullptr ) {
 				continue;
+			}
+			if( importDeclaration->alias.empty() == false ) {
+				if( importDeclaration->alias == semantic::qualname::fields::MetadataName ||
+					importDeclaration->alias == semantic::qualname::fields::MetadataPackage ||
+					importDeclaration->alias == semantic::qualname::fields::MetadataQualified ) {
+					std::string reservedMetadataErrorMessage = fmt::format( "cannot declare \"{}\" because it is a reserved builtin metadata name", importDeclaration->alias );
+					this->diagnostic.error( importDeclaration->source, reservedMetadataErrorMessage );
+				}
+			}
+			for( const ast::nodes::ImportItem& importItem : importDeclaration->importItems ) {
+				if( importItem.alias.empty() == false ) {
+					if( importItem.alias == semantic::qualname::fields::MetadataName ||
+						importItem.alias == semantic::qualname::fields::MetadataPackage ||
+						importItem.alias == semantic::qualname::fields::MetadataQualified ) {
+						std::string reservedMetadataErrorMessage = fmt::format( "cannot declare \"{}\" because it is a reserved builtin metadata name", importItem.alias );
+						this->diagnostic.error( importDeclaration->source, reservedMetadataErrorMessage );
+					}
+				}
 			}
 			std::string resolvedModulePath = this->resolveModulePath( importDeclaration->path );
 			if( resolvedModulePath.empty() ) {
