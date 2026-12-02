@@ -53,6 +53,7 @@ void __uranite_release_traceback_of( int64_t throwableObjectAddress );
 
 void __uranite_push_frame( const char* file, int64_t line, int64_t column, const char* function );
 void __uranite_pop_frame( void );
+void __uranite_set_frame_location( int64_t line, int64_t column );
 
 int64_t __uranite_get_frame_depth( void );
 UraniteStackFrame* __uranite_get_frame_at( int64_t index );
