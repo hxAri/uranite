@@ -276,3 +276,4 @@ exit=$?
 puts ""
 puts "  <<- r > $exit"
 puts ""
+exit $exit
