@@ -21,6 +21,7 @@
 package uranite.errors.throwable
 
 from uranite.memory.droper import Droper
+from uranite.errors.traceback import Traceback
 
 public interface Throwable extends Droper:
     
@@ -94,6 +95,8 @@ public interface Throwable extends Droper:
                 The previous throwable that caused this one, or None.
         """
     
+    public function getTraceback( self ) -> ?Traceback;
+    
     public function toString( self ) -> String:
         
         """
@@ -103,3 +106,34 @@ public interface Throwable extends Droper:
             String:
                 A human-readable string representation, typically the error message.
         """
+
+public function formatter( ?Throwable throwable ) -> String:
+    
+    """
+    Format a borrowed optional throwable and every older cause.
+    
+    Parameters:
+        throwable (Throwable):
+            The borrowed newest throwable in the remaining chain, or None.
+    
+    Returns:
+        String:
+            The newly allocated root-to-newest rendering, or an empty string for None.
+    
+    Complexity:
+        Time: O(n * s), where n is the remaining chain length and s is its rendered size.
+        Space: O(s + n) for the rendered strings and recursive call stack.
+    """
+    
+    if throwable is None:
+        return ""
+    String rendered = formatter( throwable.getPrevious() )
+    if rendered != "":
+        rendered+= "\n\nThe above exception was the direct cause of the following exception:\n\n"
+    rendered+= "Traceback (most recent call last):"
+    ?Traceback capturedTraceback = throwable.getTraceback()
+    if capturedTraceback is not None:
+        Traceback traceback = capturedTraceback as Traceback
+        rendered+= traceback.toString().replace( "\x0a", "\x0a\x20\x20" )
+    rendered+= "\n{}: {}: {}".format( throwable.__qualified__, throwable.getCode(), throwable.getMessage() )
+    return rendered
