@@ -83,6 +83,17 @@ namespace uranite::codegen {
 		return spec;
 	}
 	
+	RuntimeFunctionSpec DefaultRuntime::getSetFrameLocationFunction( llvm::LLVMContext& context ) {
+		RuntimeFunctionSpec spec;
+		spec.functionName = "__uranite_set_frame_location";
+		spec.functionSignature = llvm::FunctionType::get(
+			llvm::Type::getVoidTy( context ),
+			{ llvm::Type::getInt64Ty( context ), llvm::Type::getInt64Ty( context ) },
+			false
+		);
+		return spec;
+	}
+	
 	RuntimeFunctionSpec DefaultRuntime::getGetFrameDepthFunction( llvm::LLVMContext& context ) {
 		RuntimeFunctionSpec spec;
 		spec.functionName = "__uranite_get_frame_depth";
