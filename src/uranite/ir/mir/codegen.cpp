@@ -529,9 +529,6 @@ namespace uranite::ir::mir {
 				continue;
 			}
 			semantic::ClassType* classType = static_cast<semantic::ClassType*>( entry.second.get() );
-			if( classType->interfaces.empty() ) {
-				continue;
-			}
 			std::string className = classType->name;
 			std::string classQualified = entry.first;
 			if( this->interfaceTableMap.count( className ) > 0 || this->interfaceTableMap.count( classQualified ) > 0 ) {
@@ -559,167 +556,212 @@ namespace uranite::ir::mir {
 				}
 			}
 			std::vector<std::pair<std::string, llvm::GlobalVariable*>> collectedIttables;
+			std::set<std::string> collectedInterfaceNames;
+			std::function<void( semantic::InterfaceType* )> buildItableForInterface = [&]( semantic::InterfaceType* interfaceType ) {
+				if( interfaceType == nullptr ) {
+					return;
+				}
+				std::string directIfaceName = interfaceType->name;
+				size_t directBracket = directIfaceName.find( '<' );
+				if( directBracket != std::string::npos ) {
+					directIfaceName = directIfaceName.substr( 0, directBracket );
+				}
+				if( collectedInterfaceNames.count( directIfaceName ) > 0 ) {
+					return;
+				}
+					std::vector<std::string> methodNames;
+					if( interfaceType->methodOrder.empty() == false ) {
+						methodNames = interfaceType->methodOrder;
+					}
+					else {
+						for( const semantic::MethodInfo& method : interfaceType->methods ) {
+							methodNames.push_back( method.name );
+						}
+					}
+					if( methodNames.empty() ) {
+						return;
+					}
+					{
+						bool hasToStringInItable = false;
+						for( const std::string& existingMethodName : methodNames ) {
+							if( existingMethodName == semantic::qualname::classes::object::methods::ToString ) {
+								hasToStringInItable = true;
+								break;
+							}
+						}
+						if( hasToStringInItable == false ) {
+							methodNames.insert( methodNames.begin(),
+								semantic::qualname::classes::object::methods::ToString );
+						}
+					}
+					llvm::FunctionType* voidFuncType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
+					llvm::PointerType* funcPtrType = llvm::PointerType::getUnqual( voidFuncType );
+					std::vector<llvm::Constant*> itableEntries;
+					std::string metadataClassName = classType->name;
+					std::string metadataClassPackage = classType->package;
+					std::string metadataClassQualified = classType->qualified.empty() == false ? classType->qualified : classType->name;
+					itableEntries.push_back( llvm::ConstantExpr::getBitCast( this->irBuilder.CreateGlobalStringPtr( metadataClassName, "meta.name", 0, this->llvmModule.get() ), funcPtrType ) );
+					itableEntries.push_back( llvm::ConstantExpr::getBitCast( this->irBuilder.CreateGlobalStringPtr( metadataClassPackage, "meta.pkg", 0, this->llvmModule.get() ), funcPtrType ) );
+					itableEntries.push_back( llvm::ConstantExpr::getBitCast( this->irBuilder.CreateGlobalStringPtr( metadataClassQualified, "meta.qual", 0, this->llvmModule.get() ), funcPtrType ) );
+					for( const std::string& methodName : methodNames ) {
+						llvm::Function* implFunc = nullptr;
+						std::vector<std::string> implLookupClassNames = { classFullQualified, classQualifiedBase, classNameBase };
+						semantic::TypeSharedPointer implWalkBase = classType->baseClass;
+						while( implWalkBase != nullptr && implWalkBase->kind == semantic::Type::Kind::Class ) {
+							semantic::ClassType* implBaseClass = static_cast<semantic::ClassType*>( implWalkBase.get() );
+							std::string implBaseQualified = implBaseClass->qualified.empty() == false ? implBaseClass->qualified : implBaseClass->name;
+							std::string implBaseQualifiedBase = implBaseQualified;
+							size_t implBaseBracket = implBaseQualifiedBase.find( '<' );
+							if( implBaseBracket != std::string::npos ) {
+								implBaseQualifiedBase = implBaseQualifiedBase.substr( 0, implBaseBracket );
+							}
+							std::string implBaseShort = implBaseClass->name;
+							size_t implBaseShortBracket = implBaseShort.find( '<' );
+							if( implBaseShortBracket != std::string::npos ) {
+								implBaseShort = implBaseShort.substr( 0, implBaseShortBracket );
+							}
+							implLookupClassNames.push_back( implBaseQualified );
+							implLookupClassNames.push_back( implBaseQualifiedBase );
+							implLookupClassNames.push_back( implBaseShort );
+							implWalkBase = implBaseClass->baseClass;
+						}
+						for( const std::string& implLookupClassName : implLookupClassNames ) {
+							if( implLookupClassName.empty() ) {
+								continue;
+							}
+							std::string lookupMethodName = implLookupClassName + "." + methodName;
+							if( this->functionResolutionMap.count( lookupMethodName ) > 0 ) {
+								implFunc = this->functionResolutionMap[lookupMethodName];
+								break;
+							}
+						}
+						if( implFunc != nullptr ) {
+							itableEntries.push_back( llvm::ConstantExpr::getBitCast( implFunc, funcPtrType ) );
+						}
+						else {
+							itableEntries.push_back( llvm::ConstantPointerNull::get( funcPtrType ) );
+						}
+					}
+					llvm::ArrayType* itableArrayType = llvm::ArrayType::get( funcPtrType, itableEntries.size() );
+					std::string itableGlobalName = fmt::format( "_MIR_itable_{}_{}", className, interfaceType->name );
+					llvm::GlobalVariable* itableGlobal = new llvm::GlobalVariable(
+						*this->llvmModule, itableArrayType, true,
+						llvm::GlobalValue::InternalLinkage,
+						llvm::ConstantArray::get( itableArrayType, itableEntries ),
+						itableGlobalName
+					);
+					this->interfacesWithDirectItable.insert( directIfaceName );
+					this->interfaceTableMap[classNameBase + ":" + directIfaceName] = itableGlobal;
+					if( interfaceType->qualified.empty() == false ) {
+						std::string directIfaceQualified = interfaceType->qualified;
+						size_t qualBracketPos = directIfaceQualified.find( '<' );
+						if( qualBracketPos != std::string::npos ) {
+							directIfaceQualified = directIfaceQualified.substr( 0, qualBracketPos );
+						}
+						this->interfacesWithDirectItable.insert( directIfaceQualified );
+					}
+					collectedIttables.push_back( { directIfaceName, itableGlobal } );
+					std::vector<semantic::InterfaceType*> parentStack;
+					for( const semantic::TypeSharedPointer& parentIface : interfaceType->parentInterfaces ) {
+						if( parentIface != nullptr && parentIface->kind == semantic::Type::Kind::Interface ) {
+							parentStack.push_back( static_cast<semantic::InterfaceType*>( parentIface.get() ) );
+						}
+					}
+					std::set<std::string> visitedParents;
+					while( parentStack.empty() == false ) {
+						semantic::InterfaceType* parentIface = parentStack.back();
+						parentStack.pop_back();
+						std::string parentName = parentIface->name;
+						size_t parentBracket = parentName.find( '<' );
+						if( parentBracket != std::string::npos ) {
+							parentName = parentName.substr( 0, parentBracket );
+						}
+						if( visitedParents.count( parentName ) > 0 ) {
+							continue;
+						}
+						visitedParents.insert( parentName );
+						collectedIttables.push_back( { parentName, itableGlobal } );
+						for( const semantic::TypeSharedPointer& grandparent : parentIface->parentInterfaces ) {
+							if( grandparent != nullptr && grandparent->kind == semantic::Type::Kind::Interface ) {
+								parentStack.push_back( static_cast<semantic::InterfaceType*>( grandparent.get() ) );
+							}
+						}
+					}
+					std::vector<semantic::InterfaceType*> ancestorStack;
+					for( const semantic::TypeSharedPointer& parentInterface : interfaceType->parentInterfaces ) {
+						if( parentInterface != nullptr && parentInterface->kind == semantic::Type::Kind::Interface ) {
+							ancestorStack.push_back( static_cast<semantic::InterfaceType*>( parentInterface.get() ) );
+						}
+					}
+					std::set<std::string> visitedAncestors;
+					while( ancestorStack.empty() == false ) {
+						semantic::InterfaceType* ancestorIface = ancestorStack.back();
+						ancestorStack.pop_back();
+						std::string ancestorBaseName = ancestorIface->name;
+						size_t ancestorBracket = ancestorBaseName.find( '<' );
+						if( ancestorBracket != std::string::npos ) {
+							ancestorBaseName = ancestorBaseName.substr( 0, ancestorBracket );
+						}
+						if( visitedAncestors.count( ancestorBaseName ) > 0 ) {
+							continue;
+						}
+						visitedAncestors.insert( ancestorBaseName );
+						this->interfacesWithDirectItable.insert( ancestorBaseName );
+						std::string ancestorBaseQualified = ancestorIface->qualified;
+						if( ancestorBaseQualified.empty() == false ) {
+							size_t qualBracket = ancestorBaseQualified.find( '<' );
+							if( qualBracket != std::string::npos ) {
+								ancestorBaseQualified = ancestorBaseQualified.substr( 0, qualBracket );
+							}
+							this->interfacesWithDirectItable.insert( ancestorBaseQualified );
+						}
+						semantic::TypeSharedPointer originalType = this->semanticAnalyzer.types().lookupType( ancestorBaseName );
+						if( originalType != nullptr && originalType->kind == semantic::Type::Kind::Interface ) {
+							semantic::InterfaceType* originalIface = static_cast<semantic::InterfaceType*>( originalType.get() );
+							for( const semantic::TypeSharedPointer& grandparent : originalIface->parentInterfaces ) {
+								if( grandparent != nullptr && grandparent->kind == semantic::Type::Kind::Interface ) {
+									ancestorStack.push_back( static_cast<semantic::InterfaceType*>( grandparent.get() ) );
+								}
+							}
+						}
+					}
+				collectedInterfaceNames.insert( directIfaceName );
+			};
 			for( const semantic::TypeSharedPointer& interfaceRef : classType->interfaces ) {
 				if( interfaceRef == nullptr || interfaceRef->kind != semantic::Type::Kind::Interface ) {
 					continue;
 				}
-				semantic::InterfaceType* interfaceType = static_cast<semantic::InterfaceType*>( interfaceRef.get() );
-				std::vector<std::string> methodNames;
-				if( interfaceType->methodOrder.empty() == false ) {
-					methodNames = interfaceType->methodOrder;
-				}
-				else {
-					for( const semantic::MethodInfo& method : interfaceType->methods ) {
-						methodNames.push_back( method.name );
-					}
-				}
-				if( methodNames.empty() ) {
-					continue;
-				}
-				{
-					bool hasToStringInItable = false;
-					for( const std::string& existingMethodName : methodNames ) {
-						if( existingMethodName == semantic::qualname::classes::object::methods::ToString ) {
-							hasToStringInItable = true;
-							break;
+				buildItableForInterface( static_cast<semantic::InterfaceType*>( interfaceRef.get() ) );
+			}
+			{
+				semantic::TypeSharedPointer walkBase = classType->baseClass;
+				while( walkBase != nullptr && walkBase->kind == semantic::Type::Kind::Class ) {
+					semantic::ClassType* baseClassPtr = static_cast<semantic::ClassType*>( walkBase.get() );
+					for( const semantic::TypeSharedPointer& baseInterfaceRef : baseClassPtr->interfaces ) {
+						if( baseInterfaceRef != nullptr && baseInterfaceRef->kind == semantic::Type::Kind::Interface ) {
+							buildItableForInterface( static_cast<semantic::InterfaceType*>( baseInterfaceRef.get() ) );
 						}
 					}
-					if( hasToStringInItable == false ) {
-						methodNames.insert( methodNames.begin(),
-							semantic::qualname::classes::object::methods::ToString );
-					}
-				}
-				llvm::FunctionType* voidFuncType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
-				llvm::PointerType* funcPtrType = llvm::PointerType::getUnqual( voidFuncType );
-				std::vector<llvm::Constant*> itableEntries;
-				for( const std::string& methodName : methodNames ) {
-					llvm::Function* implFunc = nullptr;
-					if( classFullQualified.empty() == false ) {
-						std::string fullQualifiedMethodName = classFullQualified + "." + methodName;
-						if( this->functionResolutionMap.count( fullQualifiedMethodName ) > 0 ) {
-							implFunc = this->functionResolutionMap[fullQualifiedMethodName];
-						}
-					}
-					if( implFunc == nullptr ) {
-						std::string qualifiedMethodName = classQualifiedBase + "." + methodName;
-						if( this->functionResolutionMap.count( qualifiedMethodName ) > 0 ) {
-							implFunc = this->functionResolutionMap[qualifiedMethodName];
-						}
-					}
-					if( implFunc == nullptr ) {
-						std::string shortMethodName = classNameBase + "." + methodName;
-						if( this->functionResolutionMap.count( shortMethodName ) > 0 ) {
-							implFunc = this->functionResolutionMap[shortMethodName];
-						}
-					}
-					if( implFunc != nullptr ) {
-						itableEntries.push_back( llvm::ConstantExpr::getBitCast( implFunc, funcPtrType ) );
-					}
-					else {
-						itableEntries.push_back( llvm::ConstantPointerNull::get( funcPtrType ) );
-					}
-				}
-				llvm::ArrayType* itableArrayType = llvm::ArrayType::get( funcPtrType, itableEntries.size() );
-				std::string itableGlobalName = fmt::format( "_MIR_itable_{}_{}", className, interfaceType->name );
-				llvm::GlobalVariable* itableGlobal = new llvm::GlobalVariable(
-					*this->llvmModule, itableArrayType, true,
-					llvm::GlobalValue::InternalLinkage,
-					llvm::ConstantArray::get( itableArrayType, itableEntries ),
-					itableGlobalName
-				);
-				std::string directIfaceName = interfaceType->name;
-				size_t directIfaceBracket = directIfaceName.find( '<' );
-				if( directIfaceBracket != std::string::npos ) {
-					directIfaceName = directIfaceName.substr( 0, directIfaceBracket );
-				}
-				this->interfacesWithDirectItable.insert( directIfaceName );
-				this->interfaceTableMap[classNameBase + ":" + directIfaceName] = itableGlobal;
-				if( interfaceType->qualified.empty() == false ) {
-					std::string directIfaceQualified = interfaceType->qualified;
-					size_t qualBracketPos = directIfaceQualified.find( '<' );
-					if( qualBracketPos != std::string::npos ) {
-						directIfaceQualified = directIfaceQualified.substr( 0, qualBracketPos );
-					}
-					this->interfacesWithDirectItable.insert( directIfaceQualified );
-				}
-				collectedIttables.push_back( { directIfaceName, itableGlobal } );
-				std::vector<semantic::InterfaceType*> parentStack;
-				for( const semantic::TypeSharedPointer& parentIface : interfaceType->parentInterfaces ) {
-					if( parentIface != nullptr && parentIface->kind == semantic::Type::Kind::Interface ) {
-						parentStack.push_back( static_cast<semantic::InterfaceType*>( parentIface.get() ) );
-					}
-				}
-				std::set<std::string> visitedParents;
-				while( parentStack.empty() == false ) {
-					semantic::InterfaceType* parentIface = parentStack.back();
-					parentStack.pop_back();
-					std::string parentName = parentIface->name;
-					size_t parentBracket = parentName.find( '<' );
-					if( parentBracket != std::string::npos ) {
-						parentName = parentName.substr( 0, parentBracket );
-					}
-					if( visitedParents.count( parentName ) > 0 ) {
-						continue;
-					}
-					visitedParents.insert( parentName );
-					collectedIttables.push_back( { parentName, itableGlobal } );
-					for( const semantic::TypeSharedPointer& grandparent : parentIface->parentInterfaces ) {
-						if( grandparent != nullptr && grandparent->kind == semantic::Type::Kind::Interface ) {
-							parentStack.push_back( static_cast<semantic::InterfaceType*>( grandparent.get() ) );
-						}
-					}
-				}
-				std::vector<semantic::InterfaceType*> ancestorStack;
-				for( const semantic::TypeSharedPointer& parentInterface : interfaceType->parentInterfaces ) {
-					if( parentInterface != nullptr && parentInterface->kind == semantic::Type::Kind::Interface ) {
-						ancestorStack.push_back( static_cast<semantic::InterfaceType*>( parentInterface.get() ) );
-					}
-				}
-				std::set<std::string> visitedAncestors;
-				while( ancestorStack.empty() == false ) {
-					semantic::InterfaceType* ancestorIface = ancestorStack.back();
-					ancestorStack.pop_back();
-					std::string ancestorBaseName = ancestorIface->name;
-					size_t ancestorBracket = ancestorBaseName.find( '<' );
-					if( ancestorBracket != std::string::npos ) {
-						ancestorBaseName = ancestorBaseName.substr( 0, ancestorBracket );
-					}
-					if( visitedAncestors.count( ancestorBaseName ) > 0 ) {
-						continue;
-					}
-					visitedAncestors.insert( ancestorBaseName );
-					this->interfacesWithDirectItable.insert( ancestorBaseName );
-					std::string ancestorBaseQualified = ancestorIface->qualified;
-					if( ancestorBaseQualified.empty() == false ) {
-						size_t qualBracket = ancestorBaseQualified.find( '<' );
-						if( qualBracket != std::string::npos ) {
-							ancestorBaseQualified = ancestorBaseQualified.substr( 0, qualBracket );
-						}
-						this->interfacesWithDirectItable.insert( ancestorBaseQualified );
-					}
-					semantic::TypeSharedPointer originalType = this->semanticAnalyzer.types().lookupType( ancestorBaseName );
-					if( originalType != nullptr && originalType->kind == semantic::Type::Kind::Interface ) {
-						semantic::InterfaceType* originalIface = static_cast<semantic::InterfaceType*>( originalType.get() );
-						for( const semantic::TypeSharedPointer& grandparent : originalIface->parentInterfaces ) {
-							if( grandparent != nullptr && grandparent->kind == semantic::Type::Kind::Interface ) {
-								ancestorStack.push_back( static_cast<semantic::InterfaceType*>( grandparent.get() ) );
-							}
-						}
-					}
+					walkBase = baseClassPtr->baseClass;
 				}
 			}
-			
-			// Create master vtable: slot 0 = null (class vtable id), slots 1..N = itables
+			// Create master vtable: slots 0..2 = metadata (__name__, __package__, __qualified__), slots 3..N+2 = itables
 			int numGlobalInterfaces = static_cast<int>( this->interfaceGlobalIndex.size() );
 			if( numGlobalInterfaces == 0 ) {
 				numGlobalInterfaces = 1;
 			}
 			llvm::FunctionType* masterVoidType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
 			llvm::PointerType* masterPtrType = llvm::PointerType::getUnqual( masterVoidType );
-			std::vector<llvm::Constant*> masterEntries( numGlobalInterfaces + 1, llvm::ConstantPointerNull::get( masterPtrType ) );
+			std::vector<llvm::Constant*> masterEntries( numGlobalInterfaces + 3, llvm::ConstantPointerNull::get( masterPtrType ) );
+			std::string masterMetadataName = classType->name;
+			std::string masterMetadataPackage = classType->package;
+			std::string masterMetadataQualified = classType->qualified.empty() == false ? classType->qualified : classType->name;
+			masterEntries[0] = llvm::ConstantExpr::getBitCast( this->irBuilder.CreateGlobalStringPtr( masterMetadataName, "meta.name", 0, this->llvmModule.get() ), masterPtrType );
+			masterEntries[1] = llvm::ConstantExpr::getBitCast( this->irBuilder.CreateGlobalStringPtr( masterMetadataPackage, "meta.pkg", 0, this->llvmModule.get() ), masterPtrType );
+			masterEntries[2] = llvm::ConstantExpr::getBitCast( this->irBuilder.CreateGlobalStringPtr( masterMetadataQualified, "meta.qual", 0, this->llvmModule.get() ), masterPtrType );
 			for( const std::pair<std::string, llvm::GlobalVariable*>& itablePair : collectedIttables ) {
 				if( this->interfaceGlobalIndex.count( itablePair.first ) > 0 ) {
-					int slot = this->interfaceGlobalIndex[itablePair.first] + 1;
+					int slot = this->interfaceGlobalIndex[itablePair.first] + 3;
 					if( slot >= 0 && slot < static_cast<int>( masterEntries.size() ) ) {
 						masterEntries[slot] = llvm::ConstantExpr::getBitCast( itablePair.second, masterPtrType );
 					}
@@ -735,11 +777,15 @@ namespace uranite::ir::mir {
 			);
 			this->interfaceTableMap[classQualified] = masterVtable;
 			this->interfaceTableMap[className] = masterVtable;
+			this->classesWithVtable.insert( classQualified );
+			this->classesWithVtable.insert( className );
 			if( classNameBase != className ) {
 				this->interfaceTableMap[classNameBase] = masterVtable;
+				this->classesWithVtable.insert( classNameBase );
 			}
 			if( classQualifiedBase != classQualified ) {
 				this->interfaceTableMap[classQualifiedBase] = masterVtable;
+				this->classesWithVtable.insert( classQualifiedBase );
 			}
 		}
 		this->abstractClassSubclasses.clear();
@@ -1418,6 +1464,19 @@ namespace uranite::ir::mir {
 	
 	void MIRCodegen::generateInstruction( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition ) {
 		switch( instruction.instructionKind ) {
+			case MIRInstructionKind::CallFunction:
+			case MIRInstructionKind::InvokeFunction:
+			case MIRInstructionKind::CallVirtual:
+			case MIRInstructionKind::ConstructObject:
+			case MIRInstructionKind::DestructObject:
+			case MIRInstructionKind::DropValue:
+			case MIRInstructionKind::ThrowException:
+				this->emitUpdateFrameLocation( instruction.sourceLocation );
+				break;
+			default:
+				break;
+		}
+		switch( instruction.instructionKind ) {
 			case MIRInstructionKind::AllocateLocal:
 				this->generateAllocateLocal( instruction, functionDefinition );
 				break;
@@ -1746,6 +1805,10 @@ namespace uranite::ir::mir {
 						this->irBuilder.CreateUnreachable();
 					}
 				}
+				break;
+			}
+			case MIRInstructionKind::LoadMetadataField: {
+				this->generateLoadMetadataField( instruction, functionDefinition );
 				break;
 			}
 			case MIRInstructionKind::CallVirtual:
@@ -2695,6 +2758,55 @@ namespace uranite::ir::mir {
 		this->setVariableValue( instruction.destinationVariable, constValue );
 	}
 	
+	void MIRCodegen::generateLoadMetadataField( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition ) {
+		if( instruction.destinationVariable == INVALID_VARIABLE_IDENTIFIER || 
+			instruction.sourceOperands.empty() ) {
+			return;
+		}
+		MIRVariableIdentifier objectVariable = instruction.sourceOperands[0];
+		llvm::Value* objectPointer = this->loadVariableValue( objectVariable );
+		if( objectPointer == nullptr ) {
+			this->setVariableValue( instruction.destinationVariable, llvm::ConstantPointerNull::get( llvm::PointerType::getUnqual( this->llvmContext ) ) );
+			return;
+		}
+		if( objectPointer->getType()->isPointerTy() == false ) {
+			llvm::AllocaInst* tempAlloca = this->irBuilder.CreateAlloca( objectPointer->getType(), nullptr, "meta.obj" );
+			this->irBuilder.CreateStore( objectPointer, tempAlloca );
+			objectPointer = tempAlloca;
+		}
+		std::string receiverTypeName;
+		if( functionDefinition.variableDescriptorTable.count( objectVariable ) > 0 ) {
+			semantic::TypeSharedPointer receiverType = functionDefinition.variableDescriptorTable[objectVariable].variableType;
+			if( receiverType != nullptr ) {
+				receiverTypeName = receiverType->qualified.empty() == false ? receiverType->qualified : receiverType->name;
+			}
+		}
+		int vtableFieldIndex = this->getVtableFieldIndex( receiverTypeName );
+		llvm::Type* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
+		std::vector<llvm::Type*> vtableWrapperFields = { pointerType };
+		llvm::StructType* vtableWrapperType = llvm::StructType::get( this->llvmContext, vtableWrapperFields );
+		if( vtableFieldIndex < 0 ) {
+			vtableFieldIndex = 0;
+		}
+		llvm::Value* vtableSlotPointer = this->irBuilder.CreateStructGEP( vtableWrapperType, objectPointer, static_cast<unsigned>( vtableFieldIndex ), "meta.vtable.slot" );
+		llvm::Value* masterVTablePointer = this->irBuilder.CreateLoad( pointerType, vtableSlotPointer, "meta.master.vtable" );
+		int metadataSlotIndex = 0;
+		if( instruction.fieldAccessName == semantic::qualname::fields::MetadataPackage ) {
+			metadataSlotIndex = 1;
+		}
+		else if( instruction.fieldAccessName == semantic::qualname::fields::MetadataQualified ) {
+			metadataSlotIndex = 2;
+		}
+		llvm::Value* metadataSlotPointer = this->irBuilder.CreateGEP(
+			pointerType,
+			masterVTablePointer,
+			llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), metadataSlotIndex ),
+			"meta.slot"
+		);
+		llvm::Value* metadataStringPointer = this->irBuilder.CreateLoad( pointerType, metadataSlotPointer, "meta.str" );
+		this->setVariableValue( instruction.destinationVariable, metadataStringPointer );
+	}
+	
 	void MIRCodegen::generateMIRThrowError( const std::string& errorClassName, const std::string& message, const lookup::SourceSharedPointer& source, MIRBlockIdentifier landingPadTarget ) {
 		llvm::StructType* errorStructType = nullptr;
 		std::unordered_map<std::string, llvm::StructType*>::iterator structIterator = this->structTypeCache.find( errorClassName );
@@ -2711,7 +2823,36 @@ namespace uranite::ir::mir {
 			llvm::ConstantInt* sizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), structSize );
 			llvm::Value* rawPointer = this->irBuilder.CreateCall( mallocFunction, { sizeValue }, "err.raw" );
 			llvm::Value* errorPointer = this->irBuilder.CreateBitCast( rawPointer, llvm::PointerType::getUnqual( errorStructType ), "err.obj" );
-			std::string constructorKey = fmt::format( "{}.{}", errorClassName, errorClassName );
+			std::string errorShortTypeName = errorClassName;
+			size_t errorLastDotPosition = errorShortTypeName.rfind( '.' );
+			if( errorLastDotPosition != std::string::npos ) {
+				errorShortTypeName = errorShortTypeName.substr( errorLastDotPosition + 1 );
+			}
+			if( this->classesWithVtable.count( errorClassName ) > 0 || this->classesWithVtable.count( errorShortTypeName ) > 0 ) {
+				std::string errorItableKey = errorClassName;
+				if( this->interfaceTableMap.count( errorItableKey ) == 0 ) {
+					errorItableKey = errorShortTypeName;
+				}
+				llvm::GlobalVariable* errorItableGlobal = nullptr;
+				if( this->interfaceTableMap.count( errorItableKey ) > 0 ) {
+					errorItableGlobal = this->interfaceTableMap[errorItableKey];
+				}
+				else {
+					errorItableGlobal = this->getOrCreateClassTypeId( errorClassName );
+				}
+				if( errorItableGlobal != nullptr ) {
+					int errorVtableFieldIndex = this->getVtableFieldIndex( errorClassName );
+					if( errorVtableFieldIndex < 0 ) {
+						errorVtableFieldIndex = 0;
+					}
+					llvm::Value* errorVtableSlot = this->irBuilder.CreateStructGEP( errorStructType, errorPointer, static_cast<unsigned>( errorVtableFieldIndex ), "err.vtable.slot" );
+					llvm::Value* errorItablePtr = this->irBuilder.CreateBitCast(
+						errorItableGlobal, llvm::PointerType::getUnqual( this->llvmContext ), "err.itable.ptr"
+					);
+					this->irBuilder.CreateStore( errorItablePtr, errorVtableSlot );
+				}
+			}
+			std::string constructorKey = fmt::format( "{}.{}", errorClassName, errorShortTypeName );
 			std::unordered_map<std::string, llvm::Function*>::iterator constructorIterator = this->functionResolutionMap.find( constructorKey );
 			llvm::Function* constructorFunction = nullptr;
 			if( constructorIterator != this->functionResolutionMap.end() ) {
@@ -2719,6 +2860,16 @@ namespace uranite::ir::mir {
 			}
 			if( constructorFunction == nullptr ) {
 				constructorFunction = this->llvmModule->getFunction( constructorKey );
+			}
+			if( constructorFunction == nullptr ) {
+				std::string altConstructorKey = fmt::format( "{}.{}", errorClassName, errorClassName );
+				std::unordered_map<std::string, llvm::Function*>::iterator altConstructorIterator = this->functionResolutionMap.find( altConstructorKey );
+				if( altConstructorIterator != this->functionResolutionMap.end() ) {
+					constructorFunction = altConstructorIterator->second;
+				}
+				if( constructorFunction == nullptr ) {
+					constructorFunction = this->llvmModule->getFunction( altConstructorKey );
+				}
 			}
 			if( constructorFunction != nullptr ) {
 				llvm::Value* messageValue = this->irBuilder.CreateGlobalStringPtr( message, "err.msg" );
@@ -4520,22 +4671,74 @@ namespace uranite::ir::mir {
 									}
 									else if( formatArgType != nullptr &&
 										formatArgType->kind == semantic::Type::Kind::Interface ) {
+										std::string fmtIfaceName = formatArgType->name;
+										{
+											size_t fmtIfaceBracket = fmtIfaceName.find( '<' );
+											if( fmtIfaceBracket != std::string::npos ) {
+												fmtIfaceName = fmtIfaceName.substr( 0, fmtIfaceBracket );
+											}
+										}
+										std::string fmtIfaceQualified = formatArgType->qualified.empty() == false
+											? formatArgType->qualified : formatArgType->name;
+										{
+											size_t fmtIfaceQualifiedBracket = fmtIfaceQualified.find( '<' );
+											if( fmtIfaceQualifiedBracket != std::string::npos ) {
+												fmtIfaceQualified = fmtIfaceQualified.substr( 0, fmtIfaceQualifiedBracket );
+											}
+										}
+										int fmtIfaceGlobalIndex = -1;
+										if( this->interfaceGlobalIndex.count( fmtIfaceName ) > 0 ) {
+											fmtIfaceGlobalIndex = this->interfaceGlobalIndex[fmtIfaceName];
+										}
+										else if( this->interfaceGlobalIndex.count( fmtIfaceQualified ) > 0 ) {
+											fmtIfaceGlobalIndex = this->interfaceGlobalIndex[fmtIfaceQualified];
+										}
+										if( fmtIfaceGlobalIndex < 0 ) {
+											fmtIfaceGlobalIndex = 0;
+										}
+										int fmtToStringSlotIndex = 0;
+										if( this->interfaceMethodOrder.count( fmtIfaceName ) > 0 ) {
+											const std::vector<std::string>& fmtIfaceMethodOrder = this->interfaceMethodOrder[fmtIfaceName];
+											for( size_t fmtToStringScan = 0; fmtToStringScan < fmtIfaceMethodOrder.size(); fmtToStringScan++ ) {
+												if( fmtIfaceMethodOrder[fmtToStringScan] == semantic::qualname::classes::object::methods::ToString ) {
+													fmtToStringSlotIndex = static_cast<int>( fmtToStringScan );
+													break;
+												}
+											}
+										}
+										else if( this->interfaceMethodOrder.count( fmtIfaceQualified ) > 0 ) {
+											const std::vector<std::string>& fmtIfaceMethodOrder = this->interfaceMethodOrder[fmtIfaceQualified];
+											for( size_t fmtToStringScan = 0; fmtToStringScan < fmtIfaceMethodOrder.size(); fmtToStringScan++ ) {
+												if( fmtIfaceMethodOrder[fmtToStringScan] == semantic::qualname::classes::object::methods::ToString ) {
+													fmtToStringSlotIndex = static_cast<int>( fmtToStringScan );
+													break;
+												}
+											}
+										}
 										llvm::Type* vtablePtrType = llvm::PointerType::getUnqual( this->llvmContext );
 										std::vector<llvm::Type*> vtableWrapperFields = { vtablePtrType };
 										llvm::Value* vtableSlotPtr = this->irBuilder.CreateStructGEP(
 											llvm::StructType::get( this->llvmContext, vtableWrapperFields ),
 											argValue, 0, "fmt.iface.vtable.slot"
 										);
-										llvm::Value* vtablePtr = this->irBuilder.CreateLoad(
-											vtablePtrType, vtableSlotPtr, "fmt.iface.vtable.ptr"
+										llvm::Value* masterVtablePtr = this->irBuilder.CreateLoad(
+											vtablePtrType, vtableSlotPtr, "fmt.iface.master.vtable.ptr"
+										);
+										llvm::Value* itableSlotPtr = this->irBuilder.CreateGEP(
+											vtablePtrType, masterVtablePtr,
+											llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), fmtIfaceGlobalIndex + 3 ),
+											"fmt.iface.itable.slot"
+										);
+										llvm::Value* itablePtr = this->irBuilder.CreateLoad(
+											vtablePtrType, itableSlotPtr, "fmt.iface.itable.ptr"
 										);
 										llvm::FunctionType* toStringVoidType = llvm::FunctionType::get(
 											llvm::Type::getVoidTy( this->llvmContext ), false
 										);
 										llvm::PointerType* toStringFuncPtrType = llvm::PointerType::getUnqual( toStringVoidType );
 										llvm::Value* toStringSlotPtr = this->irBuilder.CreateGEP(
-											toStringFuncPtrType, vtablePtr,
-											llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), 0 ),
+											toStringFuncPtrType, itablePtr,
+											llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), static_cast<uint64_t>( fmtToStringSlotIndex + 3 ) ),
 											"fmt.iface.tostr.slot"
 										);
 										llvm::Value* toStringFuncPtr = this->irBuilder.CreateLoad(
@@ -6088,7 +6291,7 @@ namespace uranite::ir::mir {
 					}
 					llvm::Value* itableSlotPtr = this->irBuilder.CreateGEP(
 						vtablePtrType, masterVtablePtr,
-						llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), ifaceGlobalIndex + 1 ),
+						llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), ifaceGlobalIndex + 3 ),
 						"itable.slot.ptr"
 					);
 					llvm::Value* vtablePtr = this->irBuilder.CreateLoad( vtablePtrType, itableSlotPtr, "vtable.ptr" );
@@ -6096,7 +6299,7 @@ namespace uranite::ir::mir {
 					llvm::PointerType* funcPtrType = llvm::PointerType::getUnqual( voidFuncType );
 					llvm::Value* funcSlotPtr = this->irBuilder.CreateGEP(
 						funcPtrType, vtablePtr,
-						llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), methodSlotIndex ),
+						llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), methodSlotIndex + 3 ),
 						"vfunc.slot.ptr"
 					);
 					llvm::Value* funcPtr = this->irBuilder.CreateLoad( funcPtrType, funcSlotPtr, "vfunc.ptr" );
@@ -6943,22 +7146,74 @@ namespace uranite::ir::mir {
 											}
 										}
 										else if( variadicArgSemaType->kind == semantic::Type::Kind::Interface ) {
+											std::string ifaceLookupName = variadicArgSemaType->name;
+											{
+												size_t ifaceBracket = ifaceLookupName.find( '<' );
+												if( ifaceBracket != std::string::npos ) {
+													ifaceLookupName = ifaceLookupName.substr( 0, ifaceBracket );
+												}
+											}
+											std::string ifaceLookupQualified = variadicArgSemaType->qualified.empty() == false
+												? variadicArgSemaType->qualified : variadicArgSemaType->name;
+											{
+												size_t ifaceQualifiedBracket = ifaceLookupQualified.find( '<' );
+												if( ifaceQualifiedBracket != std::string::npos ) {
+													ifaceLookupQualified = ifaceLookupQualified.substr( 0, ifaceQualifiedBracket );
+												}
+											}
+											int ifaceGlobalIndex = -1;
+											if( this->interfaceGlobalIndex.count( ifaceLookupName ) > 0 ) {
+												ifaceGlobalIndex = this->interfaceGlobalIndex[ifaceLookupName];
+											}
+											else if( this->interfaceGlobalIndex.count( ifaceLookupQualified ) > 0 ) {
+												ifaceGlobalIndex = this->interfaceGlobalIndex[ifaceLookupQualified];
+											}
+											if( ifaceGlobalIndex < 0 ) {
+												ifaceGlobalIndex = 0;
+											}
+											int toStringSlotIndex = 0;
+											if( this->interfaceMethodOrder.count( ifaceLookupName ) > 0 ) {
+												const std::vector<std::string>& ifaceMethodOrder = this->interfaceMethodOrder[ifaceLookupName];
+												for( size_t toStringScan = 0; toStringScan < ifaceMethodOrder.size(); toStringScan++ ) {
+													if( ifaceMethodOrder[toStringScan] == semantic::qualname::classes::object::methods::ToString ) {
+														toStringSlotIndex = static_cast<int>( toStringScan );
+														break;
+													}
+												}
+											}
+											else if( this->interfaceMethodOrder.count( ifaceLookupQualified ) > 0 ) {
+												const std::vector<std::string>& ifaceMethodOrder = this->interfaceMethodOrder[ifaceLookupQualified];
+												for( size_t toStringScan = 0; toStringScan < ifaceMethodOrder.size(); toStringScan++ ) {
+													if( ifaceMethodOrder[toStringScan] == semantic::qualname::classes::object::methods::ToString ) {
+														toStringSlotIndex = static_cast<int>( toStringScan );
+														break;
+													}
+												}
+											}
 											llvm::Type* vtablePtrType = llvm::PointerType::getUnqual( this->llvmContext );
 											std::vector<llvm::Type*> vtableWrapperFields = { vtablePtrType };
 											llvm::Value* vtableSlotPtr = this->irBuilder.CreateStructGEP(
 												llvm::StructType::get( this->llvmContext, vtableWrapperFields ),
 												argValue, 0, "varg.iface.vtable.slot"
 											);
-											llvm::Value* vtablePtr = this->irBuilder.CreateLoad(
-												vtablePtrType, vtableSlotPtr, "varg.iface.vtable.ptr"
+											llvm::Value* masterVtablePtr = this->irBuilder.CreateLoad(
+												vtablePtrType, vtableSlotPtr, "varg.iface.master.vtable.ptr"
+											);
+											llvm::Value* itableSlotPtr = this->irBuilder.CreateGEP(
+												vtablePtrType, masterVtablePtr,
+												llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), ifaceGlobalIndex + 3 ),
+												"varg.iface.itable.slot"
+											);
+											llvm::Value* itablePtr = this->irBuilder.CreateLoad(
+												vtablePtrType, itableSlotPtr, "varg.iface.itable.ptr"
 											);
 											llvm::FunctionType* toStringVoidType = llvm::FunctionType::get(
 												llvm::Type::getVoidTy( this->llvmContext ), false
 											);
 											llvm::PointerType* toStringFuncPtrType = llvm::PointerType::getUnqual( toStringVoidType );
 											llvm::Value* toStringSlotPtr = this->irBuilder.CreateGEP(
-												toStringFuncPtrType, vtablePtr,
-												llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), 0 ),
+												toStringFuncPtrType, itablePtr,
+												llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), static_cast<uint64_t>( toStringSlotIndex + 3 ) ),
 												"varg.iface.tostr.slot"
 											);
 											llvm::Value* toStringFuncPtr = this->irBuilder.CreateLoad(
@@ -10262,6 +10517,19 @@ namespace uranite::ir::mir {
 		return function;
 	}
 	
+	llvm::Function* MIRCodegen::getOrCreateSetFrameLocation() {
+		codegen::RuntimeFunctionSpec spec = this->runtimeInterface_->getSetFrameLocationFunction( this->llvmContext );
+		llvm::Function* function = this->llvmModule->getFunction( spec.functionName );
+		if( function != nullptr && function->getFunctionType() != spec.functionSignature ) {
+			function->eraseFromParent();
+			function = nullptr;
+		}
+		if( function == nullptr ) {
+			function = llvm::Function::Create( spec.functionSignature, spec.linkageType, spec.functionName, this->llvmModule.get() );
+		}
+		return function;
+	}
+	
 	llvm::Function* MIRCodegen::getOrCreateGetFrameDepth() {
 		codegen::RuntimeFunctionSpec spec = this->runtimeInterface_->getGetFrameDepthFunction( this->llvmContext );
 		llvm::Function* function = this->llvmModule->getFunction( spec.functionName );
@@ -10422,6 +10690,19 @@ namespace uranite::ir::mir {
 		llvm::Value* colVal = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), column );
 		llvm::Value* funcStr = this->irBuilder.CreateGlobalStringPtr( functionName, "frame.func" );
 		this->irBuilder.CreateCall( pushFrame, { fileStr, lineVal, colVal, funcStr } );
+	}
+	
+	void MIRCodegen::emitUpdateFrameLocation( const lookup::SourceSharedPointer& sourceLocation ) {
+		if( sourceLocation == nullptr || 
+			sourceLocation->location == nullptr ) {
+			return;
+		}
+		llvm::Function* setFrameLocation = this->getOrCreateSetFrameLocation();
+		llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
+		this->irBuilder.CreateCall( setFrameLocation, {
+			llvm::ConstantInt::get( i64Type, sourceLocation->location->line ),
+			llvm::ConstantInt::get( i64Type, sourceLocation->location->column )
+		});
 	}
 	
 	void MIRCodegen::emitPopFrame() {
