@@ -47,6 +47,14 @@ void __uranite_pop_frame( void ) {
     }
 }
 
+void __uranite_set_frame_location( int64_t line, int64_t column ) {
+    if( uranite_frame_depth > 0 ) {
+        UraniteStackFrame* frame = &uranite_frame_stack[uranite_frame_depth - 1];
+        frame->line = line;
+        frame->column = column;
+    }
+}
+
 int64_t __uranite_get_frame_depth( void ) {
     return (int64_t)uranite_frame_depth;
 }
