@@ -21,7 +21,7 @@
 package uranite.errors.error
 
 from uranite.errors.runtime import __uranite_release_traceback_of
-from uranite.errors.throwable import Throwable
+from uranite.errors.throwable import formatter, Throwable
 from uranite.errors.traceback.traceback import Traceback
 
 public Readonly class Error implements Throwable:
@@ -101,4 +101,27 @@ public Readonly class Error implements Throwable:
         __uranite_release_traceback_of( addressof self )
 
     public function toString( self ) -> String:
-        return self.message
+
+        """
+        Render this error and its complete causal chain.
+
+        The chain is presented from the oldest cause to this error. Each
+        throwable contributes one traceback and one final summary, separated
+        by a direct-cause explanation. The returned string is newly allocated.
+        
+        Returns:
+            String:
+                The complete human-readable exception chain.
+        
+        Complexity:
+            Time: O(n * s), where n is the chain length and s is the total rendered size.
+            Space: O(s + n) for the rendered strings and recursive call stack.
+        
+        Examples:
+            >>> puts( new Error( "Something wrong", 1, None ) )
+            >>> # Traceback (most recent call last):
+            >>> # Error: 1: Something wrong
+        """
+        
+        return formatter( self )
+
