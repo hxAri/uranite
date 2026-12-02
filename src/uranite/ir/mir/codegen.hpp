@@ -78,6 +78,7 @@ namespace uranite::ir::mir {
 		void generateConstantString( const MIRInstruction& instruction );
 		void generateConstantChar( const MIRInstruction& instruction );
 		void generateConstantNone( const MIRInstruction& instruction );
+		void generateLoadMetadataField( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition );
 		void generateArithmetic( const MIRInstruction& instruction );
 		void generateComparison( const MIRInstruction& instruction );
 		void generateLogical( const MIRInstruction& instruction );
@@ -191,6 +192,7 @@ namespace uranite::ir::mir {
 		bool tryBuiltinDescriptor( const std::string& typeName, const std::string& methodName, const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition );
 		llvm::Function* getOrCreatePushFrame();
 		llvm::Function* getOrCreatePopFrame();
+		llvm::Function* getOrCreateSetFrameLocation();
 		llvm::Function* getOrCreateGetFrameDepth();
 		llvm::Function* getOrCreateGetFrameAt();
 		llvm::Function* getOrCreateBuildTraceback();
@@ -204,6 +206,7 @@ namespace uranite::ir::mir {
 		int64_t resolveDroperItableSlot( const semantic::TypeSharedPointer& interfaceType );
 		llvm::GlobalVariable* getOrCreateDroperGlobal( const std::string& globalName, llvm::Type* type, llvm::Constant* initialValue );
 		void emitPushFrame( const std::string& file, int64_t line, int64_t column, const std::string& functionName );
+		void emitUpdateFrameLocation( const lookup::SourceSharedPointer& sourceLocation );
 		void emitPopFrame();
 		
 		semantic::Analyzer& semanticAnalyzer;
