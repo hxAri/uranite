@@ -1,6 +1,18 @@
 # Changelog
 
-## v1.3.0-2026.11 2026-11-263
+## v1.3.0-2026.12 2026-12-02
+
+**Added**
+- Builtin entity metadata fields `__name__`, `__package__`, and `__qualified__` - reserved in user declarations (types, functions, methods, fields, properties, constants, enum variants, import aliases) and rejected on assignment as read-only; static receivers (direct entities/modules/types/generic instantiations/aliases, non-polymorphic `final` class/struct/enum/primitive instances, `self` in non-polymorphic contexts, and `parent`) fold to compile-time `HIRStringLiteral`/`ConstantString` with zero runtime overhead, while polymorphic `interface` and `non-final` class receivers (including polymorphic `self`) resolve dynamically through master vtable/itable metadata slots (`MIRInstructionKind::LoadMetadataField`) with no per-instance heap overhead, preserving side-effecting receiver evaluation
+
+**Changed**
+
+**Fixed**
+- Runtime-thrown error objects (`1/0`, etc.) segfaulting on interface dispatch and dynamic metadata access - `MIRCodegen::generateMIRThrowError` now initializes the object's master vtable slot and looks up constructors by both `Qualified.ShortName` and `Qualified.Qualified`, so caught runtime errors have correct vtable/message/code fields and support `Throwable`/interface method calls and `__qualified__`/metadata reads
+- Error-hierarchy subclasses missing vtable slots and interface itables - MIR lowering no longer suppresses `hasVirtualTable` for classes in the error hierarchy, and MIR codegen builds master vtables for classes that inherit interfaces without redeclaring them; master vtables are registered in `classesWithVtable` so `ConstructObject` initializes them
+- Inherited interface method implementations emitting null itable slots - itable construction now walks the base-class chain when resolving method implementations, preventing null-function dispatch (and opt-folded `call *0x38` UB) for subclasses like `ZeroDivisionError` implementing `Throwable` methods defined on `Error`
+
+## v1.3.0-2026.11 2026-11-24
 
 **Added**
 - SIGINT signal handling via pure Uranite stdlib (`stdlibs/os/signal.urn`) - registers SIGINT handler using raw `rt_sigaction` syscall that raises `KeyboardInterruptError` through the standard exception mechanism; signal restorer allocated as raw machine code in mmap'd executable memory (rt_sigreturn trampoline) instead of a Uranite function, allowing libunwind to recognize the signal frame and unwind through it for exception propagation into try/except blocks
@@ -117,7 +129,9 @@
 - Member access and method call expressions now preserve the member identifier source span and the resolved member symbol, allowing AST consumers to inspect the exact member location and definition
 - Chained postfix member access and method calls on call-expression results (such as `getUser().name` and `getUser().getName()`) now parse and resolve correctly
 - Semantic analyzer completion hooks now collect member completions for `obj.`, `self.`, and `parent.` member access and provide scope completions inside generic type arguments; multi-line `defer:` block bodies now resolve identifiers the same as single-line defer statements
-
+- Interface-typed vararg arguments to `puts` (and other `Object`-typed variadic calls) and `String.format` arguments no longer segfault: `toString` is now dispatched through the master vtable -> per-interface itable using the correct interface global index, instead of calling the null class-id slot (which only worked when an interface happened to declare no `toString` of its own); caught exception bindings typed as `Throwable` (or any interface) can now be passed directly to `puts`
+- `Error.toString()` now renders chained exceptions from the oldest cause to the newest error, with one traceback and one summary per throwable plus direct-cause separators; the current error is no longer duplicated and newer causes are no longer printed before older ones
+- Exception traceback frames now report actual call and raise sites instead of function declaration lines - MIR updates the active runtime frame location before calls, construction/destruction, drop operations, and raises, so nested cause tracebacks identify the precise source lines that transferred control
 
 ## v1.2.0-2026.8 2026-08-08
 
