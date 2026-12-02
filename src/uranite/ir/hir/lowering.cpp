@@ -1122,6 +1122,18 @@ namespace uranite::ir::hir {
 			}
 			case ast::Node::Kind::MemberAccessExpression: {
 				ast::nodes::MemberAccessExpression& memberAccess = static_cast<ast::nodes::MemberAccessExpression&>( *expression );
+				if( memberAccess.builtinMetadataValue.has_value() ) {
+					if( memberAccess.object->kind != ast::Node::Kind::SelfExpression &&
+						memberAccess.object->kind != ast::Node::Kind::ParentExpression &&
+						memberAccess.object->kind != ast::Node::Kind::IdentifierExpression ) {
+						this->lowerExpression( memberAccess.object );
+					}
+					semantic::TypeSharedPointer stringType = this->semanticAnalyzer.types().lookupType( semantic::qualname::classes::string::Name );
+					if( stringType == nullptr ) {
+						stringType = this->semanticAnalyzer.types().getString();
+					}
+					return std::make_shared<HIRStringLiteral>( *memberAccess.builtinMetadataValue, stringType, expression->source );
+				}
 				HIRNodeSharedPointer objectExpression = this->lowerExpression( memberAccess.object );
 				bool isPropertyAccess = false;
 				semantic::TypeSharedPointer objectType = memberAccess.object->semanticType;
