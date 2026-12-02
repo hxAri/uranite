@@ -177,6 +177,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::ConstructObject:      return "construct";
 			case MIRInstructionKind::DestructObject:       return "destruct";
 			case MIRInstructionKind::LoadVirtualTable:     return "load.vtable";
+			case MIRInstructionKind::LoadMetadataField:    return "load.meta";
 			case MIRInstructionKind::ConstantInteger:      return "const.i";
 			case MIRInstructionKind::ConstantFloat:        return "const.f";
 			case MIRInstructionKind::ConstantBoolean:      return "const.b";
