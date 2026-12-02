@@ -26,6 +26,7 @@ namespace uranite::codegen {
 			
 			RuntimeFunctionSpec getPushFrameFunction( llvm::LLVMContext& context ) override;
 			RuntimeFunctionSpec getPopFrameFunction( llvm::LLVMContext& context ) override;
+			RuntimeFunctionSpec getSetFrameLocationFunction( llvm::LLVMContext& context ) override;
 			RuntimeFunctionSpec getGetFrameDepthFunction( llvm::LLVMContext& context ) override;
 			RuntimeFunctionSpec getGetFrameAtFunction( llvm::LLVMContext& context ) override;
 			
