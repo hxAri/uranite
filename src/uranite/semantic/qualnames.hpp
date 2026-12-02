@@ -47,6 +47,9 @@ namespace uranite::semantic::qualname {
 		static constexpr const char* FunctionName = "functionName";
 		static constexpr const char* Other = "other";
 		static constexpr const char* Delimiter = "delimiter";
+		static constexpr const char* MetadataName = "__name__";
+		static constexpr const char* MetadataPackage = "__package__";
+		static constexpr const char* MetadataQualified = "__qualified__";
 	};
 	
 	namespace functions {
