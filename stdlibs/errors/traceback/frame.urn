@@ -22,7 +22,6 @@
 
 package uranite.errors.traceback.frame
 
-
 public struct Frame:
 
     """
@@ -63,8 +62,26 @@ public struct Frame:
     public function toString( self ) -> String:
 
         """ Return the file path as the string representation of this frame. """
-
-        return self.file
+        
+        I64 position = 0
+        String marker = ""
+        while position < self.functionName.length():
+            position++
+            marker+= "^"
+        if self.moduleName != "":
+            return "File \"{}\", line {}, in <{}>\n  {}.{}\n  {}".format(
+                self.file,
+                self.line,
+                self.moduleName,
+                self.functionName,
+                marker
+            )
+        return "File \"{}\", line {}, in <module>\n  {}\n  {}".format(
+            self.file,
+            self.line,
+            self.functionName,
+            marker
+        )
 
 export {
     Frame
