@@ -111,6 +111,7 @@ The pipeline is orchestrated by `compiler::Driver` in `src/uranite/compiler/driv
 | `uranite-tests` | GoogleTest suite for compiler internals |
 | `uranite-fmt` | Code formatter with comment preservation and style linting |
 | `uranite-doc` | Documentation generator from `"""..."""` doccomments |
+| `uranite-lsp` | [Language server protocol for editor](https://github.com/uranite-lang/uranite-lsp) |
 | `uranite-pkg` | Package manager with dependency resolution and semantic versioning |
 
 - **HIR** (High-Level IR) preserves high-level semantics (loops, match, classes) with resolved types. Desugars elif chains to nested conditionals and unifies all loop forms. Lowers nested function closures with captured variable analysis. 64 node types. Accessible via `--dump-hir`.
