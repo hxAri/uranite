@@ -1,0 +1,56 @@
+package testing
+
+from uranite.io import puts
+from uranite.testing import assertEqualStr
+
+public interface Drawable:
+    public function draw( self ) -> String
+
+public class Shape:
+    public function Shape( self ) -> Void:
+        pass
+
+    public function describe( self ) -> String:
+        return self.__name__
+
+    public function qualified( self ) -> String:
+        return self.__qualified__
+
+public class Circle extends Shape implements Drawable:
+    public function Circle( self ) -> Void:
+        pass
+
+    public function draw( self ) -> String:
+        return "circle"
+
+    public function parentName( self ) -> String:
+        return parent.__name__
+
+public function makeCircle() -> Circle:
+    puts( "makeCircle" )
+    return new Circle()
+
+public function getDrawable() -> Drawable:
+    return new Circle()
+
+public function main() -> I32:
+    assertEqualStr( "Shape", Shape.__name__, "Shape.__name__" )
+    assertEqualStr( "Drawable", Drawable.__name__, "Drawable.__name__" )
+
+    Drawable d = new Circle()
+    assertEqualStr( "Circle", d.__name__, "dynamic interface __name__" )
+    assertEqualStr( "testing.Circle", d.__qualified__, "dynamic interface __qualified__" )
+
+    Shape s = new Circle()
+    assertEqualStr( "Circle", s.__name__, "dynamic base __name__" )
+    assertEqualStr( "Shape", Shape.__name__, "static Shape.__name__" )
+
+    Circle c = new Circle()
+    assertEqualStr( "Circle", c.describe(), "self in base method on Circle" )
+    assertEqualStr( "Shape", c.parentName(), "parent.__name__ in Circle" )
+
+    Circle made = makeCircle()
+    assertEqualStr( "Circle", made.__name__, "side-effect receiver" )
+
+    puts( "entity-metadata OK" )
+    return 0
