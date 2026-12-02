@@ -89,28 +89,6 @@ namespace uranite::ir::mir {
 				? classDefinition->classQualifiedName : classDefinition->className;
 			typeLayout.typeQualifiedName = layoutKeyName;
 			typeLayout.hasVirtualTable = true;
-			if( typeLayout.hasVirtualTable ) {
-				std::string shortName = classDefinition->className;
-				if( typeLayout.hasVirtualTable && this->typeRegistry != nullptr ) {
-					semantic::TypeSharedPointer semaType = this->typeRegistry->lookupType( shortName );
-					if( semaType != nullptr && semaType->kind == semantic::Type::Kind::Class ) {
-						semantic::ClassType* classTypePtr = static_cast<semantic::ClassType*>( semaType.get() );
-						semantic::TypeSharedPointer walkType = classTypePtr->baseClass;
-						while( walkType != nullptr ) {
-							if( semantic::qualname::errorHierarchyNames().count( walkType->name ) > 0 ) {
-								typeLayout.hasVirtualTable = false;
-								break;
-							}
-							if( walkType->kind == semantic::Type::Kind::Class ) {
-								walkType = static_cast<semantic::ClassType*>( walkType.get() )->baseClass;
-							}
-							else {
-								break;
-							}
-						}
-					}
-				}
-			}
 			if( typeLayout.hasVirtualTable == false && this->typeRegistry != nullptr ) {
 				std::string shortName = classDefinition->className;
 				size_t bracketPos = shortName.find( '<' );
@@ -4750,6 +4728,22 @@ namespace uranite::ir::mir {
 	}
 	
 	MIRVariableIdentifier MIRLowering::lowerFieldAccess( hir::HIRFieldAccess& hirFieldAccess ) {
+		
+		if( hirFieldAccess.fieldName == semantic::qualname::fields::MetadataName ||
+			hirFieldAccess.fieldName == semantic::qualname::fields::MetadataPackage ||
+			hirFieldAccess.fieldName == semantic::qualname::fields::MetadataQualified ) {
+			MIRVariableIdentifier objectVariable = this->lowerExpression( hirFieldAccess.objectExpression );
+			MIRInstruction metadataInstruction( MIRInstructionKind::LoadMetadataField );
+			metadataInstruction.sourceOperands.push_back( objectVariable );
+			metadataInstruction.fieldAccessName = hirFieldAccess.fieldName;
+			metadataInstruction.operandType = hirFieldAccess.resolvedType;
+			metadataInstruction.sourceLocation = hirFieldAccess.sourceLocation;
+			MIRVariableIdentifier resultVariable = this->currentFunction->allocateVariable(
+				fmt::format( "_meta_{}", hirFieldAccess.fieldName ), hirFieldAccess.resolvedType, false
+			);
+			metadataInstruction.destinationVariable = resultVariable;
+			return this->emitInstruction( metadataInstruction );
+		}
 		
 		// Static field access is backed by a module-level global, not an instance slot.
 		semantic::TypeSharedPointer fieldObjectType = hirFieldAccess.objectExpression != nullptr ? hirFieldAccess.objectExpression->resolvedType : nullptr;
