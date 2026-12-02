@@ -1173,6 +1173,10 @@ namespace uranite::semantic {
 		}
 		if( statement.target->kind == ast::Node::Kind::MemberAccessExpression ) {
 			ast::nodes::MemberAccessExpression& memberExpression = static_cast<ast::nodes::MemberAccessExpression&>( *statement.target );
+			if( this->isReservedMetadataName( memberExpression.member ) ) {
+				std::string readonlyMetadataErrorMessage = fmt::format( "cannot assign to read-only metadata field \"{}\"", memberExpression.member );
+				this->diagnostic.error( statement.source, readonlyMetadataErrorMessage );
+			}
 			if( targetType ) {
 				TypeSharedPointer objectType = this->analyzeExpression( memberExpression.object );
 				if( objectType && objectType->kind == Type::Kind::Class ) {
@@ -1749,6 +1753,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeClassDeclaration( ast::nodes::ClassDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( this->typeRegistry.lookupType( declaration.name ) );
 		if( classType == nullptr ) {
 			return;
@@ -1877,6 +1882,7 @@ namespace uranite::semantic {
 			}
 		}
 		for( std::shared_ptr<ast::nodes::FieldDeclarationNode>& fieldDeclaration : declaration.fields ) {
+			this->validateReservedMetadataName( fieldDeclaration->name, fieldDeclaration->source );
 			if( declaration.isBuiltin == false && fieldDeclaration->access == ast::AccessModifier::Default ) {
 				std::string visibilityErrorMessage = fmt::format( "field \"{}\" in class \"{}\" must have an explicit visibility modifier (public, private, or protect)", fieldDeclaration->name, declaration.name );
 				this->diagnostic.error( fieldDeclaration->source, visibilityErrorMessage );
@@ -2253,6 +2259,7 @@ namespace uranite::semantic {
 				break;
 			case ast::Node::Kind::ConstantDeclaration: {
 				ast::nodes::ConstantDeclaration& constDecl = static_cast<ast::nodes::ConstantDeclaration&>( *declaration );
+				this->validateReservedMetadataName( constDecl.name, constDecl.source );
 				TypeSharedPointer constType = constDecl.type ? this->resolveType( constDecl.type ) : nullptr;
 				if( constDecl.initializer ) {
 					this->analyzeExpression( constDecl.initializer );
@@ -2273,6 +2280,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeEnumDeclaration( ast::nodes::EnumDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<EnumType>( this->typeRegistry.lookupType( declaration.name ) );
 		if( enumType == nullptr ) {
 			return;
@@ -2299,6 +2307,7 @@ namespace uranite::semantic {
 		enumType->variants.clear();
 		int variantDiscriminant = 0;
 		for( ast::nodes::EnumVariantSharedPointer& variant : declaration.variants ) {
+			this->validateReservedMetadataName( variant->name, variant->source );
 			EnumVariantInfo variantInformation;
 			variantInformation.name = variant->name;
 			variantInformation.discriminant = variantDiscriminant++;
@@ -3045,6 +3054,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeFunctionDeclaration( ast::nodes::FunctionDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		std::unordered_set<std::string> savedCurrentGenericParams = this->currentGenericParameterNames;
 		for( ast::nodes::GenericParameterSharedPointer& gp : declaration.genericParameters ) {
 			this->currentGenericParameterNames.insert( gp->name );
@@ -3554,6 +3564,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeInterfaceDeclaration( ast::nodes::InterfaceDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( declaration.name ) );
 		if( interfaceType == nullptr ) {
 			return;
@@ -3645,6 +3656,166 @@ namespace uranite::semantic {
 		}
 	}
 	
+	bool Analyzer::isReservedMetadataName( const std::string& name ) const {
+		return name == qualname::fields::MetadataName
+			|| name == qualname::fields::MetadataPackage
+			|| name == qualname::fields::MetadataQualified;
+	}
+	
+	void Analyzer::validateReservedMetadataName( const std::string& name, const lookup::SourceSharedPointer& source ) {
+		if( this->isReservedMetadataName( name ) ) {
+			std::string reservedMetadataErrorMessage = fmt::format( "cannot declare \"{}\" because it is a reserved builtin metadata name", name );
+			this->diagnostic.error( source, reservedMetadataErrorMessage );
+		}
+	}
+	
+	TypeSharedPointer Analyzer::analyzeMetadataMemberAccess( ast::nodes::MemberAccessExpression& expression, TypeSharedPointer receiverType ) {
+		
+		TypeSharedPointer metadataType = receiverType;
+		bool metadataIsParent = expression.object->kind == ast::Node::Kind::ParentExpression;
+		bool metadataIsSelf = expression.object->kind == ast::Node::Kind::SelfExpression;
+		if( metadataIsParent ) {
+			ScopeSharedPointer currentSearchingScope = this->currentScope;
+			ClassTypeSharedPointer currentClassType = nullptr;
+			while( currentSearchingScope ) {
+				if( currentSearchingScope->classType ) {
+					currentClassType = std::static_pointer_cast<semantic::ClassType>( currentSearchingScope->classType );
+					break;
+				}
+				currentSearchingScope = currentSearchingScope->parent();
+			}
+			if( currentClassType == nullptr ) {
+				this->diagnostic.error( expression.source, "\"parent\" used outside of class context" );
+				return this->typeRegistry.getError();
+			}
+			if( currentClassType->baseClass == nullptr ) {
+				this->diagnostic.error( expression.source, "\"parent\" used in class with no base class" );
+				return this->typeRegistry.getError();
+			}
+			metadataType = currentClassType->baseClass;
+		}
+		else if( metadataIsSelf ) {
+			ScopeSharedPointer currentSearchingScope = this->currentScope;
+			while( currentSearchingScope ) {
+				if( currentSearchingScope->classType ) {
+					metadataType = currentSearchingScope->classType;
+					break;
+				}
+				currentSearchingScope = currentSearchingScope->parent();
+			}
+			if( metadataType == nullptr ) {
+				this->diagnostic.error( expression.source, "\"self\" used outside of class context" );
+				return this->typeRegistry.getError();
+			}
+		}
+		else if( metadataType != nullptr && metadataType->kind == Type::Kind::Optional ) {
+			OptionalTypeSharedPointer optionalType = std::static_pointer_cast<OptionalType>( metadataType );
+			metadataType = optionalType->inner;
+		}
+		std::string metadataName;
+		std::string metadataPackage;
+		std::string metadataQualified;
+		bool metadataResolved = false;
+		bool metadataIsDynamic = false;
+		if( metadataType != nullptr ) {
+			switch( metadataType->kind ) {
+				case Type::Kind::Class: {
+					ClassTypeSharedPointer classType = std::static_pointer_cast<ClassType>( metadataType );
+					ClassTypeSharedPointer entityType = classType;
+					if( classType->astDeclaration != nullptr ) {
+						ClassTypeSharedPointer baseClassType = std::dynamic_pointer_cast<ClassType>( this->typeRegistry.lookupType( classType->astDeclaration->name ) );
+						if( baseClassType != nullptr ) {
+							entityType = baseClassType;
+						}
+					}
+					metadataName = entityType->name;
+					metadataPackage = entityType->package;
+					metadataQualified = entityType->qualified;
+					metadataResolved = true;
+					metadataIsDynamic = metadataIsParent == false && entityType->isFinal == false;
+					if( metadataIsSelf ) {
+						metadataIsDynamic = entityType->isFinal == false;
+					}
+					break;
+				}
+				case Type::Kind::Struct: {
+					StructTypeSharedPointer structType = std::static_pointer_cast<StructType>( metadataType );
+					StructTypeSharedPointer entityType = structType;
+					if( structType->astDeclaration != nullptr ) {
+						StructTypeSharedPointer baseStructType = std::dynamic_pointer_cast<StructType>( this->typeRegistry.lookupType( structType->astDeclaration->name ) );
+						if( baseStructType != nullptr ) {
+							entityType = baseStructType;
+						}
+					}
+					metadataName = entityType->name;
+					metadataPackage = entityType->package;
+					metadataQualified = entityType->qualified;
+					metadataResolved = true;
+					break;
+				}
+				case Type::Kind::Enum: {
+					metadataName = metadataType->name;
+					metadataPackage = metadataType->package;
+					metadataQualified = metadataType->qualified;
+					metadataResolved = true;
+					break;
+				}
+				case Type::Kind::Interface: {
+					metadataName = metadataType->name;
+					metadataPackage = metadataType->package;
+					metadataQualified = metadataType->qualified;
+					metadataResolved = true;
+					metadataIsDynamic = metadataIsParent == false;
+					if( metadataIsSelf ) {
+						metadataIsDynamic = true;
+					}
+					break;
+				}
+				case Type::Kind::Trait: {
+					metadataName = metadataType->name;
+					metadataPackage = metadataType->package;
+					metadataQualified = metadataType->qualified;
+					metadataResolved = true;
+					break;
+				}
+				default: {
+					metadataResolved = false;
+					break;
+				}
+			}
+		}
+		if( metadataResolved == false ) {
+			std::string metadataErrorMessage = fmt::format( "metadata field \"{}\" is only available on entities, modules, instances, self, parent, or typeof results", expression.member );
+			this->diagnostic.error( expression.source, metadataErrorMessage );
+			return this->typeRegistry.getError();
+		}
+		if( expression.object->kind == ast::Node::Kind::IdentifierExpression ) {
+			ast::nodes::IdentifierExpression& identifierExpression = static_cast<ast::nodes::IdentifierExpression&>( *expression.object );
+			TypeSharedPointer identifierType = this->typeRegistry.lookupType( identifierExpression.name );
+			if( identifierType != nullptr ) {
+				metadataName = identifierExpression.name;
+				metadataPackage = identifierType->package;
+				metadataQualified = metadataName;
+				if( metadataPackage.empty() == false ) {
+					metadataQualified = fmt::format( "{}.{}", metadataPackage, metadataName );
+				}
+				metadataIsDynamic = false;
+			}
+		}
+		if( metadataIsDynamic == false ) {
+			std::string metadataValue = metadataName;
+			if( expression.member != qualname::fields::MetadataName ) {
+				metadataValue = expression.member == qualname::fields::MetadataPackage ? metadataPackage : metadataQualified;
+			}
+			expression.builtinMetadataValue = metadataValue;
+		}
+		TypeSharedPointer stringType = this->typeRegistry.lookupType( qualname::classes::string::Name );
+		if( stringType == nullptr ) {
+			stringType = this->typeRegistry.getString();
+		}
+		return stringType;
+	}
+	
 	TypeSharedPointer Analyzer::analyzeMemberAccessExpression( ast::nodes::MemberAccessExpression& expression ) {
 		TypeSharedPointer objectType = this->analyzeExpression( expression.object );
 		if( objectType == nullptr || objectType->isError() ) {
@@ -3654,6 +3825,9 @@ namespace uranite::semantic {
 			this->completionPosition->location->line == expression.source->location->line &&
 			this->completionPosition->location->column >= expression.source->location->column ) {
 			this->collectTypeCompletions( objectType, expression.source );
+		}
+		if( this->isReservedMetadataName( expression.member ) ) {
+			return this->analyzeMetadataMemberAccess( expression, objectType );
 		}
 		if( objectType->kind == Type::Kind::Class ) {
 			ClassTypeSharedPointer classType = std::static_pointer_cast<ClassType>( objectType );
@@ -3851,6 +4025,11 @@ namespace uranite::semantic {
 	TypeSharedPointer Analyzer::analyzeMethodCallExpression( ast::nodes::MethodCallExpression& expression ) {
 		TypeSharedPointer objectType = this->analyzeExpression( expression.object );
 		if( objectType == nullptr || objectType->isError() ) {
+			return this->typeRegistry.getError();
+		}
+		if( this->isReservedMetadataName( expression.method ) ) {
+			std::string metadataCallableErrorMessage = fmt::format( "metadata fields are not callable \"{}\"", expression.method );
+			this->diagnostic.error( expression.source, metadataCallableErrorMessage );
 			return this->typeRegistry.getError();
 		}
 		for( ast::nodes::ExpressionSharedPointer& argumentExpression : expression.arguments ) {
@@ -4419,6 +4598,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeStructDeclaration( ast::nodes::StructDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		StructTypeSharedPointer structType = std::dynamic_pointer_cast<StructType>( this->typeRegistry.lookupType( declaration.name ) );
 		if( structType == nullptr ) {
 			return;
@@ -4481,6 +4661,7 @@ namespace uranite::semantic {
 		structType->fields.clear();
 		int currentFieldIndex = 0;
 		for( ast::nodes::FieldDeclarationSharedPointer& fieldDeclaration : declaration.fields ) {
+			this->validateReservedMetadataName( fieldDeclaration->name, fieldDeclaration->source );
 			TypeSharedPointer fieldType = this->resolveType( fieldDeclaration->type );
 			FieldInfo fieldInformation;
 			fieldInformation.name = fieldDeclaration->name;
@@ -4553,6 +4734,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeTraitDeclaration( ast::nodes::TraitDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		TraitTypeSharedPointer traitType = std::dynamic_pointer_cast<TraitType>( this->typeRegistry.lookupType( declaration.name ) );
 		if( traitType == nullptr ) {
 			return;
@@ -4562,6 +4744,7 @@ namespace uranite::semantic {
 			traitType->genericParameters.push_back( genericParameterType );
 		}
 		for( ast::nodes::FieldDeclarationSharedPointer& fieldDeclaration : declaration.fields ) {
+			this->validateReservedMetadataName( fieldDeclaration->name, fieldDeclaration->source );
 			TypeSharedPointer fieldType = this->resolveType( fieldDeclaration->type );
 			FieldInfo fieldInformation;
 			fieldInformation.name = fieldDeclaration->name;
@@ -4598,6 +4781,7 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeTypeAliasDeclaration( ast::nodes::TypeAliasDeclaration& declaration ) {
+		this->validateReservedMetadataName( declaration.name, declaration.source );
 		TypeSharedPointer resolvedType = this->resolveType( declaration.aliasedTypeNode );
 		if( resolvedType ) {
 			this->typeRegistry.registerType( declaration.name, resolvedType );
