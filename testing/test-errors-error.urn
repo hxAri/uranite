@@ -12,7 +12,7 @@ public function main() -> I32:
     assertEqualStr( "", err.getFile(), "getFile empty" )
     assertEqualI64( 0, err.getLine(), "getLine zero" )
     assertEqualStr( "something went wrong", err.getMessage(), "getMessage" )
-    assertEqualStr( "something went wrong", err.toString(), "toString" )
+    assertEqualStr( "Traceback (most recent call last):\nuranite.errors.error.Error: 500: something went wrong", err.toString(), "toString" )
     ?Throwable prev = err.getPrevious()
     assertTrue( prev == None, "getPrevious is None" )
     putsln( "basic Error OK" )
