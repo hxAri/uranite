@@ -55,7 +55,7 @@ public Readonly class Traceback implements Iterable<Frame>:
         self.frames = frames
         self.size = size
 
-    public function length( self ) -> I64:
+    public property length( self ) -> I64:
 
         """ Return the number of stack frames in this traceback. """
 
@@ -76,8 +76,15 @@ public Readonly class Traceback implements Iterable<Frame>:
     public function toString( self ) -> String:
 
         """ Return a string representation identifying this as a traceback with its frame count. """
-
-        return "Traceback"
+        
+        I64 position = 0
+        String traceback = ""
+        while position < self.size:
+            Frame frame = self.frames.get( position )
+            traceback+= "\x0a"
+            traceback+= frame.toString()
+            position++
+        return traceback
 
 public final class TracebackIterator implements Iterator<Frame>:
 
@@ -105,7 +112,7 @@ public final class TracebackIterator implements Iterator<Frame>:
 
         """ Check whether more frames remain to yield. """
 
-        return self.position < self.source.length()
+        return self.position < self.source.length
 
     public property next( self ) -> Frame:
 
