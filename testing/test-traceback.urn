@@ -1,0 +1,55 @@
+package testing
+
+from uranite.errors import Error, Throwable, Traceback
+from uranite.io import puts
+from uranite.testing import assertEqualI64, assertTrue
+
+private function rootFailure() -> Void raises Error:
+    raise new Error( "root", 1, None )
+
+private function middleFailure() -> Void raises Error:
+    try:
+        rootFailure()
+    except Throwable as cause:
+        raise new Error( "middle", 2, cause )
+
+private function outerFailure() -> Void raises Error:
+    try:
+        middleFailure()
+    except Throwable as cause:
+        raise new Error( "outer", 3, cause )
+
+public function main() -> I32:
+    try:
+        outerFailure()
+    except Throwable as caught:
+        ?Traceback outerTraceback = caught.getTraceback()
+        assertTrue( outerTraceback is not None, "outer traceback captured" )
+        Traceback capturedOuter = outerTraceback as Traceback
+        assertEqualI64( 2, capturedOuter.length, "outer frame count" )
+        assertEqualI64( 24, capturedOuter.get( 0 ).line, "outer caller line" )
+        assertEqualI64( 20, capturedOuter.get( 1 ).line, "outer raise line" )
+
+        ?Throwable middleCause = caught.getPrevious()
+        assertTrue( middleCause is not None, "middle cause retained" )
+        ?Traceback middleTraceback = middleCause.getTraceback()
+        assertTrue( middleTraceback is not None, "middle traceback captured" )
+        Traceback capturedMiddle = middleTraceback as Traceback
+        assertEqualI64( 3, capturedMiddle.length, "middle frame count" )
+        assertEqualI64( 24, capturedMiddle.get( 0 ).line, "middle outer caller line" )
+        assertEqualI64( 18, capturedMiddle.get( 1 ).line, "middle caller line" )
+        assertEqualI64( 14, capturedMiddle.get( 2 ).line, "middle raise line" )
+
+        ?Throwable rootCause = middleCause.getPrevious()
+        assertTrue( rootCause is not None, "root cause retained" )
+        ?Traceback rootTraceback = rootCause.getTraceback()
+        assertTrue( rootTraceback is not None, "root traceback captured" )
+        Traceback capturedRoot = rootTraceback as Traceback
+        assertEqualI64( 4, capturedRoot.length, "root frame count" )
+        assertEqualI64( 24, capturedRoot.get( 0 ).line, "root outer caller line" )
+        assertEqualI64( 18, capturedRoot.get( 1 ).line, "root middle caller line" )
+        assertEqualI64( 12, capturedRoot.get( 2 ).line, "root caller line" )
+        assertEqualI64( 8, capturedRoot.get( 3 ).line, "root raise line" )
+
+        puts( caught.toString() )
+    return 0
