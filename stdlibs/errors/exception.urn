@@ -21,7 +21,7 @@
 package uranite.errors.exception
 
 from uranite.errors.runtime import __uranite_release_traceback_of
-from uranite.errors.throwable import Throwable
+from uranite.errors.throwable import formatter, Throwable
 from uranite.errors.traceback.traceback import Traceback
 
 public Readonly class Exception implements Throwable:
@@ -101,4 +101,4 @@ public Readonly class Exception implements Throwable:
         __uranite_release_traceback_of( addressof self )
 
     public function toString( self ) -> String:
-        return self.message
+        return formatter( self)
