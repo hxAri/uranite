@@ -113,6 +113,7 @@ namespace uranite::ir::mir {
 		ConstructObject,
 		DestructObject,
 		LoadVirtualTable,
+		LoadMetadataField,
 		
 		// Constants
 		ConstantInteger,
