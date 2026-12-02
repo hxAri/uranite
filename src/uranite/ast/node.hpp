@@ -1628,6 +1628,9 @@ namespace uranite::ast {
 			/** @brief Resolved symbol of the accessed member, if any. */
 			semantic::SymbolSharedPointer resolvedMemberSymbol;
 			
+			/** @brief Compile-time metadata value for builtin metadata fields, if this access resolves to one. */
+			std::optional<std::string> builtinMetadataValue;
+			
 			/**
 			 * @brief Constructs a MemberAccessExpression.
 			 * @param object The instance being accessed.
@@ -1645,6 +1648,28 @@ namespace uranite::ast {
 				memberSource( memberSource ? memberSource : source ),
 				object( std::move( object ) ),
 				resolvedMemberSymbol( nullptr ) {
+			}
+			
+			/**
+			 * @brief Constructs a MemberAccessExpression with an optional builtin metadata value.
+			 * @param object The instance being accessed.
+			 * @param member The name of the field or member.
+			 * @param source The source code location information.
+			 * @param memberSource The source location of the member identifier.
+			 * @param builtinMetadataValue The compile-time metadata string, if the member is a builtin metadata field.
+			 */
+			MemberAccessExpression(
+				ExpressionSharedPointer object,
+				const std::string& member,
+				const lookup::SourceSharedPointer& source,
+				const lookup::SourceSharedPointer& memberSource,
+				const std::optional<std::string>& builtinMetadataValue
+			) : Expression( Node::Kind::MemberAccessExpression, source ),
+				member( member ),
+				memberSource( memberSource ? memberSource : source ),
+				object( std::move( object ) ),
+				resolvedMemberSymbol( nullptr ),
+				builtinMetadataValue( builtinMetadataValue ) {
 			}
 			
 		};
