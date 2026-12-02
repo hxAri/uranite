@@ -705,3 +705,71 @@ TEST_F( IntegrationTest, InheritedPropertyAccess ) {
 	EXPECT_EQ( compiled.status, 0 );
 	EXPECT_NE( compiled.output.find( "1 2 3" ), std::string::npos );
 }
+
+TEST_F( IntegrationTest, ChainedExceptionTracebackOrderingAndLocations ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRun(
+		"package testing\n"
+		"\n"
+		"from uranite.errors import Error, Throwable\n"
+		"from uranite.io import puts\n"
+		"\n"
+		"private function rootFailure() -> Void raises Error:\n"
+		"    raise new Error( \"root\", 1, None )\n"
+		"\n"
+		"private function middleFailure() -> Void raises Error:\n"
+		"    try:\n"
+		"        rootFailure()\n"
+		"    except Throwable as cause:\n"
+		"        raise new Error( \"middle\", 2, cause )\n"
+		"\n"
+		"private function outerFailure() -> Void raises Error:\n"
+		"    try:\n"
+		"        middleFailure()\n"
+		"    except Throwable as cause:\n"
+		"        raise new Error( \"outer\", 3, cause )\n"
+		"\n"
+		"public function main() -> Void:\n"
+		"    try:\n"
+		"        outerFailure()\n"
+		"    except Throwable as caught:\n"
+		"        puts( caught )\n"
+	);
+	ASSERT_EQ( compiled.status, 0 ) << compiled.output;
+
+	auto countOccurrences = []( const std::string& text, const std::string& needle ) {
+		std::size_t count = 0;
+		std::size_t position = 0;
+		while( ( position = text.find( needle, position ) ) != std::string::npos ) {
+			count++;
+			position+= needle.size();
+		}
+		return count;
+	};
+
+	const std::string causeSeparator = "The above exception was the direct cause of the following exception:";
+	EXPECT_EQ( countOccurrences( compiled.output, causeSeparator ), 2u );
+	EXPECT_EQ( countOccurrences( compiled.output, "Error: 1: root" ), 1u );
+	EXPECT_EQ( countOccurrences( compiled.output, "Error: 2: middle" ), 1u );
+	EXPECT_EQ( countOccurrences( compiled.output, "Error: 3: outer" ), 1u );
+
+	const std::size_t rootSummary = compiled.output.find( "Error: 1: root" );
+	const std::size_t middleSummary = compiled.output.find( "Error: 2: middle" );
+	const std::size_t outerSummary = compiled.output.find( "Error: 3: outer" );
+	ASSERT_NE( rootSummary, std::string::npos );
+	ASSERT_NE( middleSummary, std::string::npos );
+	ASSERT_NE( outerSummary, std::string::npos );
+	EXPECT_LT( rootSummary, middleSummary );
+	EXPECT_LT( middleSummary, outerSummary );
+
+	const char* expectedFrameLines[] = { "7", "11", "13", "17", "19", "23" };
+	for( const char* expectedFrameLine : expectedFrameLines ) {
+		const std::string frameMarker = fmt::format( "line {},", expectedFrameLine );
+		EXPECT_NE( compiled.output.find( frameMarker ), std::string::npos ) << frameMarker;
+	}
+
+	const char* declarationLines[] = { "6", "9", "15", "21" };
+	for( const char* declarationLine : declarationLines ) {
+		const std::string declarationMarker = fmt::format( "line {},", declarationLine );
+		EXPECT_EQ( compiled.output.find( declarationMarker ), std::string::npos ) << declarationMarker;
+	}
+}
