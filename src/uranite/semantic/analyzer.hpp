@@ -262,6 +262,14 @@ namespace uranite::semantic {
 			TypeSharedPointer analyzeMemberAccessExpression( ast::nodes::MemberAccessExpression& expression );
 			
 			/**
+			 * @brief Resolves a builtin metadata member access into its compile-time String value.
+			 * @param expression The member access expression node.
+			 * @param receiverType The resolved type of the accessed receiver.
+			 * @return The String type holding the metadata value.
+			 */
+			TypeSharedPointer analyzeMetadataMemberAccess( ast::nodes::MemberAccessExpression& expression, TypeSharedPointer receiverType );
+			
+			/**
 			 * @brief Resolves a method call expression.
 			 * @param expression The method call expression node.
 			 * @return The return type of the method.
@@ -357,6 +365,13 @@ namespace uranite::semantic {
 			void computeMemoryLayout( ClassTypeSharedPointer classType );
 			
 			/**
+			 * @brief Reports whether the given member name is a builtin metadata field.
+			 * @param name The member name to check.
+			 * @return True when the name is `__name__`, `__package__`, or `__qualified__`.
+			 */
+			bool isReservedMetadataName( const std::string& name ) const;
+			
+			/**
 			 * @brief Removes the current scope and returns to the parent scope.
 			 */
 			void popScope();
@@ -429,6 +444,13 @@ namespace uranite::semantic {
 			 * @param source The source location of the implementation.
 			 */
 			void validateInterfaceImplementation( TypeSharedPointer implementationType, TypeSharedPointer interfaceType, const lookup::SourceSharedPointer& source );
+			
+			/**
+			 * @brief Reports a user declaration that collides with a builtin metadata name.
+			 * @param name The declared identifier name.
+			 * @param source The source location of the declaration.
+			 */
+			void validateReservedMetadataName( const std::string& name, const lookup::SourceSharedPointer& source );
 			
 			/** @brief The position in the source code where code completion was triggered. */
 			lookup::SourceSharedPointer completionPosition;
