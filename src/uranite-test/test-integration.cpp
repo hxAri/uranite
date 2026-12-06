@@ -147,6 +147,30 @@ class IntegrationTest : public ::testing::Test {
 			return rr;
 		}
 		
+		/**
+		 * @brief Emits textual LLVM IR for a source program.
+		 * * Compiles the given source with --emit-llvm into a sandboxed .ll file,
+		 * then reads it back so callers can assert on the generated symbols.
+		 * @param code The source code text to compile.
+		 * @return std::string The textual LLVM IR, or an empty string when emission failed.
+		 */
+		std::string emitLLVM( const std::string& code ) {
+			std::string filename( "test-integration.urn" );
+			this->writeSource( filename, code );
+			std::string src( fmt::format( "{}/{}", this->temporary, filename ) );
+			std::string out( fmt::format( "{}/test-integration.ll", this->temporary ) );
+			CompileResult cr = this->runCmd(
+				fmt::format( "{} {} --emit-llvm -o {} 2>&1", this->compiler, src, out )
+			);
+			if( cr.status != 0 ) {
+				return std::string();
+			}
+			std::ifstream file( out );
+			std::stringstream buffer;
+			buffer << file.rdbuf();
+			return buffer.str();
+		}
+		
 	private:
 		
 		/**
@@ -175,6 +199,48 @@ class IntegrationTest : public ::testing::Test {
 };
 
 TEST_F( IntegrationTest, Any ) {
+}
+
+TEST_F( IntegrationTest, AsyncAwaitChainRuns ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRun(
+		"package main\n"
+		"from uranite.io.console import putsln\n"
+		"async function compute( I64 a, I64 b ) -> Future<I64>:\n"
+		"    return a + b\n"
+		"public async function main() -> Future<I32>:\n"
+		"    I64 first = await compute( 2, 3 )\n"
+		"    putsln( first.toString() )\n"
+		"    I64 second = await compute( first, 4 )\n"
+		"    putsln( second.toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "5" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "9" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, AsyncLowersToPureRuntime ) {
+	std::string ir = this->emitLLVM(
+		"package main\n"
+		"async function compute( I64 value ) -> Future<I64>:\n"
+		"    return value + 1\n"
+		"public async function main() -> Future<I32>:\n"
+		"    I64 result = await compute( 41 )\n"
+		"    return 0\n"
+	);
+	ASSERT_FALSE( ir.empty() );
+	EXPECT_NE( ir.find( "uranite.concurrent.async.runtime.runtimeInit" ), std::string::npos );
+	EXPECT_NE( ir.find( "uranite.concurrent.async.runtime.runtimeSpawn" ), std::string::npos );
+	EXPECT_NE( ir.find( "uranite.concurrent.async.runtime.runtimeAwait" ), std::string::npos );
+	EXPECT_NE( ir.find( "uranite.concurrent.async.runtime.runtimeRun" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteSchedulerInit" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteAwaitTask" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteSpawnTask" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteTaskComplete" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteTaskError" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteTaskHasError" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteTaskGetError" ), std::string::npos );
+	EXPECT_EQ( ir.find( "uraniteRunScheduler" ), std::string::npos );
 }
 
 TEST_F( IntegrationTest, BorrowCheckerDoubleFree ) {
