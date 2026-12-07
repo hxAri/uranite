@@ -501,6 +501,19 @@ namespace uranite::ir::hir {
 				}
 				break;
 			}
+			case HIRNodeKind::BoxUnion: {
+				HIRBoxUnion& boxNode = static_cast<HIRBoxUnion&>( *expression );
+				if( boxNode.sourceExpression == nullptr ) {
+					this->addError( "union box has null source expression", boxNode.sourceLocation );
+				}
+				else {
+					this->validateExpression( boxNode.sourceExpression );
+				}
+				if( boxNode.targetUnionType == nullptr ) {
+					this->addError( "union box has null target type", boxNode.sourceLocation );
+				}
+				break;
+			}
 			case HIRNodeKind::Lambda: {
 				HIRLambda& lambda = static_cast<HIRLambda&>( *expression );
 				if( lambda.lambdaBody != nullptr ) {
