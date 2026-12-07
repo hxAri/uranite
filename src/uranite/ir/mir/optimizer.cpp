@@ -58,20 +58,19 @@ namespace uranite::ir::mir {
 	bool MIROptimizer::eliminateDeadStores( MIRFunctionDefinition& functionDefinition ) {
 		MIRLivenessAnalyzer livenessAnalysis;
 		livenessAnalysis.analyze( functionDefinition );
-		bool changed = false;
-		for( std::shared_ptr<MIRBasicBlock>& basicBlock : functionDefinition.controlFlowBlocks ) {
+		std::unordered_set<MIRVariableIdentifier> gepResultVariables;
+		std::unordered_set<MIRVariableIdentifier> indirectCallTargetVariables;
+		for( const std::shared_ptr<MIRBasicBlock>& basicBlock : functionDefinition.controlFlowBlocks ) {
 			if( basicBlock == nullptr ) {
 				continue;
 			}
-			std::unordered_set<MIRVariableIdentifier> gepResultVariables;
-			std::unordered_set<MIRVariableIdentifier> indirectCallTargetVariables;
 			for( const MIRInstruction& instruction : basicBlock->blockInstructions ) {
 				if( ( instruction.instructionKind == MIRInstructionKind::ComputeFieldAddress ||
 					  instruction.instructionKind == MIRInstructionKind::ComputeIndexAddress ) &&
 					instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
 					gepResultVariables.insert( instruction.destinationVariable );
 				}
-				if( instruction.instructionKind == MIRInstructionKind::CallFunction &&
+				if( ( instruction.instructionKind == MIRInstructionKind::CallFunction || instruction.instructionKind == MIRInstructionKind::InvokeFunction ) &&
 					instruction.calledFunctionQualifiedName.empty() == false ) {
 					for( const std::pair<const MIRVariableIdentifier, MIRVariableDescriptor>& entry :
 						functionDefinition.variableDescriptorTable ) {
@@ -81,6 +80,12 @@ namespace uranite::ir::mir {
 						}
 					}
 				}
+			}
+		}
+		bool changed = false;
+		for( std::shared_ptr<MIRBasicBlock>& basicBlock : functionDefinition.controlFlowBlocks ) {
+			if( basicBlock == nullptr ) {
+				continue;
 			}
 			std::unordered_set<MIRVariableIdentifier> neededAfter = basicBlock->liveVariablesAtExit;
 			std::vector<MIRInstruction> survivingInstructions;
