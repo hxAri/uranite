@@ -17,6 +17,7 @@
 //
 
 #include <fmt/format.h>
+#include <cctype>
 #include <functional>
 #include <set>
 
@@ -265,6 +266,21 @@ namespace uranite::ir::mir {
 				}
 			}
 			this->currentModule->globalVariables[globalVarDefinition->variableName] = mirGlobal;
+			if( mirGlobal.hasInitializer == false && globalVarDefinition->initializerExpression != nullptr ) {
+				std::string initializerFunctionName = fmt::format( "__global_init_{}", globalVarDefinition->variableName );
+				for( char& character : initializerFunctionName ) {
+					if( std::isalnum( static_cast<unsigned char>( character ) ) == 0 && character != '_' ) {
+						character = '_';
+					}
+				}
+				this->lowerGlobalInitializer(
+					globalVarDefinition->variableName,
+					initializerFunctionName,
+					globalVarDefinition->initializerExpression
+				);
+				this->currentModule->globalVariables[globalVarDefinition->variableName].initializerFunctionName = initializerFunctionName;
+				this->currentModule->globalInitializerOrder.push_back( initializerFunctionName );
+			}
 		}
 		for( std::shared_ptr<hir::HIRExternFunctionDeclaration>& externDeclaration : hirModule.externFunctionDeclarations ) {
 			if( externDeclaration == nullptr ) {
@@ -298,6 +314,56 @@ namespace uranite::ir::mir {
 			}
 		}
 		return this->currentModule;
+	}
+	
+	void MIRLowering::lowerGlobalInitializer(
+		const std::string& globalName,
+		const std::string& functionName,
+		const hir::HIRNodeSharedPointer& initializerExpression
+	) {
+		std::shared_ptr<MIRFunctionDefinition> initializerFunction = std::make_shared<MIRFunctionDefinition>();
+		initializerFunction->functionName = functionName;
+		initializerFunction->mangledFunctionName = functionName;
+		initializerFunction->returnTypeDescriptor = std::make_shared<semantic::Type>(
+			semantic::Type::Kind::Void, semantic::qualname::classes::Void::Name
+		);
+		std::shared_ptr<MIRFunctionDefinition> savedFunction = this->currentFunction;
+		std::shared_ptr<MIRBasicBlock> savedBlock = this->currentBlock;
+		std::unordered_map<std::string, MIRVariableIdentifier> savedVarMap = this->variableNameMap;
+		std::string savedClassName = this->currentClassName;
+		std::string savedParentClassName = this->currentParentClassName;
+		MIRInstructionIdentifier savedNextInstr = this->nextInstructionIdentifier;
+		std::vector<hir::HIRNodeSharedPointer> savedDeferred = this->deferredStatements;
+		std::stack<LoopContext> savedLoopContexts = this->loopContextStack;
+		this->currentFunction = initializerFunction;
+		this->currentBlock = nullptr;
+		this->nextInstructionIdentifier = 0;
+		this->variableNameMap.clear();
+		this->deferredStatements.clear();
+		this->currentClassName = "";
+		this->currentParentClassName = "";
+		while( this->loopContextStack.empty() == false ) {
+			this->loopContextStack.pop();
+		}
+		std::shared_ptr<MIRBasicBlock> entryBlock = initializerFunction->createBasicBlock( "entry" );
+		this->switchToBlock( entryBlock );
+		initializerFunction->entryBlockIdentifier = entryBlock->blockIdentifier;
+		MIRVariableIdentifier initializedValue = this->lowerExpression( initializerExpression );
+		MIRInstruction storeInstruction( MIRInstructionKind::StoreVariable );
+		storeInstruction.sourceOperands.push_back( initializedValue );
+		storeInstruction.calledFunctionQualifiedName = fmt::format( "@{}", globalName );
+		this->emitInstruction( storeInstruction );
+		MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+		this->emitInstruction( returnInstruction );
+		this->currentFunction = savedFunction;
+		this->currentBlock = savedBlock;
+		this->variableNameMap = savedVarMap;
+		this->currentClassName = savedClassName;
+		this->currentParentClassName = savedParentClassName;
+		this->nextInstructionIdentifier = savedNextInstr;
+		this->deferredStatements = savedDeferred;
+		this->loopContextStack = savedLoopContexts;
+		this->currentModule->functionDefinitions.push_back( initializerFunction );
 	}
 	
 	void MIRLowering::lowerFunctionDefinition( hir::HIRFunctionDefinition& hirFunction ) {
@@ -655,6 +721,11 @@ namespace uranite::ir::mir {
 			case hir::HIRNodeKind::Cast: {
 				hir::HIRCast& cast = static_cast<hir::HIRCast&>( *node );
 				this->collectFreeVariables( cast.sourceExpression, boundNames, capturedNames, seenCaptures );
+				break;
+			}
+			case hir::HIRNodeKind::BoxUnion: {
+				hir::HIRBoxUnion& boxNode = static_cast<hir::HIRBoxUnion&>( *node );
+				this->collectFreeVariables( boxNode.sourceExpression, boundNames, capturedNames, seenCaptures );
 				break;
 			}
 			case hir::HIRNodeKind::VariableBinding: {
@@ -2708,7 +2779,6 @@ namespace uranite::ir::mir {
 				if( typeEntry.second == nullptr || typeEntry.second->kind != semantic::Type::Kind::Class ) {
 					continue;
 				}
-				semantic::ClassType* classPtr = static_cast<semantic::ClassType*>( typeEntry.second.get() );
 				semantic::TypeSharedPointer walkBase = typeEntry.second;
 				bool isSubclass = false;
 				while( walkBase != nullptr && walkBase->kind == semantic::Type::Kind::Class ) {
@@ -3026,6 +3096,19 @@ namespace uranite::ir::mir {
 				castInstruction.destinationVariable = resultVariable;
 				return this->emitInstruction( castInstruction );
 			}
+			case hir::HIRNodeKind::BoxUnion: {
+				hir::HIRBoxUnion& boxNode = static_cast<hir::HIRBoxUnion&>( *hirExpression );
+				MIRVariableIdentifier sourceVariable = this->lowerExpression( boxNode.sourceExpression );
+				MIRInstruction boxInstruction( MIRInstructionKind::BoxUnion );
+				boxInstruction.sourceOperands.push_back( sourceVariable );
+				boxInstruction.castTargetType = boxNode.targetUnionType;
+				boxInstruction.operandType = boxNode.sourceType;
+				boxInstruction.integerConstantValue = static_cast<int64_t>( boxNode.variantIndex );
+				boxInstruction.sourceLocation = boxNode.sourceLocation;
+				MIRVariableIdentifier resultVariable = this->currentFunction->allocateVariable( "_union", boxNode.targetUnionType, false );
+				boxInstruction.destinationVariable = resultVariable;
+				return this->emitInstruction( boxInstruction );
+			}
 			case hir::HIRNodeKind::Reference: {
 				hir::HIRReference& refNode = static_cast<hir::HIRReference&>( *hirExpression );
 				MIRVariableIdentifier targetVariable = INVALID_VARIABLE_IDENTIFIER;
@@ -3109,17 +3192,64 @@ namespace uranite::ir::mir {
 					std::string parentQualifiedName = subclassNode.parentType->qualified.empty() == false
 						? subclassNode.parentType->qualified 
 						: subclassNode.parentType->name;
-					semantic::TypeSharedPointer currentType = subclassNode.childType;
-					while( currentType != nullptr && currentType->kind == semantic::Type::Kind::Class ) {
-						std::string currentQualifiedName = currentType->qualified.empty() == false
-							? currentType->qualified 
-							: currentType->name;
-						if( currentQualifiedName == parentQualifiedName ) {
-							isSubclassResult = true;
-							break;
+					size_t parentGenericPosition = parentQualifiedName.find( '<' );
+					if( parentGenericPosition != std::string::npos ) {
+						parentQualifiedName = parentQualifiedName.substr( 0, parentGenericPosition );
+					}
+					semantic::TypeSharedPointer childType = subclassNode.childType;
+					if( childType->kind == semantic::Type::Kind::Optional ) {
+						semantic::OptionalType* optionalType = static_cast<semantic::OptionalType*>( childType.get() );
+						childType = optionalType->inner;
+					}
+					if( childType != nullptr && childType->kind == semantic::Type::Kind::Union ) {
+						semantic::UnionType* unionType = static_cast<semantic::UnionType*>( childType.get() );
+						bool allMatch = unionType->types.empty() == false;
+						for( const semantic::TypeSharedPointer& memberType : unionType->types ) {
+							if( memberType == nullptr ) {
+								allMatch = false;
+								break;
+							}
+							semantic::TypeSharedPointer currentType = memberType;
+							bool memberMatch = false;
+							while( currentType != nullptr && currentType->kind == semantic::Type::Kind::Class ) {
+								std::string currentQualifiedName = currentType->qualified.empty() == false
+									? currentType->qualified 
+									: currentType->name;
+								size_t currentGenericPosition = currentQualifiedName.find( '<' );
+								if( currentGenericPosition != std::string::npos ) {
+									currentQualifiedName = currentQualifiedName.substr( 0, currentGenericPosition );
+								}
+								if( currentQualifiedName == parentQualifiedName ) {
+									memberMatch = true;
+									break;
+								}
+								std::shared_ptr<semantic::ClassType> currentClassType = std::static_pointer_cast<semantic::ClassType>( currentType );
+								currentType = currentClassType->baseClass;
+							}
+							if( memberMatch == false ) {
+								allMatch = false;
+								break;
+							}
 						}
-						std::shared_ptr<semantic::ClassType> currentClassType = std::static_pointer_cast<semantic::ClassType>( currentType );
-						currentType = currentClassType->baseClass;
+						isSubclassResult = allMatch;
+					}
+					else {
+						semantic::TypeSharedPointer currentType = childType;
+						while( currentType != nullptr && currentType->kind == semantic::Type::Kind::Class ) {
+							std::string currentQualifiedName = currentType->qualified.empty() == false
+								? currentType->qualified 
+								: currentType->name;
+							size_t currentGenericPosition = currentQualifiedName.find( '<' );
+							if( currentGenericPosition != std::string::npos ) {
+								currentQualifiedName = currentQualifiedName.substr( 0, currentGenericPosition );
+							}
+							if( currentQualifiedName == parentQualifiedName ) {
+								isSubclassResult = true;
+								break;
+							}
+							std::shared_ptr<semantic::ClassType> currentClassType = std::static_pointer_cast<semantic::ClassType>( currentType );
+							currentType = currentClassType->baseClass;
+						}
 					}
 				}
 				semantic::TypeSharedPointer boolType = std::make_shared<semantic::Type>( semantic::Type::Kind::Bool, semantic::qualname::classes::boolean::Name );
@@ -4058,6 +4188,79 @@ namespace uranite::ir::mir {
 	MIRVariableIdentifier MIRLowering::lowerBinaryOperation( hir::HIRBinaryOperation& hirBinaryOp ) {
 		MIRVariableIdentifier leftVariable = this->lowerExpression( hirBinaryOp.leftOperand );
 		MIRVariableIdentifier rightVariable = this->lowerExpression( hirBinaryOp.rightOperand );
+		if( hirBinaryOp.operatorKind == token::Type::KeywordIn ) {
+			semantic::TypeSharedPointer rightSideType = hirBinaryOp.rightOperand != nullptr ? hirBinaryOp.rightOperand->resolvedType : nullptr;
+			std::string ownerClassName = "";
+			if( rightSideType != nullptr ) {
+				semantic::TypeSharedPointer resolvedRightType = rightSideType;
+				if( resolvedRightType->kind == semantic::Type::Kind::Optional ) {
+					semantic::OptionalType* optionalType = static_cast<semantic::OptionalType*>( resolvedRightType.get() );
+					if( optionalType->inner != nullptr ) {
+						resolvedRightType = optionalType->inner;
+					}
+				}
+				if( resolvedRightType->kind == semantic::Type::Kind::String ) {
+					ownerClassName = semantic::qualname::classes::string::Qualified;
+				}
+				else {
+					ownerClassName = resolvedRightType->qualified.empty() == false ? resolvedRightType->qualified : resolvedRightType->name;
+				}
+				size_t genericBracketPosition = ownerClassName.find( '<' );
+				if( genericBracketPosition != std::string::npos ) {
+					ownerClassName = ownerClassName.substr( 0, genericBracketPosition );
+				}
+				if( resolvedRightType->kind == semantic::Type::Kind::Interface ) {
+					std::string interfaceQualifiedName = resolvedRightType->qualified.empty() == false ? resolvedRightType->qualified : resolvedRightType->name;
+					size_t interfaceGenericPosition = interfaceQualifiedName.find( '<' );
+					if( interfaceGenericPosition != std::string::npos ) {
+						interfaceQualifiedName = interfaceQualifiedName.substr( 0, interfaceGenericPosition );
+					}
+					if( interfaceQualifiedName.empty() == false ) {
+						ownerClassName = interfaceQualifiedName;
+					}
+				}
+				else if( this->typeRegistry != nullptr ) {
+					semantic::TypeSharedPointer resolvedOwnerType = this->typeRegistry->lookupType( ownerClassName );
+					if( resolvedOwnerType == nullptr ) {
+						resolvedOwnerType = this->typeRegistry->lookupType( resolvedRightType->name );
+					}
+					if( resolvedOwnerType != nullptr && resolvedOwnerType->qualified.empty() == false ) {
+						ownerClassName = resolvedOwnerType->qualified;
+						size_t genericPosition = ownerClassName.find( '<' );
+						if( genericPosition != std::string::npos ) {
+							ownerClassName = ownerClassName.substr( 0, genericPosition );
+						}
+					}
+				}
+			}
+			if( ownerClassName.empty() && this->currentFunction != nullptr ) {
+				std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator descriptorIterator = this->currentFunction->variableDescriptorTable.find( rightVariable );
+				if( descriptorIterator != this->currentFunction->variableDescriptorTable.end() && descriptorIterator->second.variableType != nullptr ) {
+					ownerClassName = descriptorIterator->second.variableType->qualified.empty() == false ? descriptorIterator->second.variableType->qualified : descriptorIterator->second.variableType->name;
+					size_t genericPosition = ownerClassName.find( '<' );
+					if( genericPosition != std::string::npos ) {
+						ownerClassName = ownerClassName.substr( 0, genericPosition );
+					}
+				}
+			}
+			std::string calledFunctionQualifiedName = semantic::qualname::interfaces::indexable::methods::Contains;
+			if( ownerClassName.empty() == false ) {
+				calledFunctionQualifiedName = fmt::format( "{}.{}", ownerClassName, semantic::qualname::interfaces::indexable::methods::Contains );
+			}
+			bool useInvoke = ( this->activeLandingPad != INVALID_BLOCK_IDENTIFIER );
+			MIRInstruction callInstruction( useInvoke ? MIRInstructionKind::InvokeFunction : MIRInstructionKind::CallFunction );
+			callInstruction.calledFunctionQualifiedName = calledFunctionQualifiedName;
+			callInstruction.sourceOperands.push_back( rightVariable );
+			callInstruction.sourceOperands.push_back( leftVariable );
+			callInstruction.operandType = hirBinaryOp.resolvedType;
+			callInstruction.sourceLocation = hirBinaryOp.sourceLocation;
+			callInstruction.landingPadTarget = this->activeLandingPad;
+			MIRVariableIdentifier resultVariable = this->currentFunction->allocateVariable(
+				"_contains", hirBinaryOp.resolvedType, false
+			);
+			callInstruction.destinationVariable = resultVariable;
+			return this->emitInstruction( callInstruction );
+		}
 		MIRInstructionKind instructionKind = MIRInstructionKind::NoOperation;
 		auto isFloatType = []( const semantic::TypeSharedPointer& type ) -> bool {
 			return type != nullptr &&
