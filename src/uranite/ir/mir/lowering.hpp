@@ -45,6 +45,11 @@ namespace uranite::ir::mir {
 		// Declaration lowering
 		void lowerFunctionDefinition( hir::HIRFunctionDefinition& hirFunction );
 		void lowerNestedFunction( hir::HIRFunctionDefinition& hirNested );
+		void lowerGlobalInitializer(
+			const std::string& globalName,
+			const std::string& functionName,
+			const hir::HIRNodeSharedPointer& initializerExpression
+		);
 		void lowerClassDefinition( hir::HIRClassDefinition& hirClass );
 		void lowerStructDefinition( hir::HIRStructDefinition& hirStruct );
 		void lowerEnumMethodDefinitions( hir::HIREnumDefinition& hirEnum );
