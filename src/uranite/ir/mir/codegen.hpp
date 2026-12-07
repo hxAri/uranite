@@ -101,6 +101,11 @@ namespace uranite::ir::mir {
  		bool isOptionalBoxedInnerType( const semantic::TypeSharedPointer& innerType );
  		bool optionalInnerIsScalarKind( const semantic::TypeSharedPointer& innerType );
  		llvm::Type* optionalScalarLLVMType( const semantic::TypeSharedPointer& innerType );
+ 		llvm::StructType* getOrCreateUnionLLVMType();
+ 		bool isUnionType( const semantic::TypeSharedPointer& semanticType ) const;
+ 		int32_t getUnionVariantTag( const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& valueType ) const;
+ 		llvm::Value* packUnionValue( llvm::Value* rawValue, const semantic::TypeSharedPointer& rawType, const semantic::TypeSharedPointer& unionType, MIRFunctionDefinition& functionDefinition );
+ 		llvm::Value* unpackUnionValue( llvm::Value* unionValue, const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& targetType, MIRFunctionDefinition& functionDefinition );
  		llvm::Value* createOptionalBox( llvm::Value* rawValue );
 		llvm::Value* unwrapOptionalOperand( MIRVariableIdentifier operandId, MIRFunctionDefinition& functionDefinition );
 		void emitOwnedBoxRelease( MIRVariableIdentifier variableId, MIRFunctionDefinition& functionDefinition );
