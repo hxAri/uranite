@@ -139,6 +139,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::LoadVariable:
 			case MIRInstructionKind::ComputeFieldAddress:
 			case MIRInstructionKind::ComputeIndexAddress:
+			case MIRInstructionKind::BoxUnion:
 			case MIRInstructionKind::CastType:
 			case MIRInstructionKind::AddressOf:
 			case MIRInstructionKind::HeapAllocate: {
