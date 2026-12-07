@@ -1318,6 +1318,41 @@ namespace uranite::semantic {
 						}
 					}
 				}
+				if( rightSideType->kind == Type::Kind::Interface ) {
+					InterfaceTypeSharedPointer interfaceType = std::static_pointer_cast<InterfaceType>( rightSideType );
+					std::vector<TypeSharedPointer> typesToCheck;
+					typesToCheck.push_back( interfaceType );
+					for( TypeSharedPointer& parentInterface : interfaceType->parentInterfaces ) {
+						typesToCheck.push_back( parentInterface );
+					}
+					if( interfaceType->parentInterfaces.empty() && interfaceType->astDeclaration ) {
+						for( ast::nodes::TypeNodeSharedPointer& parentNode : interfaceType->astDeclaration->parentInterfaces ) {
+							std::string parentName;
+							if( parentNode->kind == ast::Node::Kind::SimpleType ) {
+								parentName = static_cast<ast::nodes::SimpleTypeNode&>( *parentNode ).name;
+							}
+							else if( parentNode->kind == ast::Node::Kind::GenericType ) {
+								parentName = static_cast<ast::nodes::GenericTypeNode&>( *parentNode ).name;
+							}
+							if( parentName.empty() == false ) {
+								TypeSharedPointer resolvedType = this->typeRegistry.lookupType( parentName );
+								if( resolvedType ) {
+									typesToCheck.push_back( resolvedType );
+								}
+							}
+						}
+					}
+					for( TypeSharedPointer& checkType : typesToCheck ) {
+						std::string checkBaseName = checkType->name;
+						size_t angleBracketPosition = checkBaseName.find( '<' );
+						if( angleBracketPosition != std::string::npos ) {
+							checkBaseName = checkBaseName.substr( 0, angleBracketPosition );
+						}
+						if( checkType->qualified.find( qualname::Indexable ) == 0 || checkBaseName == qualname::interfaces::indexable::Name ) {
+							return this->typeRegistry.getBool();
+						}
+					}
+				}
 				std::string inOperatorErrorMessage = fmt::format( "type \"{}\" does not support \"in\" operator; implement Indexable interface with \"contains\" method", rightSideType->toString() );
 				this->diagnostic.error( expression.source, inOperatorErrorMessage );
 				return this->typeRegistry.getBool();
@@ -1629,7 +1664,6 @@ namespace uranite::semantic {
 			}
 		}
 		if( functionType->variadicParameterIndex >= 0 && functionType->variadicElementType ) {
-			size_t keywordOnlyCount = functionType->keywordOnlyParamNames.size();
 			size_t variadicEndIndex = positionalArgCount;
 			for( size_t index = fixedParamCount; index < variadicEndIndex; index++ ) {
 				TypeSharedPointer argumentType = this->analyzeExpression( expression.arguments[index] );
@@ -4113,7 +4147,6 @@ namespace uranite::semantic {
 				int bestScore = -1;
 				MethodInfo* bestMethod = nullptr;
 				bool bestIsExactArity = false;
-				bool ambiguous = false;
 				for( MethodInfo* candidate : filteredCandidates ) {
 					if( candidate->type == nullptr || candidate->type->kind != Type::Kind::Function ) {
 						continue;
@@ -4165,7 +4198,6 @@ namespace uranite::semantic {
 						bestScore = score;
 						bestMethod = candidate;
 						bestIsExactArity = candidateIsExactArity;
-						ambiguous = false;
 					}
 					else if( score == bestScore && bestMethod != nullptr ) {
 						if( candidateIsExactArity && bestIsExactArity == false ) {
@@ -5861,6 +5893,13 @@ namespace uranite::semantic {
 				if( genericTypeNode.name == qualname::classes::future::Name && genericTypeNode.typeArguments.size() == 1 ) {
 					TypeSharedPointer innerType = this->resolveType( genericTypeNode.typeArguments[0] );
 					return innerType ? this->typeRegistry.makeFuture( innerType ) : this->typeRegistry.getError();
+				}
+				if( genericTypeNode.name == "Union" ) {
+					std::vector<TypeSharedPointer> resolvedUnionTypes;
+					for( ast::nodes::TypeNodeSharedPointer& argumentNode : genericTypeNode.typeArguments ) {
+						resolvedUnionTypes.push_back( this->resolveType( argumentNode ) );
+					}
+					return this->typeRegistry.makeUnion( std::move( resolvedUnionTypes ) );
 				}
 				TypeSharedPointer baseType = this->typeRegistry.lookupType( genericTypeNode.name );
 				if( baseType == nullptr ) {
