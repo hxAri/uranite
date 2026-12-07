@@ -61,8 +61,28 @@ namespace uranite::semantic::qualname {
 			};
 		};
 		static constexpr const char* Puts = "puts";
+		namespace convert {
+			static constexpr const char* IntToString = "uranite.convert.convert.intToString";
+		};
 		namespace signal {
 			static constexpr const char* RegisterSignalHandlers = "uranite.os.signal.registerSignalHandlers";
+		};
+		namespace async {
+			static constexpr const char* Module = "uranite.concurrent.async.runtime";
+			static constexpr const char* Init = "uranite.concurrent.async.runtime.runtimeInit";
+			static constexpr const char* Spawn = "uranite.concurrent.async.runtime.runtimeSpawn";
+			static constexpr const char* Await = "uranite.concurrent.async.runtime.runtimeAwait";
+			static constexpr const char* Run = "uranite.concurrent.async.runtime.runtimeRun";
+			static constexpr const char* Complete = "uranite.concurrent.async.runtime.runtimeComplete";
+			static constexpr const char* Error = "uranite.concurrent.async.runtime.runtimeError";
+			static constexpr const char* Yield = "uranite.concurrent.async.runtime.runtimeYield";
+			static constexpr const char* Sleep = "uranite.concurrent.async.runtime.runtimeSleep";
+			static constexpr const char* AwaitFd = "uranite.concurrent.async.runtime.runtimeAwaitFd";
+			static constexpr const char* HasPending = "uranite.concurrent.async.runtime.runtimeHasPending";
+			static constexpr const char* TaskHasError = "uranite.concurrent.async.runtime.runtimeTaskHasError";
+			static constexpr const char* TaskGetError = "uranite.concurrent.async.runtime.runtimeTaskGetError";
+			static constexpr const char* TaskResult = "uranite.concurrent.async.runtime.runtimeTaskResult";
+			static constexpr const char* TaskState = "uranite.concurrent.async.runtime.runtimeTaskState";
 		};
 	};
 	
@@ -114,6 +134,28 @@ namespace uranite::semantic::qualname {
 	};
 	
 	namespace classes {
+		namespace asyncRuntime {
+			namespace runtime {
+				static inline const std::string Qualified = "uranite.concurrent.async.runtime.Runtime";
+				static constexpr const char* Package = "uranite.concurrent.async.runtime";
+				static constexpr const char* Name = "Runtime";
+			};
+			namespace nativeScheduler {
+				static inline const std::string Qualified = "uranite.concurrent.async.scheduler.NativeScheduler";
+				static constexpr const char* Package = "uranite.concurrent.async.scheduler";
+				static constexpr const char* Name = "NativeScheduler";
+			};
+			namespace task {
+				static inline const std::string Qualified = "uranite.os.task.task.Task";
+				static constexpr const char* Package = "uranite.os.task.task";
+				static constexpr const char* Name = "Task";
+			};
+			namespace future {
+				static inline const std::string Qualified = "uranite.builtin.Future";
+				static constexpr const char* Package = "uranite.builtin";
+				static constexpr const char* Name = "Future";
+			};
+		};
 		namespace object {
 			
 			static inline const std::string Qualified = "uranite.language.object.Object";
@@ -480,6 +522,9 @@ namespace uranite::semantic::qualname {
 			static constexpr const char* Name = "Indexable";
 			namespace methods {
 				static constexpr const char* Get = "get";
+				static constexpr const char* Set = "set";
+				static constexpr const char* Remove = "remove";
+				static constexpr const char* Contains = "contains";
 			};
 		};
 		namespace iterable {
