@@ -1829,15 +1829,17 @@ namespace uranite::parser {
 		lookup::SourceSharedPointer source = this->current().source;
 		if( this->match( token::Type::KeywordLambda ) ) {
 			std::vector<ast::nodes::FunctionParameterSharedPointer> parameters;
-			do {
-				bool isFinal = this->match( token::Type::KeywordFinal );
-				ast::nodes::TypeNodeSharedPointer parameterType = this->parseTypeNode();
-				std::string parameterName = this->expect( token::Type::Identifier, "expected parameter name" ).value;
-				ast::nodes::FunctionParameterSharedPointer parameter = std::make_shared<ast::nodes::FunctionParameterNode>( parameterName, parameterType, source );
-				parameter->isMutable = isFinal == false;
-				parameters.push_back( parameter );
+			if( this->check( token::Type::Colon ) == false ) {
+				do {
+					bool isFinal = this->match( token::Type::KeywordFinal );
+					ast::nodes::TypeNodeSharedPointer parameterType = this->parseTypeNode();
+					std::string parameterName = this->expect( token::Type::Identifier, "expected parameter name" ).value;
+					ast::nodes::FunctionParameterSharedPointer parameter = std::make_shared<ast::nodes::FunctionParameterNode>( parameterName, parameterType, source );
+					parameter->isMutable = isFinal == false;
+					parameters.push_back( parameter );
+				}
+				while( this->match( token::Type::Comma ) );
 			}
-			while( this->match( token::Type::Comma ) );
 			this->expect( token::Type::Colon, "expected ':' after lambda parameters" );
 			ast::nodes::ExpressionSharedPointer expression = this->parseExpression();
 			ast::nodes::ReturnStatementSharedPointer returnStatement = std::make_shared<ast::nodes::ReturnStatement>( expression, expression->source );
