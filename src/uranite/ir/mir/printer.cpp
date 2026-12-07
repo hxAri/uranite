@@ -185,6 +185,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::ConstantChar:         return "const.c";
 			case MIRInstructionKind::ConstantNone:         return "const.none";
 			case MIRInstructionKind::CastType:             return "cast";
+			case MIRInstructionKind::BoxUnion:             return "box.union";
 			case MIRInstructionKind::InstanceOfCheck:      return "instanceof";
 			case MIRInstructionKind::PhiNode:              return "phi";
 			case MIRInstructionKind::ThrowException:       return "throw";
