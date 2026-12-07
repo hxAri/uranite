@@ -54,6 +54,8 @@ namespace uranite::ir::hir {
 		
 		// Expression lowering
 		HIRNodeSharedPointer lowerExpression( const ast::nodes::ExpressionSharedPointer& expression );
+		HIRNodeSharedPointer coerceToExpectedType( HIRNodeSharedPointer expression, const semantic::TypeSharedPointer& expectedType );
+		int32_t findUnionVariantIndex( const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& valueType ) const;
 		
 		// Desugaring helpers
 		std::shared_ptr<HIRIf> desugarIfStatement( ast::nodes::IfStatement& ifStatement );
