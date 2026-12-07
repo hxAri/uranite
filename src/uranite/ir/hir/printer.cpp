@@ -373,6 +373,8 @@ namespace uranite::ir::hir {
 			case HIRNodeKind::Yield: return "Yield";
 			case HIRNodeKind::MatchExpression: return "MatchExpression";
 			case HIRNodeKind::ArrayLiteral: return "ArrayLiteral";
+			case HIRNodeKind::MapLiteral: return "MapLiteral";
+			case HIRNodeKind::SetLiteral: return "SetLiteral";
 			case HIRNodeKind::TupleLiteral: return "TupleLiteral";
 			case HIRNodeKind::TypeReference: return "TypeReference";
 			case HIRNodeKind::InstanceOf: return "InstanceOf";
