@@ -858,6 +858,23 @@ namespace uranite::ir::mir {
 				}
 			}
 		}
+		if( mirModule.globalInitializerOrder.empty() == false ) {
+			llvm::Function* mainFunction = this->llvmModule->getFunction( semantic::qualname::functions::main::Name );
+			if( mainFunction != nullptr && mainFunction->empty() == false ) {
+				llvm::BasicBlock* originalEntry = &mainFunction->getEntryBlock();
+				llvm::BasicBlock* globalInitBlock = llvm::BasicBlock::Create(
+					this->llvmContext, "global.init", mainFunction, originalEntry
+				);
+				llvm::IRBuilder<> globalInitBuilder( globalInitBlock );
+				for( const std::string& initializerName : mirModule.globalInitializerOrder ) {
+					llvm::Function* initializerFunction = this->llvmModule->getFunction( initializerName );
+					if( initializerFunction != nullptr ) {
+						globalInitBuilder.CreateCall( initializerFunction );
+					}
+				}
+				globalInitBuilder.CreateBr( originalEntry );
+			}
+		}
 		for( llvm::Function& function : *this->llvmModule ) {
 			if( function.isDeclaration() ) {
 				continue;
@@ -1284,7 +1301,6 @@ namespace uranite::ir::mir {
 		}
 		if( isMainFunction && llvmFunction->arg_size() >= 2 ) {
 			llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
-			llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
 			llvm::Value* argcValue = this->irBuilder.CreateSExt( llvmFunction->getArg( 0 ), i64Type, "argc.ext" );
 			llvm::Value* argvRaw = llvmFunction->getArg( 1 );
 			llvm::GlobalVariable* argcGlobal = this->llvmModule->getGlobalVariable( "argc", true );
@@ -1415,13 +1431,10 @@ namespace uranite::ir::mir {
 			this->emitPushFrame( frameFilename, frameLine, frameColumn, frameDisplayName );
 		}
 		if( isMainFunction && this->programHasAsyncFunctions ) {
-			llvm::Function* schedulerInitFunc = this->llvmModule->getFunction( "runtimeInit" );
+			llvm::Function* schedulerInitFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Init );
 			if( schedulerInitFunc == nullptr ) {
-				schedulerInitFunc = this->llvmModule->getFunction( "uraniteSchedulerInit" );
-				if( schedulerInitFunc == nullptr ) {
-					llvm::FunctionType* initType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
-					schedulerInitFunc = llvm::Function::Create( initType, llvm::Function::ExternalLinkage, "uraniteSchedulerInit", this->llvmModule.get() );
-				}
+				llvm::FunctionType* initType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
+				schedulerInitFunc = llvm::Function::Create( initType, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::Init, this->llvmModule.get() );
 			}
 			this->irBuilder.CreateCall( schedulerInitFunc );
 		}
@@ -1582,6 +1595,20 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::CastType:
 				this->generateCastType( instruction );
 				break;
+			case MIRInstructionKind::BoxUnion: {
+				if( instruction.destinationVariable == INVALID_VARIABLE_IDENTIFIER || instruction.sourceOperands.empty() ) {
+					break;
+				}
+				llvm::Value* rawValue = this->loadVariableValue( instruction.sourceOperands[0] );
+				bool sourceAlreadyUnion = instruction.operandType != nullptr && ( instruction.operandType->kind == semantic::Type::Kind::Union || instruction.operandType->name.rfind( "Union<", 0 ) == 0 );
+				if( sourceAlreadyUnion ) {
+					this->setVariableValue( instruction.destinationVariable, rawValue );
+					break;
+				}
+				llvm::Value* boxedValue = this->packUnionValue( rawValue, instruction.operandType, instruction.castTargetType, functionDefinition );
+				this->setVariableValue( instruction.destinationVariable, boxedValue );
+				break;
+			}
 			case MIRInstructionKind::CallFunction:
 				this->generateCallFunction( instruction, functionDefinition );
 				break;
@@ -1743,7 +1770,6 @@ namespace uranite::ir::mir {
 					llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
 					llvm::Function* matchesFunction = this->getOrCreateExceptionMatchesAny();
 					llvm::Function* rethrowFunction = this->getOrCreateUraniteRethrow();
-					llvm::BasicBlock* dispatchBlock = this->irBuilder.GetInsertBlock();
 					bool catchAllReached = false;
 					for( size_t handlerIndex = 0; handlerIndex < instruction.exceptionHandlerTargets.size(); handlerIndex++ ) {
 						if( catchAllReached ) {
@@ -1885,6 +1911,337 @@ namespace uranite::ir::mir {
 								if( sourceTypeName == targetTypeName ) {
 									isMatch = true;
 								}
+								std::string targetQualifiedName = instruction.operandType->qualified.empty() == false ? instruction.operandType->qualified : targetTypeName;
+								size_t targetQualifiedBracketPosition = targetQualifiedName.find( '<' );
+								if( targetQualifiedBracketPosition != std::string::npos ) {
+									targetQualifiedName = targetQualifiedName.substr( 0, targetQualifiedBracketPosition );
+								}
+								bool targetIsNoneType = ( targetTypeName == semantic::qualname::classes::nonetype::Name ) ||
+									( targetQualifiedName == semantic::qualname::NoneType );
+								if( descriptor.variableType->kind == semantic::Type::Kind::Optional ) {
+									semantic::OptionalType* optionalType = static_cast<semantic::OptionalType*>( descriptor.variableType.get() );
+									llvm::Value* optionalValue = this->loadVariableValue( sourceVar );
+									llvm::PointerType* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
+									llvm::Value* isNullValue = llvm::ConstantInt::getTrue( this->llvmContext );
+									if( optionalValue != nullptr && optionalValue->getType()->isPointerTy() ) {
+										isNullValue = this->irBuilder.CreateICmpEQ(
+											optionalValue,
+											llvm::ConstantPointerNull::get( pointerType ),
+											"instanceof.opt.isnull"
+										);
+									}
+									llvm::Value* presentResult = llvm::ConstantInt::getFalse( this->llvmContext );
+									if( targetIsNoneType == false && optionalType->inner != nullptr ) {
+										semantic::TypeSharedPointer innerType = optionalType->inner;
+										std::string innerName = innerType->name;
+										size_t innerBracket = innerName.find( '<' );
+										if( innerBracket != std::string::npos ) {
+											innerName = innerName.substr( 0, innerBracket );
+										}
+										std::string innerQualifiedName = innerType->qualified.empty() == false ? innerType->qualified : innerName;
+										size_t innerQualifiedBracket = innerQualifiedName.find( '<' );
+										if( innerQualifiedBracket != std::string::npos ) {
+											innerQualifiedName = innerQualifiedName.substr( 0, innerQualifiedBracket );
+										}
+										bool innerStaticMatch = ( innerName == targetTypeName || innerQualifiedName == targetQualifiedName );
+										if( innerStaticMatch == false && innerType->kind == semantic::Type::Kind::Class ) {
+											semantic::ClassType* innerClass = static_cast<semantic::ClassType*>( innerType.get() );
+											semantic::TypeSharedPointer current = innerClass->baseClass;
+											while( current != nullptr && innerStaticMatch == false ) {
+												std::string currentName = current->name;
+												size_t currentBracket = currentName.find( '<' );
+												if( currentBracket != std::string::npos ) {
+													currentName = currentName.substr( 0, currentBracket );
+												}
+												std::string currentQualified = current->qualified.empty() == false ? current->qualified : currentName;
+												size_t currentQualifiedBracket = currentQualified.find( '<' );
+												if( currentQualifiedBracket != std::string::npos ) {
+													currentQualified = currentQualified.substr( 0, currentQualifiedBracket );
+												}
+												if( currentName == targetTypeName || currentQualified == targetQualifiedName ) {
+													innerStaticMatch = true;
+													break;
+												}
+												if( current->kind == semantic::Type::Kind::Class ) {
+													current = static_cast<semantic::ClassType*>( current.get() )->baseClass;
+												}
+												else {
+													break;
+												}
+											}
+											if( innerStaticMatch == false && ( innerClass->implementsInterface( targetQualifiedName ) || innerClass->implementsInterface( targetTypeName ) ) ) {
+												innerStaticMatch = true;
+											}
+										}
+										if( innerStaticMatch == false && innerType->kind == semantic::Type::Kind::Union ) {
+											semantic::UnionType* unionType = static_cast<semantic::UnionType*>( innerType.get() );
+											llvm::StructType* unionLLVMType = this->getOrCreateUnionLLVMType();
+											llvm::Value* tagValue = nullptr;
+											llvm::Value* payloadValue = nullptr;
+											if( optionalValue != nullptr && optionalValue->getType() == unionLLVMType ) {
+												tagValue = this->irBuilder.CreateExtractValue( optionalValue, { 0 }, "instanceof.opt.union.tag" );
+												payloadValue = this->irBuilder.CreateExtractValue( optionalValue, { 1 }, "instanceof.opt.union.payload" );
+											}
+											else if( optionalValue != nullptr && optionalValue->getType()->isPointerTy() ) {
+												llvm::Value* tagPointer = this->irBuilder.CreateStructGEP( unionLLVMType, optionalValue, 0, "instanceof.opt.union.tag.ptr" );
+												llvm::Value* payloadPointer = this->irBuilder.CreateStructGEP( unionLLVMType, optionalValue, 1, "instanceof.opt.union.payload.ptr" );
+												tagValue = this->irBuilder.CreateLoad( llvm::Type::getInt32Ty( this->llvmContext ), tagPointer, "instanceof.opt.union.tag" );
+												payloadValue = this->irBuilder.CreateLoad( llvm::Type::getInt64Ty( this->llvmContext ), payloadPointer, "instanceof.opt.union.payload" );
+											}
+											if( tagValue != nullptr && payloadValue != nullptr ) {
+												llvm::Value* anyMatchValue = llvm::ConstantInt::getFalse( this->llvmContext );
+												for( size_t index = 0; index < unionType->types.size(); index++ ) {
+													const semantic::TypeSharedPointer& memberType = unionType->types[index];
+													if( memberType == nullptr ) {
+														continue;
+													}
+													llvm::Value* tagMatch = this->irBuilder.CreateICmpEQ(
+														tagValue,
+														llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), static_cast<uint64_t>( index ), true ),
+														"instanceof.opt.union.tagmatch"
+													);
+													std::string memberName = memberType->name;
+													size_t memberBracket = memberName.find( '<' );
+													if( memberBracket != std::string::npos ) {
+														memberName = memberName.substr( 0, memberBracket );
+													}
+													std::string memberQualifiedName = memberType->qualified.empty() == false ? memberType->qualified : memberName;
+													size_t memberQualifiedBracket = memberQualifiedName.find( '<' );
+													if( memberQualifiedBracket != std::string::npos ) {
+														memberQualifiedName = memberQualifiedName.substr( 0, memberQualifiedBracket );
+													}
+													bool staticMemberMatch = ( memberName == targetTypeName || memberQualifiedName == targetQualifiedName );
+													if( staticMemberMatch == false && instruction.operandType->kind == semantic::Type::Kind::Class && memberType->kind == semantic::Type::Kind::Class ) {
+														semantic::TypeSharedPointer current = memberType;
+														while( current != nullptr && current->kind == semantic::Type::Kind::Class ) {
+															std::string currentName = current->name;
+															size_t currentBracket = currentName.find( '<' );
+															if( currentBracket != std::string::npos ) {
+																currentName = currentName.substr( 0, currentBracket );
+															}
+															std::string currentQualified = current->qualified.empty() == false ? current->qualified : currentName;
+															size_t currentQualifiedBracket = currentQualified.find( '<' );
+															if( currentQualifiedBracket != std::string::npos ) {
+																currentQualified = currentQualified.substr( 0, currentQualifiedBracket );
+															}
+															if( currentName == targetTypeName || currentQualified == targetQualifiedName ) {
+																staticMemberMatch = true;
+																break;
+															}
+															semantic::ClassType* currentClass = static_cast<semantic::ClassType*>( current.get() );
+															current = currentClass->baseClass;
+														}
+													}
+													if( staticMemberMatch == false && instruction.operandType->kind == semantic::Type::Kind::Interface && memberType->kind == semantic::Type::Kind::Class ) {
+														semantic::ClassType* memberClass = static_cast<semantic::ClassType*>( memberType.get() );
+														if( memberClass->implementsInterface( targetQualifiedName ) || memberClass->implementsInterface( targetTypeName ) ) {
+															staticMemberMatch = true;
+														}
+													}
+													llvm::Value* memberMatch = staticMemberMatch ? llvm::ConstantInt::getTrue( this->llvmContext ) : llvm::ConstantInt::getFalse( this->llvmContext );
+													llvm::Type* memberLLVMType = this->toLLVMType( memberType );
+													bool memberIsObjectPointer = memberLLVMType != nullptr && memberLLVMType->isPointerTy() &&
+														memberType->kind != semantic::Type::Kind::Function &&
+														memberType->kind != semantic::Type::Kind::Callable;
+													if( staticMemberMatch == false && memberIsObjectPointer &&
+														( memberType->kind == semantic::Type::Kind::Class || memberType->kind == semantic::Type::Kind::Interface ) &&
+														( instruction.operandType->kind == semantic::Type::Kind::Class || instruction.operandType->kind == semantic::Type::Kind::Interface ) ) {
+														llvm::PointerType* instanceOfPointerType = llvm::PointerType::getUnqual( this->llvmContext );
+														llvm::Value* objectPointer = this->irBuilder.CreateIntToPtr( payloadValue, instanceOfPointerType, "instanceof.opt.union.ptr" );
+														int runtimeVtableFieldIndex = this->getVtableFieldIndex( memberName );
+														if( runtimeVtableFieldIndex >= 0 ) {
+															std::vector<llvm::GlobalVariable*> candidateGlobals = this->collectInstanceofCandidates( instruction.operandType );
+															if( candidateGlobals.empty() == false ) {
+																llvm::GlobalVariable* nullSentinel = this->getOrCreateInstanceofNullSentinel();
+																llvm::Value* isNullObject = this->irBuilder.CreateICmpEQ( objectPointer, llvm::ConstantPointerNull::get( instanceOfPointerType ), "instanceof.opt.union.isnull" );
+																llvm::Value* isNotNullObject = this->irBuilder.CreateNot( isNullObject, "instanceof.opt.union.notnull" );
+																llvm::Value* shouldDeref = this->irBuilder.CreateAnd( tagMatch, isNotNullObject, "instanceof.opt.union.shouldderef" );
+																llvm::Value* sentinelPointer = this->irBuilder.CreateBitCast( nullSentinel, instanceOfPointerType, "instanceof.opt.union.sentinel" );
+																llvm::Value* safeObjectPointer = this->irBuilder.CreateSelect( shouldDeref, objectPointer, sentinelPointer, "instanceof.opt.union.safeobj" );
+																std::vector<llvm::Type*> instanceOfWrapperFields( runtimeVtableFieldIndex + 1, instanceOfPointerType );
+																llvm::StructType* instanceOfWrapperType = llvm::StructType::get( this->llvmContext, instanceOfWrapperFields );
+																llvm::Value* vtableSlotPointer = this->irBuilder.CreateStructGEP(
+																	instanceOfWrapperType,
+																	safeObjectPointer,
+																	static_cast<unsigned>( runtimeVtableFieldIndex ),
+																	"instanceof.opt.union.slot"
+																);
+																llvm::Value* typeIdValue = this->irBuilder.CreateLoad( instanceOfPointerType, vtableSlotPointer, "instanceof.opt.union.typeid" );
+																llvm::Value* objectMatch = llvm::ConstantInt::getFalse( this->llvmContext );
+																for( llvm::GlobalVariable* candidateGlobal : candidateGlobals ) {
+																	llvm::Value* candidatePointer = this->irBuilder.CreateBitCast( candidateGlobal, instanceOfPointerType, "instanceof.opt.union.cand" );
+																	llvm::Value* candidateEquals = this->irBuilder.CreateICmpEQ( typeIdValue, candidatePointer, "instanceof.opt.union.cmp" );
+																	objectMatch = this->irBuilder.CreateOr( objectMatch, candidateEquals, "instanceof.opt.union.any" );
+																}
+																memberMatch = this->irBuilder.CreateAnd( shouldDeref, objectMatch, "instanceof.opt.union.objmatch" );
+															}
+														}
+													}
+													llvm::Value* taggedMemberMatch = this->irBuilder.CreateAnd( tagMatch, memberMatch, "instanceof.opt.union.member" );
+													anyMatchValue = this->irBuilder.CreateOr( anyMatchValue, taggedMemberMatch, "instanceof.opt.union.result" );
+												}
+												presentResult = anyMatchValue;
+											}
+										}
+										if( innerStaticMatch ) {
+											presentResult = llvm::ConstantInt::getTrue( this->llvmContext );
+										}
+										else if( ( innerType->kind == semantic::Type::Kind::Class || innerType->kind == semantic::Type::Kind::Interface ) && optionalValue != nullptr && optionalValue->getType()->isPointerTy() ) {
+											int runtimeVtableFieldIndex = this->getVtableFieldIndex( innerName );
+											if( runtimeVtableFieldIndex >= 0 ) {
+												std::vector<llvm::GlobalVariable*> candidateGlobals = this->collectInstanceofCandidates( instruction.operandType );
+												if( candidateGlobals.empty() == false ) {
+													llvm::PointerType* instanceOfPointerType = llvm::PointerType::getUnqual( this->llvmContext );
+													llvm::GlobalVariable* nullSentinel = this->getOrCreateInstanceofNullSentinel();
+													llvm::Value* sentinelPointer = this->irBuilder.CreateBitCast( nullSentinel, instanceOfPointerType, "instanceof.opt.sentinel" );
+													llvm::Value* safeObjectPointer = this->irBuilder.CreateSelect( isNullValue, sentinelPointer, optionalValue, "instanceof.opt.safeobj" );
+													std::vector<llvm::Type*> instanceOfWrapperFields( runtimeVtableFieldIndex + 1, instanceOfPointerType );
+													llvm::StructType* instanceOfWrapperType = llvm::StructType::get( this->llvmContext, instanceOfWrapperFields );
+													llvm::Value* vtableSlotPointer = this->irBuilder.CreateStructGEP(
+														instanceOfWrapperType,
+														safeObjectPointer,
+														static_cast<unsigned>( runtimeVtableFieldIndex ),
+														"instanceof.opt.slot"
+													);
+													llvm::Value* typeIdValue = this->irBuilder.CreateLoad( instanceOfPointerType, vtableSlotPointer, "instanceof.opt.typeid" );
+													llvm::Value* anyMatchValue = llvm::ConstantInt::getFalse( this->llvmContext );
+													for( llvm::GlobalVariable* candidateGlobal : candidateGlobals ) {
+														llvm::Value* candidatePointer = this->irBuilder.CreateBitCast( candidateGlobal, instanceOfPointerType, "instanceof.opt.cand" );
+														llvm::Value* candidateEquals = this->irBuilder.CreateICmpEQ( typeIdValue, candidatePointer, "instanceof.opt.cmp" );
+														anyMatchValue = this->irBuilder.CreateOr( anyMatchValue, candidateEquals, "instanceof.opt.any" );
+													}
+													presentResult = anyMatchValue;
+												}
+											}
+										}
+									}
+									llvm::Value* noneResult = targetIsNoneType ? llvm::ConstantInt::getTrue( this->llvmContext ) : llvm::ConstantInt::getFalse( this->llvmContext );
+									llvm::Value* finalResult = this->irBuilder.CreateSelect( isNullValue, noneResult, presentResult, "instanceof.opt.result" );
+									this->setVariableValue( instruction.destinationVariable, finalResult );
+									runtimeResultEmitted = true;
+								}
+								else if( descriptor.variableType->kind == semantic::Type::Kind::Union || ( descriptor.variableType->name.rfind( "Union<", 0 ) == 0 ) ) {
+									semantic::UnionType* unionType = static_cast<semantic::UnionType*>( descriptor.variableType.get() );
+									llvm::Value* unionValue = this->loadVariableValue( sourceVar );
+									llvm::StructType* unionLLVMType = this->getOrCreateUnionLLVMType();
+									llvm::Value* tagValue = nullptr;
+									llvm::Value* payloadValue = nullptr;
+									if( unionValue != nullptr && unionValue->getType() == unionLLVMType ) {
+										tagValue = this->irBuilder.CreateExtractValue( unionValue, { 0 }, "instanceof.union.tag" );
+										payloadValue = this->irBuilder.CreateExtractValue( unionValue, { 1 }, "instanceof.union.payload" );
+									}
+									else if( unionValue != nullptr && unionValue->getType()->isPointerTy() ) {
+										llvm::Value* tagPointer = this->irBuilder.CreateStructGEP( unionLLVMType, unionValue, 0, "instanceof.union.tag.ptr" );
+										llvm::Value* payloadPointer = this->irBuilder.CreateStructGEP( unionLLVMType, unionValue, 1, "instanceof.union.payload.ptr" );
+										tagValue = this->irBuilder.CreateLoad( llvm::Type::getInt32Ty( this->llvmContext ), tagPointer, "instanceof.union.tag" );
+										payloadValue = this->irBuilder.CreateLoad( llvm::Type::getInt64Ty( this->llvmContext ), payloadPointer, "instanceof.union.payload" );
+									}
+									if( tagValue != nullptr && payloadValue != nullptr ) {
+										llvm::Value* anyMatchValue = llvm::ConstantInt::getFalse( this->llvmContext );
+										for( size_t index = 0; index < unionType->types.size(); index++ ) {
+											const semantic::TypeSharedPointer& memberType = unionType->types[index];
+											if( memberType == nullptr ) {
+												continue;
+											}
+											llvm::Value* tagMatch = this->irBuilder.CreateICmpEQ(
+												tagValue,
+												llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), static_cast<uint64_t>( index ), true ),
+												"instanceof.union.tagmatch"
+											);
+											std::string memberName = memberType->name;
+											size_t memberBracket = memberName.find( '<' );
+											if( memberBracket != std::string::npos ) {
+												memberName = memberName.substr( 0, memberBracket );
+											}
+											std::string memberQualifiedName = memberType->qualified.empty() == false ? memberType->qualified : memberName;
+											size_t memberQualifiedBracket = memberQualifiedName.find( '<' );
+											if( memberQualifiedBracket != std::string::npos ) {
+												memberQualifiedName = memberQualifiedName.substr( 0, memberQualifiedBracket );
+											}
+											bool staticMemberMatch = ( memberName == targetTypeName || memberQualifiedName == targetQualifiedName );
+											if( staticMemberMatch == false ) {
+												bool memberIsCallable = ( memberType->kind == semantic::Type::Kind::Callable || memberType->kind == semantic::Type::Kind::Function );
+												bool targetIsCallable = ( instruction.operandType->kind == semantic::Type::Kind::Callable || instruction.operandType->kind == semantic::Type::Kind::Function );
+												if( memberIsCallable && targetIsCallable ) {
+													staticMemberMatch = true;
+												}
+											}
+											if( staticMemberMatch == false && instruction.operandType->kind == semantic::Type::Kind::Class && memberType->kind == semantic::Type::Kind::Class ) {
+												semantic::TypeSharedPointer current = memberType;
+												while( current != nullptr && current->kind == semantic::Type::Kind::Class ) {
+													std::string currentName = current->name;
+													size_t currentBracket = currentName.find( '<' );
+													if( currentBracket != std::string::npos ) {
+														currentName = currentName.substr( 0, currentBracket );
+													}
+													std::string currentQualified = current->qualified.empty() == false ? current->qualified : currentName;
+													size_t currentQualifiedBracket = currentQualified.find( '<' );
+													if( currentQualifiedBracket != std::string::npos ) {
+														currentQualified = currentQualified.substr( 0, currentQualifiedBracket );
+													}
+													if( currentName == targetTypeName || currentQualified == targetQualifiedName ) {
+														staticMemberMatch = true;
+														break;
+													}
+													semantic::ClassType* currentClass = static_cast<semantic::ClassType*>( current.get() );
+													current = currentClass->baseClass;
+												}
+											}
+											if( staticMemberMatch == false && instruction.operandType->kind == semantic::Type::Kind::Interface && memberType->kind == semantic::Type::Kind::Class ) {
+												semantic::ClassType* memberClass = static_cast<semantic::ClassType*>( memberType.get() );
+												if( memberClass->implementsInterface( targetQualifiedName ) || memberClass->implementsInterface( targetTypeName ) ) {
+													staticMemberMatch = true;
+												}
+											}
+											llvm::Value* memberMatch = staticMemberMatch ? llvm::ConstantInt::getTrue( this->llvmContext ) : llvm::ConstantInt::getFalse( this->llvmContext );
+											llvm::Type* memberLLVMType = this->toLLVMType( memberType );
+											bool memberIsObjectPointer = memberLLVMType != nullptr && memberLLVMType->isPointerTy() &&
+												memberType->kind != semantic::Type::Kind::Function &&
+												memberType->kind != semantic::Type::Kind::Callable;
+											if( staticMemberMatch == false && memberIsObjectPointer &&
+												( memberType->kind == semantic::Type::Kind::Class || memberType->kind == semantic::Type::Kind::Interface ) &&
+												( instruction.operandType->kind == semantic::Type::Kind::Class || instruction.operandType->kind == semantic::Type::Kind::Interface ) ) {
+												llvm::PointerType* instanceOfPointerType = llvm::PointerType::getUnqual( this->llvmContext );
+												llvm::Value* objectPointer = this->irBuilder.CreateIntToPtr( payloadValue, instanceOfPointerType, "instanceof.union.ptr" );
+												int runtimeVtableFieldIndex = this->getVtableFieldIndex( memberName );
+												if( runtimeVtableFieldIndex >= 0 ) {
+													std::vector<llvm::GlobalVariable*> candidateGlobals = this->collectInstanceofCandidates( instruction.operandType );
+													if( candidateGlobals.empty() == false ) {
+														llvm::GlobalVariable* nullSentinel = this->getOrCreateInstanceofNullSentinel();
+														llvm::Value* isNullValue = this->irBuilder.CreateICmpEQ( objectPointer, llvm::ConstantPointerNull::get( instanceOfPointerType ), "instanceof.union.isnull" );
+														llvm::Value* isNotNullValue = this->irBuilder.CreateNot( isNullValue, "instanceof.union.notnull" );
+														llvm::Value* shouldDeref = this->irBuilder.CreateAnd( tagMatch, isNotNullValue, "instanceof.union.shouldderef" );
+														llvm::Value* sentinelPointer = this->irBuilder.CreateBitCast( nullSentinel, instanceOfPointerType, "instanceof.union.sentinel" );
+														llvm::Value* safeObjectPointer = this->irBuilder.CreateSelect( shouldDeref, objectPointer, sentinelPointer, "instanceof.union.safeobj" );
+														std::vector<llvm::Type*> instanceOfWrapperFields( runtimeVtableFieldIndex + 1, instanceOfPointerType );
+														llvm::StructType* instanceOfWrapperType = llvm::StructType::get( this->llvmContext, instanceOfWrapperFields );
+														llvm::Value* vtableSlotPointer = this->irBuilder.CreateStructGEP(
+															instanceOfWrapperType,
+															safeObjectPointer,
+															static_cast<unsigned>( runtimeVtableFieldIndex ),
+															"instanceof.union.slot"
+														);
+														llvm::Value* typeIdValue = this->irBuilder.CreateLoad( instanceOfPointerType, vtableSlotPointer, "instanceof.union.typeid" );
+														llvm::Value* objectMatch = llvm::ConstantInt::getFalse( this->llvmContext );
+														for( llvm::GlobalVariable* candidateGlobal : candidateGlobals ) {
+															llvm::Value* candidatePointer = this->irBuilder.CreateBitCast( candidateGlobal, instanceOfPointerType, "instanceof.union.cand" );
+															llvm::Value* candidateEquals = this->irBuilder.CreateICmpEQ( typeIdValue, candidatePointer, "instanceof.union.cmp" );
+															objectMatch = this->irBuilder.CreateOr( objectMatch, candidateEquals, "instanceof.union.any" );
+														}
+														memberMatch = this->irBuilder.CreateAnd( shouldDeref, objectMatch, "instanceof.union.objmatch" );
+													}
+												}
+											}
+											llvm::Value* taggedMemberMatch = this->irBuilder.CreateAnd( tagMatch, memberMatch, "instanceof.union.member" );
+											anyMatchValue = this->irBuilder.CreateOr( anyMatchValue, taggedMemberMatch, "instanceof.union.result" );
+										}
+										this->setVariableValue( instruction.destinationVariable, anyMatchValue );
+										runtimeResultEmitted = true;
+									}
+									else {
+										isMatch = false;
+									}
+								}
 								else if( descriptor.variableType->kind == semantic::Type::Kind::Class ) {
 									semantic::ClassType* classPtr = static_cast<semantic::ClassType*>( descriptor.variableType.get() );
 									semantic::TypeSharedPointer current = classPtr->baseClass;
@@ -1947,7 +2304,7 @@ namespace uranite::ir::mir {
 								// interface-typed receivers), compare the per-class typeid
 								// stored in the object's vtable slot against the typeid
 								// globals of the target and all its concrete subtypes.
-								if( isMatch == false ) {
+								if( isMatch == false && runtimeResultEmitted == false ) {
 									semantic::TypeSharedPointer runtimeSourceType = descriptor.variableType;
 									if( runtimeSourceType->kind == semantic::Type::Kind::Optional ) {
 										semantic::OptionalType* runtimeOptionalType = static_cast<semantic::OptionalType*>( runtimeSourceType.get() );
@@ -2174,6 +2531,12 @@ namespace uranite::ir::mir {
 			if( descriptor.variableType != nullptr ) {
 				variableType = this->toLLVMType( descriptor.variableType );
 			}
+			else if( instruction.operandType != nullptr ) {
+				variableType = this->toLLVMType( instruction.operandType );
+			}
+		}
+		else if( instruction.operandType != nullptr ) {
+			variableType = this->toLLVMType( instruction.operandType );
 		}
 		if( variableType->isVoidTy() ) {
 			variableType = llvm::Type::getInt64Ty( this->llvmContext );
@@ -2211,9 +2574,7 @@ namespace uranite::ir::mir {
 					semantic::EnumTypeSharedPointer et = std::static_pointer_cast<semantic::EnumType>( gt );
 					std::vector<llvm::Type*> fts;
 					if( et->astDeclaration != nullptr ) {
-						for( const ast::nodes::EnumVariantSharedPointer& av : et->astDeclaration->variants ) {
-							fts.push_back( llvm::Type::getInt32Ty( this->llvmContext ) );
-						}
+						fts.resize( et->astDeclaration->variants.size(), llvm::Type::getInt32Ty( this->llvmContext ) );
 					}
 					if( fts.empty() == false ) {
 						llvm::StructType* st = llvm::StructType::create( this->llvmContext, fts, globalName );
@@ -2262,6 +2623,11 @@ namespace uranite::ir::mir {
 							break;
 						case MIRModuleConstant::String:
 							constantValue = this->irBuilder.CreateGlobalStringPtr( constant.stringValue, "const.str" );
+							break;
+						case MIRModuleConstant::Null:
+							constantValue = llvm::ConstantPointerNull::get(
+								llvm::PointerType::getUnqual( this->llvmContext )
+							);
 							break;
 					}
 					if( constantValue != nullptr ) {
@@ -2443,6 +2809,43 @@ namespace uranite::ir::mir {
  		bool sourceIsOptionalValue = sourceSemaType != nullptr && sourceSemaType->kind == semantic::Type::Kind::Optional;
  		if( destinationSemaType != nullptr && destinationSemaType->kind == semantic::Type::Kind::Optional ) {
  			semantic::OptionalType* destinationOptional = static_cast<semantic::OptionalType*>( destinationSemaType.get() );
+ 			if( destinationOptional->inner != nullptr && destinationOptional->inner->kind == semantic::Type::Kind::Union ) {
+ 				this->emitOwnedBoxRelease( instruction.destinationVariable, functionDefinition );
+ 				if( sourceIsNoneLiteral ) {
+ 					this->irBuilder.CreateStore(
+ 						llvm::ConstantPointerNull::get( llvm::PointerType::getUnqual( this->llvmContext ) ),
+ 						destinationPointer
+ 					);
+ 					return;
+ 				}
+ 				if( sourceIsOptionalValue ) {
+ 					this->optionalOwnedBoxes.erase( instruction.destinationVariable );
+ 					if( sourceValue->getType()->isIntegerTy() ) {
+ 						sourceValue = this->irBuilder.CreateIntToPtr(
+ 							sourceValue, llvm::PointerType::getUnqual( this->llvmContext ), "opt.union.copy.itop"
+ 						);
+ 					}
+ 					else if( sourceValue->getType()->isPointerTy() == false ) {
+ 						// keep as-is
+ 					}
+ 					this->irBuilder.CreateStore( sourceValue, destinationPointer );
+ 					return;
+ 				}
+ 				if( sourceSemaType != nullptr && sourceSemaType->kind == semantic::Type::Kind::Union ) {
+ 					this->optionalOwnedBoxes.erase( instruction.destinationVariable );
+ 					if( sourceValue->getType()->isIntegerTy() ) {
+ 						sourceValue = this->irBuilder.CreateIntToPtr(
+ 							sourceValue, llvm::PointerType::getUnqual( this->llvmContext ), "opt.union.itop"
+ 						);
+ 					}
+ 					this->irBuilder.CreateStore( sourceValue, destinationPointer );
+ 					return;
+ 				}
+ 				llvm::Value* packedValue = this->packUnionValue( sourceValue, sourceSemaType, destinationOptional->inner, functionDefinition );
+ 				this->optionalOwnedBoxes.erase( instruction.destinationVariable );
+ 				this->irBuilder.CreateStore( packedValue, destinationPointer );
+ 				return;
+ 			}
  			if( this->isOptionalBoxedInnerType( destinationOptional->inner ) ) {
  				this->emitOwnedBoxRelease( instruction.destinationVariable, functionDefinition );
  				if( sourceIsNoneLiteral ) {
@@ -2555,6 +2958,72 @@ namespace uranite::ir::mir {
  				}
  			}
  		}
+		llvm::StructType* unionLLVMType = this->getOrCreateUnionLLVMType();
+		bool destinationIsUnion = ( destinationSemaType != nullptr && ( destinationSemaType->kind == semantic::Type::Kind::Union || destinationSemaType->name.rfind( "Union<", 0 ) == 0 ) ) ||
+			( targetStoreType == unionLLVMType );
+		bool sourceIsUnion = ( sourceSemaType != nullptr && ( sourceSemaType->kind == semantic::Type::Kind::Union || sourceSemaType->name.rfind( "Union<", 0 ) == 0 ) ) ||
+			( sourceValue->getType() == unionLLVMType );
+		bool destinationIsOptional = destinationSemaType != nullptr && destinationSemaType->kind == semantic::Type::Kind::Optional;
+		bool sourceIsOptional = sourceSemaType != nullptr && sourceSemaType->kind == semantic::Type::Kind::Optional;
+		if( destinationIsOptional ) {
+			destinationIsUnion = false;
+		}
+		if( sourceIsOptional ) {
+			sourceIsUnion = false;
+		}
+		bool destinationIsOpaqueGeneric = destinationSemaType != nullptr && (
+			destinationSemaType->kind == semantic::Type::Kind::GenericParameter ||
+			destinationSemaType->kind == semantic::Type::Kind::Unresolved );
+		bool sourceIsOpaqueGeneric = sourceSemaType != nullptr && (
+			sourceSemaType->kind == semantic::Type::Kind::GenericParameter ||
+			sourceSemaType->kind == semantic::Type::Kind::Unresolved );
+		if( destinationIsUnion && sourceIsUnion == false && sourceIsOpaqueGeneric == false && sourceIsOptional == false ) {
+			llvm::Value* rawSourceValue = sourceValue;
+			llvm::Value* packedValue = this->packUnionValue( rawSourceValue, sourceSemaType, destinationSemaType, functionDefinition );
+			this->irBuilder.CreateStore( packedValue, destinationPointer );
+			return;
+		}
+		if( sourceIsUnion && destinationIsUnion == false && destinationIsOpaqueGeneric == false && destinationIsOptional == false ) {
+			llvm::Value* unionValue = sourceValue;
+			llvm::Value* unpackedValue = this->unpackUnionValue( unionValue, sourceSemaType, destinationSemaType, functionDefinition );
+			if( unpackedValue != nullptr ) {
+				sourceValue = unpackedValue;
+				if( sourceValue->getType() != targetStoreType ) {
+					if( sourceValue->getType()->isIntegerTy() && targetStoreType->isIntegerTy() ) {
+						sourceValue = this->irBuilder.CreateIntCast( sourceValue, targetStoreType, true, "union.unbox.icast" );
+					}
+					else if( sourceValue->getType()->isPointerTy() && targetStoreType->isPointerTy() ) {
+						sourceValue = this->irBuilder.CreateBitCast( sourceValue, targetStoreType, "union.unbox.pcast" );
+					}
+					else if( sourceValue->getType()->isIntegerTy() && targetStoreType->isPointerTy() ) {
+						sourceValue = this->irBuilder.CreateIntToPtr( sourceValue, targetStoreType, "union.unbox.itop" );
+					}
+					else if( sourceValue->getType()->isPointerTy() && targetStoreType->isIntegerTy() ) {
+						sourceValue = this->irBuilder.CreatePtrToInt( sourceValue, targetStoreType, "union.unbox.ptoi" );
+					}
+					else if( sourceValue->getType()->isFloatingPointTy() && targetStoreType->isFloatingPointTy() ) {
+						sourceValue = this->irBuilder.CreateFPCast( sourceValue, targetStoreType, "union.unbox.fcast" );
+					}
+				}
+				this->irBuilder.CreateStore( sourceValue, destinationPointer );
+				return;
+			}
+		}
+		if( ( destinationIsUnion && sourceIsOpaqueGeneric ) || ( sourceIsUnion && destinationIsOpaqueGeneric ) || ( destinationIsUnion && sourceIsUnion ) ) {
+			if( sourceValue->getType() != targetStoreType ) {
+				if( sourceValue->getType()->isPointerTy() && targetStoreType->isPointerTy() ) {
+					sourceValue = this->irBuilder.CreateBitCast( sourceValue, targetStoreType, "union.ptr.passthrough" );
+				}
+				else if( sourceValue->getType()->isPointerTy() && targetStoreType->isIntegerTy() ) {
+					sourceValue = this->irBuilder.CreatePtrToInt( sourceValue, targetStoreType, "union.ptr.asint" );
+				}
+				else if( sourceValue->getType()->isIntegerTy() && targetStoreType->isPointerTy() ) {
+					sourceValue = this->irBuilder.CreateIntToPtr( sourceValue, targetStoreType, "union.int.asptr" );
+				}
+			}
+			this->irBuilder.CreateStore( sourceValue, destinationPointer );
+			return;
+		}
 		if( sourceValue->getType() != targetStoreType ) {
 			if( sourceValue->getType()->isIntegerTy() && targetStoreType->isIntegerTy() ) {
 				unsigned sourceBits = sourceValue->getType()->getIntegerBitWidth();
@@ -3578,6 +4047,15 @@ namespace uranite::ir::mir {
 		bool isUnsignedSource = isUnsignedIntegerType( sourceSemanticType );
 		bool isUnsignedTarget = isUnsignedIntegerType( instruction.castTargetType );
 		llvm::Value* result = nullptr;
+		bool sourceIsUnionType = sourceSemanticType != nullptr && ( sourceSemanticType->kind == semantic::Type::Kind::Union || sourceSemanticType->name.rfind( "Union<", 0 ) == 0 );
+		bool targetIsUnionType = instruction.castTargetType != nullptr && ( instruction.castTargetType->kind == semantic::Type::Kind::Union || instruction.castTargetType->name.rfind( "Union<", 0 ) == 0 );
+		if( sourceIsUnionType && targetIsUnionType == false ) {
+			llvm::Value* unpackedValue = this->unpackUnionValue( sourceValue, sourceSemanticType, instruction.castTargetType, *this->currentMIRFunction );
+			if( unpackedValue != nullptr ) {
+				sourceValue = unpackedValue;
+				sourceType = sourceValue->getType();
+			}
+		}
 		if( sourceType == targetType ) {
 			result = sourceValue;
 		}
@@ -3675,6 +4153,27 @@ namespace uranite::ir::mir {
 		    _calledName[0] >= 'A' && _calledName[0] <= 'Z' ) {
 			_isToStringCall = true;
 		}
+		if( _isToStringCall && instruction.sourceOperands.empty() == false && this->currentMIRFunction != nullptr ) {
+			std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator toStringReceiverDescriptor = this->currentMIRFunction->variableDescriptorTable.find( instruction.sourceOperands[0] );
+			if( toStringReceiverDescriptor != this->currentMIRFunction->variableDescriptorTable.end() ) {
+				semantic::TypeSharedPointer receiverType = toStringReceiverDescriptor->second.variableType;
+				bool receiverIsUnion = receiverType != nullptr && ( receiverType->kind == semantic::Type::Kind::Union || receiverType->name.rfind( "Union<", 0 ) == 0 || receiverType->name.find( "Union<" ) != std::string::npos );
+				if( receiverIsUnion ) {
+					llvm::Constant* unionString = this->irBuilder.CreateGlobalStringPtr( "<union>", "union.tostring" );
+					if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
+						this->setVariableValue( instruction.destinationVariable, unionString );
+					}
+					return;
+				}
+			}
+		}
+		if( ( _calledName == "Union.toString" || ( _calledName.rfind( "Union<", 0 ) == 0 && _calledName.find( ".toString" ) != std::string::npos ) ) ) {
+			llvm::Constant* unionString = this->irBuilder.CreateGlobalStringPtr( "<union>", "union.tostring" );
+			if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
+				this->setVariableValue( instruction.destinationVariable, unionString );
+			}
+			return;
+		}
 		if( _isToStringCall && instruction.sourceOperands.size() >= 1 ) {
 			llvm::Value* receiverValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			if( receiverValue != nullptr && receiverValue->getType()->isPointerTy() ) {
@@ -3687,7 +4186,7 @@ namespace uranite::ir::mir {
 				llvm::BasicBlock* mergeBlock = llvm::BasicBlock::Create( this->llvmContext, "gen.tostr.merge", currentFunc );
 				this->irBuilder.CreateCondBr( isSmall, primBlock, ptrBlock );
 				this->irBuilder.SetInsertPoint( primBlock );
-				llvm::Function* intToStringFunc = this->llvmModule->getFunction( "uranite.convert.convert.intToString" );
+				llvm::Function* intToStringFunc = this->llvmModule->getFunction( semantic::qualname::functions::convert::IntToString );
 				llvm::Value* primResult = nullptr;
 				if( intToStringFunc != nullptr ) {
 					primResult = this->irBuilder.CreateCall( intToStringFunc, { asInt }, "gen.tostr.prim.result" );
@@ -3856,28 +4355,23 @@ namespace uranite::ir::mir {
 			llvm::Function* currentFunc = this->irBuilder.GetInsertBlock()->getParent();
 			llvm::AllocaInst* taskIdAlloca = this->createEntryBlockAllocation( currentFunc, "await.taskid", i64Type );
 			this->irBuilder.CreateStore( taskIdValue, taskIdAlloca );
-			llvm::Function* awaitFunc = this->llvmModule->getFunction( "runtimeAwait" );
+			llvm::Function* awaitFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Await );
 			if( awaitFunc == nullptr ) {
-				awaitFunc = this->llvmModule->getFunction( "uraniteAwaitTask" );
-				if( awaitFunc == nullptr ) {
-					llvm::FunctionType* awaitSig = llvm::FunctionType::get( i64Type, { i64Type }, false );
-					awaitFunc = llvm::Function::Create( awaitSig, llvm::Function::ExternalLinkage, "uraniteAwaitTask", this->llvmModule.get() );
-				}
+				llvm::FunctionType* awaitSig = llvm::FunctionType::get( i64Type, { i64Type }, false );
+				awaitFunc = llvm::Function::Create( awaitSig, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::Await, this->llvmModule.get() );
 			}
 			llvm::Value* awaitResult = this->irBuilder.CreateCall( awaitFunc, { taskIdValue }, "await.result" );
 			bool hasErrorReturnsI1 = false;
-			llvm::Function* hasErrorFunc = this->llvmModule->getFunction( "runtimeTaskHasError" );
+			llvm::Function* hasErrorFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::TaskHasError );
 			if( hasErrorFunc != nullptr ) {
-				hasErrorReturnsI1 = true;
+				hasErrorReturnsI1 = hasErrorFunc->getReturnType()->isIntegerTy( 1 );
 			}
 			else {
-				hasErrorFunc = this->llvmModule->getFunction( "uraniteTaskHasError" );
-				if( hasErrorFunc == nullptr ) {
-					llvm::FunctionType* hasErrorSig = llvm::FunctionType::get(
-						llvm::Type::getInt32Ty( this->llvmContext ), { i64Type }, false
-					);
-					hasErrorFunc = llvm::Function::Create( hasErrorSig, llvm::Function::ExternalLinkage, "uraniteTaskHasError", this->llvmModule.get() );
-				}
+				llvm::FunctionType* hasErrorSig = llvm::FunctionType::get(
+					llvm::Type::getInt1Ty( this->llvmContext ), { i64Type }, false
+				);
+				hasErrorFunc = llvm::Function::Create( hasErrorSig, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::TaskHasError, this->llvmModule.get() );
+				hasErrorReturnsI1 = true;
 			}
 			llvm::Value* taskIdReload = this->irBuilder.CreateLoad( i64Type, taskIdAlloca, "await.tid.reload" );
 			llvm::Value* hasErrorResult = this->irBuilder.CreateCall( hasErrorFunc, { taskIdReload }, "await.haserr" );
@@ -3895,15 +4389,12 @@ namespace uranite::ir::mir {
 			this->irBuilder.CreateCondBr( isError, awaitErrBlock, awaitOkBlock );
 			this->irBuilder.SetInsertPoint( awaitErrBlock );
 			{
-				llvm::Function* getErrorFunc = this->llvmModule->getFunction( "runtimeTaskGetError" );
+				llvm::Function* getErrorFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::TaskGetError );
 				if( getErrorFunc == nullptr ) {
-					getErrorFunc = this->llvmModule->getFunction( "uraniteTaskGetError" );
-					if( getErrorFunc == nullptr ) {
-						llvm::FunctionType* getErrorSig = llvm::FunctionType::get(
-							llvm::PointerType::getUnqual( this->llvmContext ), { i64Type }, false
-						);
-						getErrorFunc = llvm::Function::Create( getErrorSig, llvm::Function::ExternalLinkage, "uraniteTaskGetError", this->llvmModule.get() );
-					}
+					llvm::FunctionType* getErrorSig = llvm::FunctionType::get(
+						llvm::PointerType::getUnqual( this->llvmContext ), { i64Type }, false
+					);
+					getErrorFunc = llvm::Function::Create( getErrorSig, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::TaskGetError, this->llvmModule.get() );
 				}
 				llvm::Value* taskIdReload2 = this->irBuilder.CreateLoad( i64Type, taskIdAlloca, "await.tid.reload2" );
 				llvm::Value* errorMsg = this->irBuilder.CreateCall( getErrorFunc, { taskIdReload2 }, "await.errmsg" );
@@ -5092,9 +5583,7 @@ namespace uranite::ir::mir {
 						if( methodName == semantic::qualname::classes::string::methods::EndsWith && instruction.sourceOperands.size() >= 2 ) {
 							llvm::Value* suffixValue = this->loadVariableValue( instruction.sourceOperands[1] );
 							if( suffixValue != nullptr ) {
-								llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
 								llvm::Type* i32Type = llvm::Type::getInt32Ty( this->llvmContext );
-								llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
 								llvm::Function* strlenFunc = this->getOrCreateStrlen();
 								llvm::Function* strcmpFunc = this->getOrCreateStrcmp();
 								llvm::Value* selfLen = this->irBuilder.CreateCall( strlenFunc, { selfValue }, "ew.slen" );
@@ -5114,7 +5603,6 @@ namespace uranite::ir::mir {
 						if( methodName == semantic::qualname::classes::string::methods::Contains && instruction.sourceOperands.size() >= 2 ) {
 							llvm::Value* substrValue = this->loadVariableValue( instruction.sourceOperands[1] );
 							if( substrValue != nullptr ) {
-								llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
 								llvm::Function* strstrFunc = this->getOrCreateStrstr();
 								llvm::Value* found = this->irBuilder.CreateCall( strstrFunc, { selfValue, substrValue }, "str.find" );
 								llvm::Value* isFound = this->irBuilder.CreateICmpNE(
@@ -5127,7 +5615,6 @@ namespace uranite::ir::mir {
 							llvm::Value* substrValue = this->loadVariableValue( instruction.sourceOperands[1] );
 							if( substrValue != nullptr ) {
 								llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
-								llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
 								llvm::Function* strstrFunc = this->getOrCreateStrstr();
 								llvm::Value* found = this->irBuilder.CreateCall( strstrFunc, { selfValue, substrValue }, "idx.find" );
 								llvm::Value* isNull = this->irBuilder.CreateICmpEQ(
@@ -5154,7 +5641,6 @@ namespace uranite::ir::mir {
 						if( methodName == semantic::qualname::classes::string::methods::ToUpper ) {
 							llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
 							llvm::Type* i8Type = llvm::Type::getInt8Ty( this->llvmContext );
-							llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
 							llvm::Function* strlenFunc = this->getOrCreateStrlen();
 							llvm::Function* mallocFunc = this->getOrCreateMalloc();
 							llvm::Function* memcpyFunc = this->getOrCreateMemcpy();
@@ -5192,7 +5678,6 @@ namespace uranite::ir::mir {
 						if( methodName == semantic::qualname::classes::string::methods::ToLower ) {
 							llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
 							llvm::Type* i8Type = llvm::Type::getInt8Ty( this->llvmContext );
-							llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
 							llvm::Function* strlenFunc = this->getOrCreateStrlen();
 							llvm::Function* mallocFunc = this->getOrCreateMalloc();
 							llvm::Function* memcpyFunc = this->getOrCreateMemcpy();
@@ -6261,14 +6746,6 @@ namespace uranite::ir::mir {
 					}
 					llvm::Type* vtablePtrType = llvm::PointerType::getUnqual( this->llvmContext );
 					std::vector<llvm::Type*> vtableWrapperFields = { vtablePtrType };
-					std::string recvTypeName = "unknown";
-					if( functionDefinition.variableDescriptorTable.count( receiverVariable ) > 0 ) {
-						semantic::TypeSharedPointer recvType = functionDefinition.variableDescriptorTable[receiverVariable].variableType;
-						if( recvType != nullptr ) {
-							recvTypeName = recvType->qualified.empty() ? recvType->name : recvType->qualified;
-						}
-					}
-					int dbgVtIdx = this->getVtableFieldIndex( recvTypeName );
 					int receiverVtableIndex = this->getVtableFieldIndex(
 						functionDefinition.variableDescriptorTable.count( receiverVariable ) > 0
 							? ( functionDefinition.variableDescriptorTable[receiverVariable].variableType != nullptr
@@ -6895,7 +7372,7 @@ namespace uranite::ir::mir {
 			bool isVariadicForward = false;
 			MIRVariableIdentifier forwardVar = 0;
 			std::string variadicParamName = "";
-			if( calleeDefLocal != nullptr && calleeVariadicIndex < calleeDefLocal->parameterVariableIdentifiers.size() ) {
+			if( calleeDefLocal != nullptr && static_cast<size_t>( calleeVariadicIndex ) < calleeDefLocal->parameterVariableIdentifiers.size() ) {
 				MIRVariableIdentifier vId = calleeDefLocal->parameterVariableIdentifiers[calleeVariadicIndex];
 				if( calleeDefLocal->variableDescriptorTable.count( vId ) > 0 ) {
 					variadicParamName = calleeDefLocal->variableDescriptorTable[vId].variableName;
@@ -7263,7 +7740,6 @@ namespace uranite::ir::mir {
 				this->irBuilder.CreateStore( llvm::ConstantInt::get( i64Type, 0 ), posFieldPtr );
 				arguments.push_back( argsAlloca );
 			}
-			size_t kwArgStart = variadicArgStart + variadicArgCount;
 			for( unsigned kwIdx = 0; kwIdx < keywordOnlyCount; kwIdx++ ) {
 				unsigned paramIdx = static_cast<unsigned>( calleeVariadicIndex ) + 1 + kwIdx;				
 				bool foundExplicit = false;
@@ -7545,6 +8021,21 @@ namespace uranite::ir::mir {
  				argumentIndex < calleeDefinitionEarly->parameterVariableIdentifiers.size() ) {
  				MIRVariableIdentifier formalIdentifier = calleeDefinitionEarly->parameterVariableIdentifiers[argumentIndex];
  				std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator formalDescriptorIter = calleeDefinitionEarly->variableDescriptorTable.find( formalIdentifier );
+ 				if( formalDescriptorIter != calleeDefinitionEarly->variableDescriptorTable.end() &&
+ 					formalDescriptorIter->second.variableType != nullptr &&
+ 					( formalDescriptorIter->second.variableType->kind == semantic::Type::Kind::Union || formalDescriptorIter->second.variableType->name.rfind( "Union<", 0 ) == 0 ) ) {
+ 					semantic::TypeSharedPointer formalUnionType = formalDescriptorIter->second.variableType;
+ 					semantic::TypeSharedPointer actualArgType = nullptr;
+ 					std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator actualArgDescriptorIter = functionDefinition.variableDescriptorTable.find( instruction.sourceOperands[argumentIndex] );
+ 					if( actualArgDescriptorIter != functionDefinition.variableDescriptorTable.end() ) {
+ 						actualArgType = actualArgDescriptorIter->second.variableType;
+ 					}
+ 					bool actualIsUnion = actualArgType != nullptr && ( actualArgType->kind == semantic::Type::Kind::Union || actualArgType->name.rfind( "Union<", 0 ) == 0 );
+ 					bool actualIsGeneric = actualArgType != nullptr && ( actualArgType->kind == semantic::Type::Kind::GenericParameter || actualArgType->kind == semantic::Type::Kind::Unresolved );
+ 					if( actualIsUnion == false && actualIsGeneric == false ) {
+ 						argumentValue = this->packUnionValue( argumentValue, actualArgType, formalUnionType, functionDefinition );
+ 					}
+ 				}
  				if( formalDescriptorIter != calleeDefinitionEarly->variableDescriptorTable.end() &&
  					formalDescriptorIter->second.variableType != nullptr &&
  					formalDescriptorIter->second.variableType->kind == semantic::Type::Kind::Optional ) {
@@ -7954,25 +8445,16 @@ namespace uranite::ir::mir {
 					}
 				}
 			}
-			llvm::Function* completeFunc = this->llvmModule->getFunction( "runtimeComplete" );
-			if( completeFunc != nullptr ) {
-				this->irBuilder.CreateCall( completeFunc, { completionValue } );
+			llvm::Function* completeFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Complete );
+			if( completeFunc == nullptr ) {
+				llvm::FunctionType* completeType = llvm::FunctionType::get(
+					llvm::Type::getVoidTy( this->llvmContext ), { i64Type }, false
+				);
+				completeFunc = llvm::Function::Create(
+					completeType, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::Complete, this->llvmModule.get()
+				);
 			}
-			else {
-				llvm::Type* ptrType = llvm::PointerType::getUnqual( this->llvmContext );
-				completeFunc = this->llvmModule->getFunction( "uraniteTaskComplete" );
-				if( completeFunc == nullptr ) {
-					llvm::FunctionType* completeType = llvm::FunctionType::get(
-						llvm::Type::getVoidTy( this->llvmContext ), { ptrType, i64Type }, false
-					);
-					completeFunc = llvm::Function::Create(
-						completeType, llvm::Function::ExternalLinkage, "uraniteTaskComplete", this->llvmModule.get()
-					);
-				}
-				llvm::Function* wrapperFunc = insertBlock->getParent();
-				llvm::Value* taskArg = wrapperFunc->getArg( 0 );
-				this->irBuilder.CreateCall( completeFunc, { taskArg, completionValue } );
-			}
+			this->irBuilder.CreateCall( completeFunc, { completionValue } );
 			this->emitDroperScopeCleanup( returnExcludeVariable );
 			this->emitPopFrame();
 			this->irBuilder.CreateRetVoid();
@@ -7981,13 +8463,10 @@ namespace uranite::ir::mir {
 		llvm::Function* currentFunction = insertBlock->getParent();
 		llvm::Type* expectedReturnType = currentFunction->getReturnType();
 		if( this->programHasAsyncFunctions && currentFunction->getName() == semantic::qualname::functions::main::Name ) {
-			llvm::Function* runSchedulerFunc = this->llvmModule->getFunction( "runtimeRun" );
+			llvm::Function* runSchedulerFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Run );
 			if( runSchedulerFunc == nullptr ) {
-				runSchedulerFunc = this->llvmModule->getFunction( "uraniteRunScheduler" );
-				if( runSchedulerFunc == nullptr ) {
-					llvm::FunctionType* runType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
-					runSchedulerFunc = llvm::Function::Create( runType, llvm::Function::ExternalLinkage, "uraniteRunScheduler", this->llvmModule.get() );
-				}
+				llvm::FunctionType* runType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), false );
+				runSchedulerFunc = llvm::Function::Create( runType, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::Run, this->llvmModule.get() );
 			}
 			this->irBuilder.CreateCall( runSchedulerFunc );
 		}
@@ -8740,6 +9219,265 @@ namespace uranite::ir::mir {
 				return llvm::Type::getInt64Ty( this->llvmContext );
 		}
 	}
+
+	llvm::StructType* MIRCodegen::getOrCreateUnionLLVMType() {
+		llvm::StructType* unionType = llvm::StructType::getTypeByName( this->llvmContext, "__uranite_union" );
+		if( unionType == nullptr ) {
+			unionType = llvm::StructType::create( this->llvmContext, "__uranite_union" );
+			unionType->setBody( {
+				llvm::Type::getInt32Ty( this->llvmContext ),
+				llvm::Type::getInt64Ty( this->llvmContext )
+			} );
+		}
+		return unionType;
+	}
+
+	bool MIRCodegen::isUnionType( const semantic::TypeSharedPointer& semanticType ) const {
+		if( semanticType == nullptr ) {
+			return false;
+		}
+		if( semanticType->kind == semantic::Type::Kind::Union ) {
+			return true;
+		}
+		const std::string& typeName = semanticType->name;
+		return typeName.rfind( "Union<", 0 ) == 0;
+	}
+
+	int32_t MIRCodegen::getUnionVariantTag( const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& valueType ) const {
+		if( unionType == nullptr || unionType->kind != semantic::Type::Kind::Union || valueType == nullptr ) {
+			return -1;
+		}
+		auto normalizeName = []( const std::string& name ) -> std::string {
+			std::string result = name;
+			size_t genericPosition = result.find( '<' );
+			if( genericPosition != std::string::npos ) {
+				result = result.substr( 0, genericPosition );
+			}
+			return result;
+		};
+		auto isIntegerName = []( const std::string& name ) -> bool {
+			return name == "Int" || name == "I64" || name == "I32" || name == "I16" || name == "I8" ||
+				name == "UInt" || name == "U64" || name == "U32" || name == "U16" || name == "U8" ||
+				name == "Byte" || name == "UByte" || name == "Short" || name == "UShort" || name == "Long" || name == "ULong" || name == "Integer";
+		};
+		auto isFloatName = []( const std::string& name ) -> bool {
+			return name == "Float" || name == "Double" || name == "F64" || name == "F32" || name == "f64" || name == "f32";
+		};
+		auto isBoolName = []( const std::string& name ) -> bool {
+			return name == "Bool" || name == "Boolean";
+		};
+		auto isCharName = []( const std::string& name ) -> bool {
+			return name == "Char";
+		};
+		semantic::UnionType* unionTypePointer = static_cast<semantic::UnionType*>( unionType.get() );
+		std::string valueName = normalizeName( valueType->name );
+		std::string valueQualified = normalizeName( valueType->qualified.empty() == false ? valueType->qualified : valueType->name );
+		for( size_t index = 0; index < unionTypePointer->types.size(); index++ ) {
+			const semantic::TypeSharedPointer& memberType = unionTypePointer->types[index];
+			if( memberType == nullptr ) {
+				continue;
+			}
+			std::string memberName = normalizeName( memberType->name );
+			std::string memberQualified = normalizeName( memberType->qualified.empty() == false ? memberType->qualified : memberType->name );
+			if( memberType->kind == valueType->kind ) {
+				if( memberType->kind == semantic::Type::Kind::Integer || memberType->kind == semantic::Type::Kind::Float ||
+					memberType->kind == semantic::Type::Kind::Bool || memberType->kind == semantic::Type::Kind::Char ||
+					memberType->kind == semantic::Type::Kind::None || memberType->kind == semantic::Type::Kind::String ) {
+					return static_cast<int32_t>( index );
+				}
+				if( memberQualified.empty() == false && valueQualified.empty() == false && memberQualified == valueQualified ) {
+					return static_cast<int32_t>( index );
+				}
+				if( memberName.empty() == false && memberName == valueName ) {
+					return static_cast<int32_t>( index );
+				}
+			}
+			if( memberType->kind == semantic::Type::Kind::Callable && valueType->kind == semantic::Type::Kind::Function ) {
+				return static_cast<int32_t>( index );
+			}
+			if( memberType->kind == semantic::Type::Kind::Function && valueType->kind == semantic::Type::Kind::Callable ) {
+				return static_cast<int32_t>( index );
+			}
+			if( ( memberType->kind == semantic::Type::Kind::Integer && valueType->kind == semantic::Type::Kind::Class && isIntegerName( valueName ) ) ||
+				( valueType->kind == semantic::Type::Kind::Integer && memberType->kind == semantic::Type::Kind::Class && isIntegerName( memberName ) ) ) {
+				return static_cast<int32_t>( index );
+			}
+			if( ( memberType->kind == semantic::Type::Kind::Float && valueType->kind == semantic::Type::Kind::Class && isFloatName( valueName ) ) ||
+				( valueType->kind == semantic::Type::Kind::Float && memberType->kind == semantic::Type::Kind::Class && isFloatName( memberName ) ) ) {
+				return static_cast<int32_t>( index );
+			}
+			if( ( memberType->kind == semantic::Type::Kind::Bool && valueType->kind == semantic::Type::Kind::Class && isBoolName( valueName ) ) ||
+				( valueType->kind == semantic::Type::Kind::Bool && memberType->kind == semantic::Type::Kind::Class && isBoolName( memberName ) ) ) {
+				return static_cast<int32_t>( index );
+			}
+			if( ( memberType->kind == semantic::Type::Kind::Char && valueType->kind == semantic::Type::Kind::Class && isCharName( valueName ) ) ||
+				( valueType->kind == semantic::Type::Kind::Char && memberType->kind == semantic::Type::Kind::Class && isCharName( memberName ) ) ) {
+				return static_cast<int32_t>( index );
+			}
+			if( valueType->kind == semantic::Type::Kind::String && memberType->kind == semantic::Type::Kind::Class && ( memberName == "String" || memberQualified == semantic::qualname::String ) ) {
+				return static_cast<int32_t>( index );
+			}
+			if( memberType->kind == semantic::Type::Kind::String && valueType->kind == semantic::Type::Kind::Class && ( valueName == "String" || valueQualified == semantic::qualname::String ) ) {
+				return static_cast<int32_t>( index );
+			}
+			if( memberType->kind == semantic::Type::Kind::Class && valueType->kind == semantic::Type::Kind::Class ) {
+				if( memberName == valueName || ( memberQualified.empty() == false && memberQualified == valueQualified ) ) {
+					return static_cast<int32_t>( index );
+				}
+			}
+			if( memberType->kind == valueType->kind && ( memberType->kind == semantic::Type::Kind::Interface || memberType->kind == semantic::Type::Kind::Struct || memberType->kind == semantic::Type::Kind::Enum ) ) {
+				if( ( memberQualified.empty() == false && memberQualified == valueQualified ) || memberName == valueName ) {
+					return static_cast<int32_t>( index );
+				}
+			}
+		}
+		for( size_t index = 0; index < unionTypePointer->types.size(); index++ ) {
+			const semantic::TypeSharedPointer& memberType = unionTypePointer->types[index];
+			if( memberType == nullptr ) {
+				continue;
+			}
+			std::string memberName = normalizeName( memberType->name );
+			if( memberType->kind == semantic::Type::Kind::Class && ( valueType->kind == semantic::Type::Kind::Class || valueType->kind == semantic::Type::Kind::Struct ) ) {
+				if( memberName == valueName ) {
+					return static_cast<int32_t>( index );
+				}
+			}
+			if( memberType->kind == semantic::Type::Kind::Interface && valueType->kind == semantic::Type::Kind::Class ) {
+				return static_cast<int32_t>( index );
+			}
+			if( ( memberType->kind == semantic::Type::Kind::Class && isIntegerName( memberName ) && valueType->kind == semantic::Type::Kind::Integer ) ||
+				( memberType->kind == semantic::Type::Kind::Class && isFloatName( memberName ) && valueType->kind == semantic::Type::Kind::Float ) ||
+				( memberType->kind == semantic::Type::Kind::Class && isBoolName( memberName ) && valueType->kind == semantic::Type::Kind::Bool ) ||
+				( memberType->kind == semantic::Type::Kind::Class && isCharName( memberName ) && valueType->kind == semantic::Type::Kind::Char ) ) {
+				return static_cast<int32_t>( index );
+			}
+		}
+		return -1;
+	}
+
+	llvm::Value* MIRCodegen::packUnionValue( llvm::Value* rawValue, const semantic::TypeSharedPointer& rawType, const semantic::TypeSharedPointer& unionType, MIRFunctionDefinition& functionDefinition ) {
+		(void) functionDefinition;
+		llvm::StructType* unionLLVMType = this->getOrCreateUnionLLVMType();
+		if( rawType != nullptr && ( rawType->kind == semantic::Type::Kind::Union || rawType->name.rfind( "Union<", 0 ) == 0 ) ) {
+			return rawValue;
+		}
+		int32_t tagValue = this->getUnionVariantTag( unionType, rawType );
+		if( tagValue < 0 && unionType != nullptr && unionType->kind == semantic::Type::Kind::Union ) {
+			semantic::UnionType* unionTypePointer = static_cast<semantic::UnionType*>( unionType.get() );
+			for( size_t index = 0; index < unionTypePointer->types.size(); index++ ) {
+				const semantic::TypeSharedPointer& memberType = unionTypePointer->types[index];
+				if( memberType == nullptr ) {
+					continue;
+				}
+				if( rawType != nullptr && rawType->kind == memberType->kind ) {
+					tagValue = static_cast<int32_t>( index );
+					break;
+				}
+			}
+			if( tagValue < 0 && unionTypePointer->types.empty() == false ) {
+				tagValue = 0;
+			}
+		}
+		llvm::Value* payloadValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 0 );
+		if( rawValue != nullptr ) {
+			llvm::Type* rawLLVMType = rawValue->getType();
+			if( rawLLVMType->isPointerTy() ) {
+				payloadValue = this->irBuilder.CreatePtrToInt( rawValue, llvm::Type::getInt64Ty( this->llvmContext ), "union.ptrtoint" );
+			}
+			else if( rawLLVMType->isFloatingPointTy() ) {
+				llvm::Value* floatAsDouble = rawValue;
+				if( rawLLVMType->isDoubleTy() == false ) {
+					floatAsDouble = this->irBuilder.CreateFPExt( rawValue, llvm::Type::getDoubleTy( this->llvmContext ), "union.fpext" );
+				}
+				payloadValue = this->irBuilder.CreateBitCast( floatAsDouble, llvm::Type::getInt64Ty( this->llvmContext ), "union.fbits" );
+			}
+			else if( rawLLVMType->isIntegerTy() ) {
+				if( rawLLVMType->getIntegerBitWidth() < 64 ) {
+					payloadValue = this->irBuilder.CreateZExt( rawValue, llvm::Type::getInt64Ty( this->llvmContext ), "union.zext" );
+				}
+				else if( rawLLVMType->getIntegerBitWidth() > 64 ) {
+					payloadValue = this->irBuilder.CreateTrunc( rawValue, llvm::Type::getInt64Ty( this->llvmContext ), "union.trunc" );
+				}
+				else {
+					payloadValue = rawValue;
+				}
+			}
+			else if( rawLLVMType->isStructTy() && rawLLVMType == unionLLVMType ) {
+				// Already a union box value (legacy); store its fields into a heap box.
+				llvm::DataLayout dataLayout( this->llvmModule.get() );
+				uint64_t unionSize = dataLayout.getTypeAllocSize( unionLLVMType );
+				llvm::Value* boxPointer = this->irBuilder.CreateCall(
+					this->getOrCreateMalloc(),
+					{ llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), unionSize ) },
+					"union.box"
+				);
+				this->irBuilder.CreateStore( rawValue, boxPointer );
+				return boxPointer;
+			}
+		}
+		llvm::DataLayout dataLayout( this->llvmModule.get() );
+		uint64_t unionSize = dataLayout.getTypeAllocSize( unionLLVMType );
+		llvm::Value* boxPointer = this->irBuilder.CreateCall(
+			this->getOrCreateMalloc(),
+			{ llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), unionSize ) },
+			"union.box"
+		);
+		llvm::Value* tagPointer = this->irBuilder.CreateStructGEP( unionLLVMType, boxPointer, 0, "union.tag.ptr" );
+		llvm::Value* payloadPointer = this->irBuilder.CreateStructGEP( unionLLVMType, boxPointer, 1, "union.payload.ptr" );
+		this->irBuilder.CreateStore(
+			llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), static_cast<uint64_t>( static_cast<int64_t>( tagValue ) ), true ),
+			tagPointer
+		);
+		this->irBuilder.CreateStore( payloadValue, payloadPointer );
+		return boxPointer;
+	}
+
+	llvm::Value* MIRCodegen::unpackUnionValue( llvm::Value* unionValue, const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& targetType, MIRFunctionDefinition& functionDefinition ) {
+		(void) unionType;
+		(void) functionDefinition;
+		llvm::StructType* unionLLVMType = this->getOrCreateUnionLLVMType();
+		if( unionValue == nullptr ) {
+			return nullptr;
+		}
+		llvm::Value* payloadValue = nullptr;
+		if( unionValue->getType() == unionLLVMType ) {
+			payloadValue = this->irBuilder.CreateExtractValue( unionValue, { 1 }, "union.unpack.payload" );
+		}
+		else if( unionValue->getType()->isPointerTy() ) {
+			llvm::Value* payloadPointer = this->irBuilder.CreateStructGEP( unionLLVMType, unionValue, 1, "union.unpack.payload.ptr" );
+			payloadValue = this->irBuilder.CreateLoad( llvm::Type::getInt64Ty( this->llvmContext ), payloadPointer, "union.unpack.payload" );
+		}
+		else {
+			return unionValue;
+		}
+		if( targetType == nullptr ) {
+			return payloadValue;
+		}
+		llvm::Type* targetLLVMType = this->toLLVMType( targetType );
+		if( targetLLVMType->isPointerTy() ) {
+			return this->irBuilder.CreateIntToPtr( payloadValue, targetLLVMType, "union.unpack.ptr" );
+		}
+		if( targetLLVMType->isDoubleTy() ) {
+			return this->irBuilder.CreateBitCast( payloadValue, targetLLVMType, "union.unpack.double" );
+		}
+		if( targetLLVMType->isFloatTy() ) {
+			llvm::Value* asDouble = this->irBuilder.CreateBitCast( payloadValue, llvm::Type::getDoubleTy( this->llvmContext ), "union.unpack.dbl" );
+			return this->irBuilder.CreateFPTrunc( asDouble, targetLLVMType, "union.unpack.float" );
+		}
+		if( targetLLVMType->isIntegerTy() ) {
+			if( targetLLVMType->getIntegerBitWidth() < 64 ) {
+				return this->irBuilder.CreateTrunc( payloadValue, targetLLVMType, "union.unpack.int" );
+			}
+			if( targetLLVMType->getIntegerBitWidth() > 64 ) {
+				return this->irBuilder.CreateZExt( payloadValue, targetLLVMType, "union.unpack.int64" );
+			}
+			return payloadValue;
+		}
+		if( targetLLVMType->isStructTy() ) {
+			return payloadValue;
+		}
+		return payloadValue;
+	}
 	
 	llvm::Value* MIRCodegen::unwrapOptionalOperand( MIRVariableIdentifier operandId, MIRFunctionDefinition& functionDefinition ) {
 		std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator descriptorIter = functionDefinition.variableDescriptorTable.find( operandId );
@@ -9148,9 +9886,6 @@ namespace uranite::ir::mir {
 				capacityValue = this->irBuilder.CreateFPToSI( capacityValue, i64Type, "arena.cap.int" );
 			}
 			uint64_t elementSize = dataLayout.getTypeAllocSize( elementType );
-			llvm::Value* totalBytes = this->irBuilder.CreateMul(
-				capacityValue, llvm::ConstantInt::get( i64Type, elementSize ), "arena.bytes"
-			);
 			llvm::Function* callocFunction = this->getOrCreateCalloc();
 			llvm::Value* elementArray = this->irBuilder.CreateCall(
 				callocFunction, { capacityValue, llvm::ConstantInt::get( i64Type, elementSize ) }, "arena.elems"
@@ -9188,7 +9923,9 @@ namespace uranite::ir::mir {
 					return;
 				}
 			}
-			llvm::Value* defaultValue = llvm::Constant::getNullValue( llvmTypeCheck );
+			llvm::Value* defaultValue = llvmTypeCheck->isVoidTy() == false
+				? llvm::Constant::getNullValue( llvmTypeCheck )
+				: llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), llvm::APInt( 64, 0 ) );
 			this->setVariableValue( instruction.destinationVariable, defaultValue );
 			return;
 		}
@@ -9738,6 +10475,8 @@ namespace uranite::ir::mir {
 				return llvm::PointerType::getUnqual( this->llvmContext );
 			case semantic::Type::Kind::Optional:
 				return llvm::PointerType::getUnqual( this->llvmContext );
+			case semantic::Type::Kind::Union:
+				return llvm::PointerType::getUnqual( this->llvmContext );
 			case semantic::Type::Kind::Future:
 				return llvm::Type::getInt64Ty( this->llvmContext );
 			case semantic::Type::Kind::Generator:
@@ -9745,6 +10484,9 @@ namespace uranite::ir::mir {
 			case semantic::Type::Kind::GenericParameter:
 				return llvm::PointerType::getUnqual( this->llvmContext );
 			default:
+				if( semanticType->name.rfind( "Union<", 0 ) == 0 || semanticType->name.find( "Union<" ) != std::string::npos ) {
+					return llvm::PointerType::getUnqual( this->llvmContext );
+				}
 				return llvm::Type::getInt64Ty( this->llvmContext );
 		}
 	}
@@ -10756,7 +11498,6 @@ namespace uranite::ir::mir {
 		if( isFloatResult == false && isSmallIntegerResult == false && isBooleanResult == false ) {
 			return callResult;
 		}
-		llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
 		llvm::Value* byteSlot = this->irBuilder.CreateAlloca(
 			llvm::Type::getInt8Ty( this->llvmContext ),
 			llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 8 ),
@@ -11287,22 +12028,16 @@ namespace uranite::ir::mir {
 			if( llvmBlock.getTerminator() == nullptr ) {
 				this->irBuilder.SetInsertPoint( &llvmBlock );
 				llvm::Value* zeroValue = llvm::ConstantInt::get( i64Type, 0 );
-				llvm::Function* completeFunc = this->llvmModule->getFunction( "runtimeComplete" );
-				if( completeFunc != nullptr ) {
-					this->irBuilder.CreateCall( completeFunc, { zeroValue } );
+				llvm::Function* completeFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Complete );
+				if( completeFunc == nullptr ) {
+					llvm::FunctionType* completeType = llvm::FunctionType::get(
+						llvm::Type::getVoidTy( this->llvmContext ), { i64Type }, false
+					);
+					completeFunc = llvm::Function::Create(
+						completeType, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::Complete, this->llvmModule.get()
+					);
 				}
-				else {
-					completeFunc = this->llvmModule->getFunction( "uraniteTaskComplete" );
-					if( completeFunc == nullptr ) {
-						llvm::FunctionType* completeType = llvm::FunctionType::get(
-							llvm::Type::getVoidTy( this->llvmContext ), { ptrType, i64Type }, false
-						);
-						completeFunc = llvm::Function::Create(
-							completeType, llvm::Function::ExternalLinkage, "uraniteTaskComplete", this->llvmModule.get()
-						);
-					}
-					this->irBuilder.CreateCall( completeFunc, { wrapperFunction->getArg( 0 ), zeroValue } );
-				}
+				this->irBuilder.CreateCall( completeFunc, { zeroValue } );
 				this->emitPopFrame();
 				this->irBuilder.CreateRetVoid();
 			}
@@ -11323,18 +12058,12 @@ namespace uranite::ir::mir {
 			landingPad->addClause( llvm::ConstantPointerNull::get( llvm::PointerType::getUnqual( this->llvmContext ) ) );
 			llvm::Value* exceptionPtr = this->irBuilder.CreateExtractValue( landingPad, 0, "async.exc.ptr" );
 			llvm::Value* uraniteObj = this->irBuilder.CreateCall( this->getOrCreateBeginCatch(), { exceptionPtr }, "async.exc.obj" );
-			llvm::Function* errorFunc = this->llvmModule->getFunction( "runtimeError" );
-			if( errorFunc != nullptr ) {
-				this->irBuilder.CreateCall( errorFunc, { uraniteObj } );
+			llvm::Function* errorFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Error );
+			if( errorFunc == nullptr ) {
+				llvm::FunctionType* errorType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), { ptrType }, false );
+				errorFunc = llvm::Function::Create( errorType, llvm::Function::ExternalLinkage, semantic::qualname::functions::async::Error, this->llvmModule.get() );
 			}
-			else {
-				errorFunc = this->llvmModule->getFunction( "uraniteTaskError" );
-				if( errorFunc == nullptr ) {
-					llvm::FunctionType* errorType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), { ptrType, ptrType }, false );
-					errorFunc = llvm::Function::Create( errorType, llvm::Function::ExternalLinkage, "uraniteTaskError", this->llvmModule.get() );
-				}
-				this->irBuilder.CreateCall( errorFunc, { wrapperFunction->getArg( 0 ), uraniteObj } );
-			}
+			this->irBuilder.CreateCall( errorFunc, { uraniteObj } );
 			this->emitPopFrame();
 			this->irBuilder.CreateRetVoid();
 		}
@@ -11364,43 +12093,26 @@ namespace uranite::ir::mir {
 			llvm::Value* loadedArg = this->irBuilder.CreateLoad( paramLLVMTypes[i], this->variableValueMap[paramVarIds[i]], fmt::format( "{}.val", paramNames[i] ) );
 			this->irBuilder.CreateStore( loadedArg, argGlobals[i] );
 		}
-		llvm::Function* spawnFunc = this->llvmModule->getFunction( "runtimeSpawn" );
-		if( spawnFunc != nullptr ) {
-			llvm::Value* wrapperPtr = this->irBuilder.CreatePtrToInt( wrapperFunction, i64Type, "wrapper.i64" );
-			llvm::Value* userData = llvm::ConstantInt::get( i64Type, 0 );
-			llvm::CallInst* taskId = this->irBuilder.CreateCall( spawnFunc, { wrapperPtr, userData }, "taskId" );
-			this->irBuilder.CreateRet( taskId );
+		llvm::Function* spawnFunc = this->llvmModule->getFunction( semantic::qualname::functions::async::Spawn );
+		if( spawnFunc == nullptr ) {
+			spawnFunc = llvm::Function::Create(
+				llvm::FunctionType::get(
+					i64Type,
+					{
+						i64Type,
+						i64Type
+					},
+					false
+				),
+				llvm::Function::ExternalLinkage,
+				semantic::qualname::functions::async::Spawn,
+				this->llvmModule.get()
+			);
 		}
-		else {
-			spawnFunc = this->llvmModule->getFunction( "uraniteSpawnTask" );
-			if( spawnFunc == nullptr ) {
-				spawnFunc = llvm::Function::Create(
-					llvm::FunctionType::get( 
-						i64Type, 
-						{ 
-							ptrType, 
-							ptrType 
-						}, 
-						false 
-					), 
-					llvm::Function::ExternalLinkage, 
-					"uraniteSpawnTask", 
-					this->llvmModule.get()
-				);
-			}
-			llvm::Value* spawnArg0;
-			llvm::Value* spawnArg1;
-			if( spawnFunc->getArg( 0 )->getType()->isIntegerTy() ) {
-				spawnArg0 = this->irBuilder.CreatePtrToInt( wrapperFunction, spawnFunc->getArg( 0 )->getType(), "wrapper.i64" );
-				spawnArg1 = llvm::ConstantInt::get( spawnFunc->getArg( 1 )->getType(), 0 );
-			}
-			else {
-				spawnArg0 = wrapperFunction;
-				spawnArg1 = llvm::ConstantPointerNull::get( llvm::PointerType::getUnqual( this->llvmContext ) );
-			}
-			llvm::CallInst* taskId = this->irBuilder.CreateCall( spawnFunc, { spawnArg0, spawnArg1 }, "taskId" );
-			this->irBuilder.CreateRet( taskId );
-		}
+		llvm::Value* wrapperPtr = this->irBuilder.CreatePtrToInt( wrapperFunction, i64Type, "wrapper.i64" );
+		llvm::Value* userData = llvm::ConstantInt::get( i64Type, 0 );
+		llvm::CallInst* taskId = this->irBuilder.CreateCall( spawnFunc, { wrapperPtr, userData }, "taskId" );
+		this->irBuilder.CreateRet( taskId );
 		this->variableValueMap = savedVariableValueMap;
 		this->blockMap = savedBlockMap;
 	}
