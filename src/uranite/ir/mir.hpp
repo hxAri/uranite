@@ -125,6 +125,7 @@ namespace uranite::ir::mir {
 		
 		// Type operations
 		CastType,
+		BoxUnion,
 		InstanceOfCheck,
 		
 		// SSA
@@ -330,6 +331,7 @@ namespace uranite::ir::mir {
 		semantic::TypeSharedPointer variableType;
 		MIRModuleConstant initialValue;
 		bool hasInitializer = false;
+		std::string initializerFunctionName;
 	};
 	
 	struct MIRExternFunction {
@@ -348,6 +350,7 @@ namespace uranite::ir::mir {
 		std::unordered_map<std::string, TypeLayoutDescriptor> typeLayoutTable;
 		std::unordered_map<std::string, MIRModuleConstant> moduleConstants;
 		std::unordered_map<std::string, MIRGlobalVariable> globalVariables;
+		std::vector<std::string> globalInitializerOrder;
 		std::vector<MIRExternFunction> externFunctions;
 	
 	};
