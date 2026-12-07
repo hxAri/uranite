@@ -337,6 +337,7 @@ namespace uranite::compiler {
 		}
 		std::set<std::string> existingDeclarationNames;
 		std::set<std::string> existingFunctionSignatures;
+		std::set<std::string> existingExternKeys;
 		for( const ast::nodes::DeclarationSharedPointer& existingDeclaration : targetProgram.declarations ) {
 			if( existingDeclaration == nullptr ) {
 				continue;
@@ -362,7 +363,9 @@ namespace uranite::compiler {
 				existingIdentifier = static_cast<const ast::nodes::InterfaceDeclaration&>( *existingDeclaration ).name;
 			}
 			else if( existingDeclaration->kind == ast::Node::Kind::ExternDeclaration ) {
-				existingIdentifier = static_cast<const ast::nodes::ExternDeclaration&>( *existingDeclaration ).name;
+				const ast::nodes::ExternDeclaration& existingExtern = static_cast<const ast::nodes::ExternDeclaration&>( *existingDeclaration );
+				std::string existingExternLinkName = existingExtern.linkName.empty() ? existingExtern.name : existingExtern.linkName;
+				existingExternKeys.insert( fmt::format( "{}#{}", existingExtern.name, existingExternLinkName ) );
 			}
 			else if( existingDeclaration->kind == ast::Node::Kind::TypeAliasDeclaration ) {
 				existingIdentifier = static_cast<const ast::nodes::TypeAliasDeclaration&>( *existingDeclaration ).name;
@@ -430,6 +433,17 @@ namespace uranite::compiler {
 					continue;
 				}
 				existingFunctionSignatures.insert( signatureKey );
+			}
+			else if( moduleDeclaration->kind == ast::Node::Kind::ExternDeclaration ) {
+				const ast::nodes::ExternDeclaration& externDeclaration = static_cast<const ast::nodes::ExternDeclaration&>( *moduleDeclaration );
+				std::string externLinkName = externDeclaration.linkName.empty() ? externDeclaration.name : externDeclaration.linkName;
+				std::string externKey = fmt::format( "{}#{}", externDeclaration.name, externLinkName );
+				if( existingExternKeys.count( externKey ) > 0 ) {
+					continue;
+				}
+				existingExternKeys.insert( externKey );
+				targetProgram.declarations.push_back( moduleDeclaration );
+				continue;
 			}
 			else if( declarationIdentifier.empty() == false && existingDeclarationNames.count( declarationIdentifier ) > 0 ) {
 				continue;
@@ -504,26 +518,23 @@ namespace uranite::compiler {
 			spdlog::info( "loading prelude from: {}", modulesDirectoryPath );
 		}
 		std::vector<std::string> corePreludeModulePaths = {
-			"errors/error.urn",
-			"errors/exception.urn",
-			"errors/throwable.urn",
 			"errors/traceback/frame.urn",
 			"errors/traceback/traceback.urn",
+			"errors/throwable.urn",
+			"errors/error.urn",
+			"errors/exception.urn",
 			"errors/warning.urn"
 		};
 		for( std::string& relativeModulePath : corePreludeModulePaths ) {
 			std::filesystem::path absoluteModulePath = std::filesystem::path( modulesDirectoryPath ) / relativeModulePath;
-			if( std::filesystem::exists( absoluteModulePath ) ) {
-				size_t previousDeclarationCount = program.declarations.size();
-				if( this->loadModule( absoluteModulePath.string(), program ) == false ) {
-					if( this->options.verbose ) {
-						spdlog::warn( "failed to load prelude module: {}", relativeModulePath );
-					}
-				}
-				for( size_t declarationIndex = previousDeclarationCount; declarationIndex < program.declarations.size(); declarationIndex++ ) {
-					if( program.declarations[declarationIndex] != nullptr ) {
-						program.declarations[declarationIndex]->isBuiltin = true;
-					}
+			size_t previousDeclarationCount = program.declarations.size();
+			if( this->loadModule( absoluteModulePath.string(), program ) == false ) {
+				fmt::print( stderr, "error: could not load required prelude module \"{}\"\n", absoluteModulePath.string() );
+				return false;
+			}
+			for( size_t declarationIndex = previousDeclarationCount; declarationIndex < program.declarations.size(); declarationIndex++ ) {
+				if( program.declarations[declarationIndex] != nullptr ) {
+					program.declarations[declarationIndex]->isBuiltin = true;
 				}
 			}
 		}
@@ -846,7 +857,7 @@ namespace uranite::compiler {
 			this->resolveIncludePathPrefixes();
 			if( modulePath.empty() == false ) {
 				std::string firstSegment = modulePath[0];
-				for( const std::pair<std::string,std::string>& prefixEntry : this->includePathPackagePrefix_ ) {
+				for( const std::pair<const std::string,std::string>& prefixEntry : this->includePathPackagePrefix_ ) {
 					std::string packagePrefix = prefixEntry.second;
 					size_t dotPosition = packagePrefix.find( '.' );
 					std::string rootPackageName = ( dotPosition != std::string::npos ) ? packagePrefix.substr( 0, dotPosition ) : packagePrefix;
@@ -1118,7 +1129,28 @@ namespace uranite::compiler {
 				spdlog::info( "stage 2.5: prelude + module resolution" );
 			}
 			size_t userDeclCount = programRoot->declarations.size();
-			this->loadPrelude( *programRoot );
+			if( this->loadPrelude( *programRoot ) == false ) {
+				fmt::print( stderr, "compilation failed during prelude loading.\n" );
+				return 1;
+			}
+			std::string literalBackingModulesDirectoryPath = this->findModulesDirectory();
+			if( literalBackingModulesDirectoryPath.empty() == false ) {
+				std::vector<std::string> literalBackingModulePaths = {
+					"collection/array-list.urn",
+					"collection/hash-map.urn",
+					"collection/hash-set.urn"
+				};
+				for( const std::string& relativeModulePath : literalBackingModulePaths ) {
+					std::filesystem::path absoluteModulePath = std::filesystem::path( literalBackingModulesDirectoryPath ) / relativeModulePath;
+					if( this->loadModule( absoluteModulePath.string(), *programRoot ) == false ) {
+						fmt::print( stderr, "error: could not load required module \"{}\"\n", absoluteModulePath.string() );
+						return 1;
+					}
+					if( this->options.verbose ) {
+						spdlog::info( "auto-imported literal backing module: {}", relativeModulePath );
+					}
+				}
+			}
 			if( this->resolveImports( *programRoot ) == false ) {
 				if( this->diagnostic.hasErrors() ) {
 					fmt::print( stderr, "compilation failed with {} error(s) during module resolution.\n", this->diagnostic.errorCount() );
@@ -1169,47 +1201,54 @@ namespace uranite::compiler {
 			std::string modulesDir = this->findModulesDirectory();
 			if( modulesDir.empty() == false ) {
 				std::filesystem::path objectModulePath = std::filesystem::path( modulesDir ) / "language" / "object.urn";
-				if( std::filesystem::exists( objectModulePath ) ) {
-					this->loadModule( objectModulePath.string(), *programRoot );
+				if( this->loadModule( objectModulePath.string(), *programRoot ) == false ) {
+					fmt::print( stderr, "error: could not load required module \"{}\"\n", objectModulePath.string() );
+					return 1;
 				}
 				std::filesystem::path tupleModulePath = std::filesystem::path( modulesDir ) / "collection" / "tuple.urn";
-				if( std::filesystem::exists( tupleModulePath ) ) {
-					this->loadModule( tupleModulePath.string(), *programRoot );
-					if( this->options.verbose ) {
-						spdlog::info( "auto-imported tuple module" );
-					}
+				if( this->loadModule( tupleModulePath.string(), *programRoot ) == false ) {
+					fmt::print( stderr, "error: could not load required module \"{}\"\n", tupleModulePath.string() );
+					return 1;
+				}
+				if( this->options.verbose ) {
+					spdlog::info( "auto-imported tuple module" );
 				}
 				if( needsArgsModule ) {
 					std::filesystem::path argsModulePath = std::filesystem::path( modulesDir ) / "collection" / "args.urn";
-					if( std::filesystem::exists( argsModulePath ) ) {
-						this->loadModule( argsModulePath.string(), *programRoot );
+					if( this->loadModule( argsModulePath.string(), *programRoot ) == false ) {
+						fmt::print( stderr, "error: could not load required module \"{}\"\n", argsModulePath.string() );
+						return 1;
 					}
 				}
 				if( needsKwargsModule ) {
 					std::filesystem::path kwargsModulePath = std::filesystem::path( modulesDir ) / "collection" / "kwargs.urn";
-					if( std::filesystem::exists( kwargsModulePath ) ) {
-						this->loadModule( kwargsModulePath.string(), *programRoot );
+					if( this->loadModule( kwargsModulePath.string(), *programRoot ) == false ) {
+						fmt::print( stderr, "error: could not load required module \"{}\"\n", kwargsModulePath.string() );
+						return 1;
 					}
 				}
 				if( needsAsyncRuntime ) {
-					std::filesystem::path asyncRuntimePath = std::filesystem::path( modulesDir ) / "async" / "runtime.urn";
-					if( std::filesystem::exists( asyncRuntimePath ) ) {
-						this->loadModule( asyncRuntimePath.string(), *programRoot );
-						if( this->options.verbose ) {
-							spdlog::info( "auto-imported async runtime module" );
-						}
+					std::filesystem::path asyncRuntimePath = std::filesystem::path( modulesDir ) / "concurrent" / "async" / "runtime.urn";
+					if( this->loadModule( asyncRuntimePath.string(), *programRoot ) == false ) {
+						fmt::print( stderr, "error: could not load required module \"{}\"\n", asyncRuntimePath.string() );
+						return 1;
+					}
+					if( this->options.verbose ) {
+						spdlog::info( "auto-imported async runtime module" );
 					}
 				}
-				std::filesystem::path signalModulePath = std::filesystem::path( modulesDir ) / "os" / "signal.urn";
-				if( std::filesystem::exists( signalModulePath ) ) {
-					this->loadModule( signalModulePath.string(), *programRoot );
+				std::filesystem::path signalModulePath = std::filesystem::path( modulesDir ) / "os" / "ipc" / "signal.urn";
+				if( this->loadModule( signalModulePath.string(), *programRoot ) == false ) {
+					fmt::print( stderr, "error: could not load required module \"{}\"\n", signalModulePath.string() );
+					return 1;
 				}
 				std::filesystem::path mathErrorsPath = std::filesystem::path( modulesDir ) / "math" / "errors.urn";
-				if( std::filesystem::exists( mathErrorsPath ) ) {
-					this->loadModule( mathErrorsPath.string(), *programRoot );
-					if( this->options.verbose ) {
-						spdlog::info( "auto-imported math errors module" );
-					}
+				if( this->loadModule( mathErrorsPath.string(), *programRoot ) == false ) {
+					fmt::print( stderr, "error: could not load required module \"{}\"\n", mathErrorsPath.string() );
+					return 1;
+				}
+				if( this->options.verbose ) {
+					spdlog::info( "auto-imported math errors module" );
 				}
 			}
 			if( this->options.dumpAST ) {
