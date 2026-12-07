@@ -101,7 +101,8 @@ namespace uranite::ir::hir {
 		RangeExpression,
 		Comprehension,
 		MapLiteral,
-		SetLiteral
+		SetLiteral,
+		BoxUnion
 	
 	};
 	
@@ -771,6 +772,29 @@ namespace uranite::ir::hir {
 		) : HIRNode( HIRNodeKind::Cast, targetCastType, sourceLocation ),
 			sourceExpression( std::move( sourceExpression ) ),
 			targetCastType( std::move( targetCastType ) ) {
+		}
+	
+	};
+	
+	/** @brief Boxes a concrete value into a Union<...> runtime representation. */
+	struct HIRBoxUnion : HIRNode {
+		
+		HIRNodeSharedPointer sourceExpression;
+		semantic::TypeSharedPointer sourceType;
+		semantic::TypeSharedPointer targetUnionType;
+		int32_t variantIndex;
+		
+		HIRBoxUnion(
+			HIRNodeSharedPointer sourceExpression,
+			semantic::TypeSharedPointer sourceType,
+			semantic::TypeSharedPointer targetUnionType,
+			int32_t variantIndex,
+			const lookup::SourceSharedPointer& sourceLocation
+		) : HIRNode( HIRNodeKind::BoxUnion, targetUnionType, sourceLocation ),
+			sourceExpression( std::move( sourceExpression ) ),
+			sourceType( std::move( sourceType ) ),
+			targetUnionType( std::move( targetUnionType ) ),
+			variantIndex( variantIndex ) {
 		}
 	
 	};
