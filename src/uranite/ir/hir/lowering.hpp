@@ -55,7 +55,12 @@ namespace uranite::ir::hir {
 		// Expression lowering
 		HIRNodeSharedPointer lowerExpression( const ast::nodes::ExpressionSharedPointer& expression );
 		HIRNodeSharedPointer coerceToExpectedType( HIRNodeSharedPointer expression, const semantic::TypeSharedPointer& expectedType );
+		HIRNodeSharedPointer coerceMatchExpression( HIRNodeSharedPointer expression, const semantic::TypeSharedPointer& expectedType );
+		HIRNodeSharedPointer coerceContainerKeyType( HIRNodeSharedPointer containerExpression, HIRNodeSharedPointer indexExpression );
+		bool isIndexableContainer( const semantic::TypeSharedPointer& containerType ) const;
 		int32_t findUnionVariantIndex( const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& valueType ) const;
+		semantic::TypeSharedPointer instantiateType( const semantic::TypeSharedPointer& type, const std::unordered_map<std::string, semantic::TypeSharedPointer>& substitutionMap );
+		std::unordered_map<std::string, semantic::TypeSharedPointer> typeSubstitutionMap( const semantic::TypeSharedPointer& type ) const;
 		
 		// Desugaring helpers
 		std::shared_ptr<HIRIf> desugarIfStatement( ast::nodes::IfStatement& ifStatement );
@@ -75,6 +80,7 @@ namespace uranite::ir::hir {
 		semantic::Analyzer& semanticAnalyzer;
 		diagnostic::Engine& diagnosticEngine;
 		std::string currentOwnerClassName;
+		semantic::TypeSharedPointer currentReturnType;
 		
 	};
 
