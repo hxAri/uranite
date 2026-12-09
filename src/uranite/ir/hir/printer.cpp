@@ -356,6 +356,7 @@ namespace uranite::ir::hir {
 			case HIRNodeKind::Identifier: return "Identifier";
 			case HIRNodeKind::SelfReference: return "SelfReference";
 			case HIRNodeKind::ParentReference: return "ParentReference";
+			case HIRNodeKind::BoxUnion: return "BoxUnion";
 			case HIRNodeKind::BinaryOperation: return "BinaryOperation";
 			case HIRNodeKind::UnaryOperation: return "UnaryOperation";
 			case HIRNodeKind::FunctionCall: return "FunctionCall";
