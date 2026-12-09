@@ -26,6 +26,28 @@ namespace uranite::semantic {
 	bool substitutionMapIsSelfReferential( const std::unordered_map<std::string, TypeSharedPointer>& substitutionMap );
 	
 	/**
+	 * @brief Looks up the compiler intrinsic backing a primitive wrapper method.
+	 *
+	 * The intrinsic registry is constructed lazily once and consulted for the
+	 * concrete wrapper type and, when absent there, for each descriptor parent
+	 * type in turn. This mirrors the dispatch performed by code generation so a
+	 * `native` declaration can be validated against the intrinsics that will
+	 * actually be emitted.
+	 *
+	 * @param typeName The short class name of the wrapper type (for example `I64`).
+	 * @param methodName The short method name to resolve.
+	 * @return A pointer to the matching intrinsic descriptor, or `nullptr` when none exists.
+	 *
+	 * Complexity:
+	 * Time: O(n) over descriptor methods in the type's inheritance chain.
+	 * Space: O(1)
+	 */
+	static const descriptor::BuiltinMethodDescriptor* lookupCompilerIntrinsic( const std::string& typeName, const std::string& methodName ) {
+		static const descriptor::Builtin intrinsicRegistry;
+		return intrinsicRegistry.lookupMethod( typeName, methodName );
+	}
+	
+	/**
 	 * @brief Recursively checks if an expression or any of its sub-expressions contain a yield.
 	 * 
 	 * This function traverses the Abstract Syntax Tree (AST) to determine if a `YieldExpression`
@@ -1086,6 +1108,7 @@ namespace uranite::semantic {
 				methodInformation.isProperty = functionDeclaration.isProperty;
 				methodInformation.isStatic = functionDeclaration.isStatic;
 				methodInformation.isVirtual = functionDeclaration.isVirtual || functionDeclaration.isAbstract;
+				methodInformation.isNative = functionDeclaration.isNative;
 				methodInformation.name = functionDeclaration.name;
 				methodInformation.type = methodFunctionType;
 				methodInformation.virtualTableIndex = -1;
@@ -2157,6 +2180,7 @@ namespace uranite::semantic {
 				methodInformation.isOverride = functionMethod.isOverride;
 				methodInformation.isStatic = functionMethod.isStatic;
 				methodInformation.isFinal = functionMethod.isFinal;
+				methodInformation.isNative = functionMethod.isNative;
 				methodInformation.isProperty = functionMethod.isProperty;
 				methodInformation.virtualTableIndex = -1;
 				if( functionMethod.isOverride && classType->baseClass && classType->baseClass->kind == Type::Kind::Class ) {
@@ -5303,8 +5327,18 @@ namespace uranite::semantic {
 			methodInformation.isOverride = functionDecl.isOverride;
 			methodInformation.isStatic = functionDecl.isStatic;
 			methodInformation.isFinal = functionDecl.isFinal;
+			methodInformation.isNative = functionDecl.isNative;
 			methodInformation.isProperty = functionDecl.isProperty;
 			methodInformation.virtualTableIndex = -1;
+			if( functionDecl.isNative && qualname::isOopWrapper( classType->qualified ) &&
+				lookupCompilerIntrinsic( classType->name, functionDecl.name ) == nullptr ) {
+				std::string missingIntrinsicErrorMessage = fmt::format(
+					"native method \"{}\" in class \"{}\" has no registered compiler intrinsic",
+					functionDecl.name,
+					classType->name
+				);
+				this->diagnostic.error( functionDecl.source, missingIntrinsicErrorMessage );
+			}
 			classType->methods.push_back( methodInformation );
 		}
 		for( std::unordered_map<std::string, TypeSharedPointer>::iterator savedIterator = savedGenericParams.begin(); savedIterator != savedGenericParams.end(); ++savedIterator ) {
@@ -6365,6 +6399,12 @@ namespace uranite::semantic {
 		std::vector<ast::nodes::TypeNodeSharedPointer> argNodes;
 		for( TypeSharedPointer typeArg : typeArgs ) {
 			std::string argName = this->semanticTypeToRegistryName( typeArg );
+			if( argName.empty() && typeArg != nullptr ) {
+				argName = typeArg->toString();
+			}
+			if( typeArg != nullptr && argName.empty() == false && this->typeRegistry.lookupType( argName ) == nullptr ) {
+				this->typeRegistry.registerType( argName, typeArg );
+			}
 			argNodes.push_back( std::make_shared<ast::nodes::SimpleTypeNode>( argName, source ) );
 		}
 		ast::nodes::TypeNodeSharedPointer genericNode = std::make_shared<ast::nodes::GenericTypeNode>( baseName, std::move( argNodes ), source );
@@ -6477,6 +6517,10 @@ namespace uranite::semantic {
 	
 	TypeSharedPointer Analyzer::resolveTypeFromNode( const ast::nodes::TypeNodeSharedPointer& typeNode ) {
 		return this->resolveType( typeNode );
+	}
+	
+	TypeSharedPointer Analyzer::substituteGenerics( TypeSharedPointer type, const std::unordered_map<std::string, TypeSharedPointer>& substitutionMap ) {
+		return this->substituteGenericParameters( std::move( type ), substitutionMap );
 	}
 	
 	TypeSharedPointer Analyzer::substituteGenericParameters( TypeSharedPointer type, const std::unordered_map<std::string, TypeSharedPointer>& substitutionMap ) {
