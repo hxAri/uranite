@@ -1602,6 +1602,9 @@ namespace uranite::ir::mir {
 				llvm::Value* rawValue = this->loadVariableValue( instruction.sourceOperands[0] );
 				bool sourceAlreadyUnion = instruction.operandType != nullptr && ( instruction.operandType->kind == semantic::Type::Kind::Union || instruction.operandType->name.rfind( "Union<", 0 ) == 0 );
 				if( sourceAlreadyUnion ) {
+					if( instruction.castTargetType != nullptr && instruction.castTargetType->kind == semantic::Type::Kind::Union ) {
+						rawValue = this->remapUnionValue( rawValue, instruction.operandType, instruction.castTargetType, functionDefinition );
+					}
 					this->setVariableValue( instruction.destinationVariable, rawValue );
 					break;
 				}
@@ -4255,6 +4258,7 @@ namespace uranite::ir::mir {
 				}
 			}
 		}
+		bool receiverDeclaresNonNativeBareMethod = this->isDeclaredNonNativeWrapperMethod( instruction, bareMethodName );
 		{
 			size_t genHasPos = calledName.find( ".__gen_has" );
 			if( genHasPos != std::string::npos ) {
@@ -4732,7 +4736,7 @@ namespace uranite::ir::mir {
 		if( shortCalledName == std::string( semantic::qualname::classes::arena::Name ) + "." + semantic::qualname::classes::arena::Name ) {
 			return;
 		}
-		if( isBareOrObjectCall && bareMethodName == semantic::qualname::classes::object::methods::HashCode && instruction.sourceOperands.empty() == false ) {
+		if( isBareOrObjectCall && receiverDeclaresNonNativeBareMethod == false && bareMethodName == semantic::qualname::classes::object::methods::HashCode && instruction.sourceOperands.empty() == false ) {
 			llvm::Value* selfValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			if( selfValue != nullptr ) {
 				llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
@@ -4826,7 +4830,7 @@ namespace uranite::ir::mir {
 				}
 			}
 		}
-		if( isBareOrObjectCall && bareMethodName == semantic::qualname::classes::object::methods::ToString && instruction.sourceOperands.empty() == false ) {
+		if( isBareOrObjectCall && receiverDeclaresNonNativeBareMethod == false && bareMethodName == semantic::qualname::classes::object::methods::ToString && instruction.sourceOperands.empty() == false ) {
 			llvm::Value* selfValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			if( selfValue != nullptr && selfValue->getType()->isIntegerTy() && selfValue->getType()->getIntegerBitWidth() == 1 ) {
 				llvm::Constant* trueStringPointer = this->irBuilder.CreateGlobalStringPtr( "True", "true.str" );
@@ -4843,7 +4847,7 @@ namespace uranite::ir::mir {
 				return;
 			}
 		}
-		if( isBareOrObjectCall && bareMethodName == semantic::qualname::classes::string::methods::CharCodeAt && instruction.sourceOperands.size() >= 2 ) {
+		if( isBareOrObjectCall && receiverDeclaresNonNativeBareMethod == false && bareMethodName == semantic::qualname::classes::string::methods::CharCodeAt && instruction.sourceOperands.size() >= 2 ) {
 			llvm::Value* selfValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			llvm::Value* indexValue = this->loadVariableValue( instruction.sourceOperands[1] );
 			if( selfValue != nullptr && indexValue != nullptr && selfValue->getType()->isPointerTy() ) {
@@ -4866,7 +4870,15 @@ namespace uranite::ir::mir {
 			const std::set<std::string>& floatWrapperNames = descriptor::Builtin::floatOopNames;
 			const std::unordered_set<std::string>& unsignedWrapperNames = descriptor::Builtin::unsignedOopNames;
 			size_t dotPosition = shortCalledName.find( '.' );
+			bool isWrapperConstructorCall = false;
+			bool isDeclaredNonNativeWrapperMethod = false;
 			if( dotPosition != std::string::npos ) {
+				std::string wrapperClassCandidate = shortCalledName.substr( 0, dotPosition );
+				std::string methodCandidate = shortCalledName.substr( dotPosition + 1 );
+				isWrapperConstructorCall = ( methodCandidate == wrapperClassCandidate );
+				isDeclaredNonNativeWrapperMethod = this->isDeclaredNonNativeWrapperMethod( instruction, methodCandidate );
+			}
+			if( dotPosition != std::string::npos && ( isWrapperConstructorCall || isDeclaredNonNativeWrapperMethod == false ) ) {
 				std::string wrapperName = shortCalledName.substr( 0, dotPosition );
 				std::string methodName = shortCalledName.substr( dotPosition + 1 );
 				if( this->tryBuiltinDescriptor( wrapperName, methodName, instruction, functionDefinition ) ) {
@@ -6378,7 +6390,7 @@ namespace uranite::ir::mir {
 				}
 			}
 		}
-		if( isBareOrObjectCall && bareMethodName == semantic::qualname::classes::string::methods::Concat && instruction.sourceOperands.size() == 2 ) {
+		if( isBareOrObjectCall && receiverDeclaresNonNativeBareMethod == false && bareMethodName == semantic::qualname::classes::string::methods::Concat && instruction.sourceOperands.size() == 2 ) {
 			llvm::Value* leftValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			llvm::Value* rightValue = this->loadVariableValue( instruction.sourceOperands[1] );
 			if( leftValue != nullptr && rightValue != nullptr ) {
@@ -6460,7 +6472,7 @@ namespace uranite::ir::mir {
 				return;
 			}
 		}
-		if( isBareOrObjectCall && bareMethodName == semantic::qualname::interfaces::equatable::methods::Equals && instruction.sourceOperands.size() == 2 ) {
+		if( isBareOrObjectCall && receiverDeclaresNonNativeBareMethod == false && bareMethodName == semantic::qualname::interfaces::equatable::methods::Equals && instruction.sourceOperands.size() == 2 ) {
 			llvm::Value* leftValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			llvm::Value* rightValue = this->loadVariableValue( instruction.sourceOperands[1] );
 			if( leftValue != nullptr && rightValue != nullptr &&
@@ -9432,6 +9444,69 @@ namespace uranite::ir::mir {
 		return boxPointer;
 	}
 
+	llvm::Value* MIRCodegen::remapUnionValue( llvm::Value* unionValue, const semantic::TypeSharedPointer& sourceUnionType, const semantic::TypeSharedPointer& targetUnionType, MIRFunctionDefinition& functionDefinition ) {
+		(void) functionDefinition;
+		if( unionValue == nullptr ) {
+			return nullptr;
+		}
+		if( sourceUnionType == nullptr || sourceUnionType->kind != semantic::Type::Kind::Union ||
+			targetUnionType == nullptr || targetUnionType->kind != semantic::Type::Kind::Union ) {
+			return unionValue;
+		}
+		llvm::StructType* unionLLVMType = this->getOrCreateUnionLLVMType();
+		llvm::Value* sourceTag = nullptr;
+		llvm::Value* payloadValue = nullptr;
+		if( unionValue->getType() == unionLLVMType ) {
+			sourceTag = this->irBuilder.CreateExtractValue( unionValue, { 0 }, "union.remap.tag" );
+			payloadValue = this->irBuilder.CreateExtractValue( unionValue, { 1 }, "union.remap.payload" );
+		}
+		else if( unionValue->getType()->isPointerTy() ) {
+			llvm::Value* tagPointer = this->irBuilder.CreateStructGEP( unionLLVMType, unionValue, 0, "union.remap.tag.ptr" );
+			sourceTag = this->irBuilder.CreateLoad( llvm::Type::getInt32Ty( this->llvmContext ), tagPointer, "union.remap.tag" );
+			llvm::Value* payloadPointer = this->irBuilder.CreateStructGEP( unionLLVMType, unionValue, 1, "union.remap.payload.ptr" );
+			payloadValue = this->irBuilder.CreateLoad( llvm::Type::getInt64Ty( this->llvmContext ), payloadPointer, "union.remap.payload" );
+		}
+		else {
+			return unionValue;
+		}
+		llvm::Type* tagType = llvm::Type::getInt32Ty( this->llvmContext );
+		semantic::UnionType* sourceUnion = static_cast<semantic::UnionType*>( sourceUnionType.get() );
+		llvm::Value* remappedTag = llvm::ConstantInt::get( tagType, static_cast<uint64_t>( static_cast<int64_t>( -1 ) ), true );
+		for( size_t index = 0; index < sourceUnion->types.size(); index++ ) {
+			const semantic::TypeSharedPointer& memberType = sourceUnion->types[index];
+			if( memberType == nullptr ) {
+				continue;
+			}
+			int32_t targetIndex = this->getUnionVariantTag( targetUnionType, memberType );
+			if( targetIndex < 0 ) {
+				continue;
+			}
+			llvm::Value* tagMatches = this->irBuilder.CreateICmpEQ(
+				sourceTag,
+				llvm::ConstantInt::get( tagType, static_cast<uint64_t>( static_cast<int64_t>( index ) ), true ),
+				"union.remap.cmp"
+			);
+			remappedTag = this->irBuilder.CreateSelect(
+				tagMatches,
+				llvm::ConstantInt::get( tagType, static_cast<uint64_t>( static_cast<int64_t>( targetIndex ) ), true ),
+				remappedTag,
+				"union.remap.sel"
+			);
+		}
+		llvm::DataLayout dataLayout( this->llvmModule.get() );
+		uint64_t unionSize = dataLayout.getTypeAllocSize( unionLLVMType );
+		llvm::Value* boxPointer = this->irBuilder.CreateCall(
+			this->getOrCreateMalloc(),
+			{ llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), unionSize ) },
+			"union.remap.box"
+		);
+		llvm::Value* tagPointer = this->irBuilder.CreateStructGEP( unionLLVMType, boxPointer, 0, "union.remap.out.tag.ptr" );
+		llvm::Value* payloadPointer = this->irBuilder.CreateStructGEP( unionLLVMType, boxPointer, 1, "union.remap.out.payload.ptr" );
+		this->irBuilder.CreateStore( remappedTag, tagPointer );
+		this->irBuilder.CreateStore( payloadValue, payloadPointer );
+		return boxPointer;
+	}
+	
 	llvm::Value* MIRCodegen::unpackUnionValue( llvm::Value* unionValue, const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& targetType, MIRFunctionDefinition& functionDefinition ) {
 		(void) unionType;
 		(void) functionDefinition;
@@ -11518,8 +11593,53 @@ namespace uranite::ir::mir {
 		return function;
 	}
 	
+	bool MIRCodegen::isDeclaredNonNativeWrapperMethod( const MIRInstruction& instruction, const std::string& methodName ) const {
+		if( instruction.sourceOperands.empty() || this->currentMIRFunction == nullptr ) {
+			return false;
+		}
+		std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::const_iterator descriptorIterator =
+			this->currentMIRFunction->variableDescriptorTable.find( instruction.sourceOperands[0] );
+		if( descriptorIterator == this->currentMIRFunction->variableDescriptorTable.end() ) {
+			return false;
+		}
+		semantic::TypeSharedPointer receiverType = descriptorIterator->second.variableType;
+		while( receiverType != nullptr && receiverType->kind == semantic::Type::Kind::Optional ) {
+			receiverType = std::static_pointer_cast<semantic::OptionalType>( receiverType )->inner;
+		}
+		while( receiverType != nullptr && receiverType->kind == semantic::Type::Kind::Class ) {
+			semantic::ClassTypeSharedPointer classType = std::static_pointer_cast<semantic::ClassType>( receiverType );
+			for( const semantic::MethodInfo& method : classType->methods ) {
+				if( method.name == methodName ) {
+					if( method.isNative == false && semantic::qualname::isOopWrapper( classType->qualified ) ) {
+						if( classType->qualified == semantic::qualname::classes::string::Qualified ) {
+							return true;
+						}
+						std::string shortWrapperName = classType->name;
+						bool isScalarWrapper = descriptor::Builtin::integerBitWidths.count( shortWrapperName ) > 0 ||
+							descriptor::Builtin::floatOopNames.count( shortWrapperName ) > 0 ||
+							shortWrapperName == semantic::qualname::classes::boolean::Name ||
+							shortWrapperName == semantic::qualname::classes::byte::Name ||
+							shortWrapperName == semantic::qualname::classes::Char::Name ||
+							shortWrapperName == semantic::qualname::classes::Void::Name ||
+							shortWrapperName == semantic::qualname::classes::nonetype::Name;
+						if( isScalarWrapper ) {
+							return false;
+						}
+						return true;
+					}
+					return false;
+				}
+			}
+			receiverType = classType->baseClass;
+		}
+		return false;
+	}
+	
 	bool MIRCodegen::tryBuiltinDescriptor( const std::string& typeName, const std::string& methodName, const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition ) {
 		if( instruction.sourceOperands.empty() ) {
+			return false;
+		}
+		if( this->isDeclaredNonNativeWrapperMethod( instruction, methodName ) ) {
 			return false;
 		}
 		MIRVariableIdentifier receiverIdentifier = instruction.sourceOperands[0];
