@@ -555,6 +555,9 @@ namespace uranite::semantic {
 		/** @brief Flag indicating if the method cannot be overridden further. */
 		bool isFinal = false;
 		
+		/** @brief Flag indicating if this method is backed by a compiler intrinsic. */
+		bool isNative = false;
+		
 		/** @brief Flag indicating if this method is an override of a base class method. */
 		bool isOverride;
 		
