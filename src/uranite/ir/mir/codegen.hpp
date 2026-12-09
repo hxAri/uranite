@@ -105,6 +105,7 @@ namespace uranite::ir::mir {
  		bool isUnionType( const semantic::TypeSharedPointer& semanticType ) const;
  		int32_t getUnionVariantTag( const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& valueType ) const;
  		llvm::Value* packUnionValue( llvm::Value* rawValue, const semantic::TypeSharedPointer& rawType, const semantic::TypeSharedPointer& unionType, MIRFunctionDefinition& functionDefinition );
+		llvm::Value* remapUnionValue( llvm::Value* unionValue, const semantic::TypeSharedPointer& sourceUnionType, const semantic::TypeSharedPointer& targetUnionType, MIRFunctionDefinition& functionDefinition );
  		llvm::Value* unpackUnionValue( llvm::Value* unionValue, const semantic::TypeSharedPointer& unionType, const semantic::TypeSharedPointer& targetType, MIRFunctionDefinition& functionDefinition );
  		llvm::Value* createOptionalBox( llvm::Value* rawValue );
 		llvm::Value* unwrapOptionalOperand( MIRVariableIdentifier operandId, MIRFunctionDefinition& functionDefinition );
@@ -194,6 +195,7 @@ namespace uranite::ir::mir {
 		llvm::Function* getOrCreateBeginCatch();
 		llvm::Function* getOrCreateExtern( const std::string& name, llvm::Type* returnType, std::vector<llvm::Type*> paramTypes );
 		llvm::Type* resolveMemoryElementType( const semantic::TypeSharedPointer& operandType );
+		bool isDeclaredNonNativeWrapperMethod( const MIRInstruction& instruction, const std::string& methodName ) const;
 		bool tryBuiltinDescriptor( const std::string& typeName, const std::string& methodName, const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition );
 		llvm::Function* getOrCreatePushFrame();
 		llvm::Function* getOrCreatePopFrame();
