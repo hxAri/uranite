@@ -304,3 +304,164 @@ TEST_F( UnionOptionalInstanceofTest, UnionStringCallableI64FromHashMap ) {
 	EXPECT_NE( result.output.find( "i64" ), std::string::npos );
 	EXPECT_EQ( result.output.find( "bad" ), std::string::npos );
 }
+
+TEST_F( UnionOptionalInstanceofTest, UnionHashMapLiteralIndexAssignAndSet ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.hash-map import HashMap\n"
+		"public function takes( I64 value ) -> I64:\n"
+		"    return value + 1\n"
+		"public function main() -> I32:\n"
+		"    HashMap<String, Union<Callable<I64, <I64>>, I64, String>> maps = { \"literal-callable\": takes, \"literal-i64\": 42, \"literal-string\": \"hello\" }\n"
+		"    if maps[ \"literal-callable\" ] instanceof Callable<I64, <I64>>:\n"
+		"        puts( \"literal-callable\" )\n"
+		"    if maps[ \"literal-i64\" ] instanceof I64:\n"
+		"        puts( \"literal-i64\" )\n"
+		"    if maps[ \"literal-string\" ] instanceof String:\n"
+		"        puts( \"literal-string\" )\n"
+		"    maps[ \"index-callable\" ] = takes\n"
+		"    maps[ \"index-i64\" ] = 42\n"
+		"    maps[ \"index-string\" ] = \"hello\"\n"
+		"    if maps[ \"index-callable\" ] instanceof Callable<I64, <I64>>:\n"
+		"        puts( \"index-callable\" )\n"
+		"    if maps[ \"index-i64\" ] instanceof I64:\n"
+		"        puts( \"index-i64\" )\n"
+		"    if maps[ \"index-string\" ] instanceof String:\n"
+		"        puts( \"index-string\" )\n"
+		"    maps.set( \"set-callable\", takes )\n"
+		"    maps.set( \"set-i64\", 42 )\n"
+		"    if maps[ \"set-callable\" ] instanceof Callable<I64, <I64>>:\n"
+		"        puts( \"set-callable\" )\n"
+		"    if maps[ \"set-i64\" ] instanceof I64:\n"
+		"        puts( \"set-i64\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "literal-callable" ), std::string::npos );
+	EXPECT_NE( result.output.find( "literal-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "literal-string" ), std::string::npos );
+	EXPECT_NE( result.output.find( "index-callable" ), std::string::npos );
+	EXPECT_NE( result.output.find( "index-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "index-string" ), std::string::npos );
+	EXPECT_NE( result.output.find( "set-callable" ), std::string::npos );
+	EXPECT_NE( result.output.find( "set-i64" ), std::string::npos );
+}
+
+TEST_F( UnionOptionalInstanceofTest, UnionArrayListLiteralAndTupleCoercion ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.array-list import ArrayList\n"
+		"public function takes( I64 value ) -> I64:\n"
+		"    return value + 1\n"
+		"public function main() -> I32:\n"
+		"    ArrayList<Union<I64, String, Callable<I64, <I64>>>> items = [ 1, \"two\", takes ]\n"
+		"    if items[ 0 ] instanceof I64:\n"
+		"        puts( \"list-i64\" )\n"
+		"    if items[ 1 ] instanceof String:\n"
+		"        puts( \"list-string\" )\n"
+		"    if items[ 2 ] instanceof Callable<I64, <I64>>:\n"
+		"        puts( \"list-callable\" )\n"
+		"    items[ 0 ] = \"three\"\n"
+		"    if items[ 0 ] instanceof String:\n"
+		"        puts( \"list-set-string\" )\n"
+		"    Tuple<Union<I64, String, Callable<I64, <I64>>>> tuple = ( 1, \"two\", takes )\n"
+		"    if tuple.get( 0 ) instanceof I64:\n"
+		"        puts( \"tuple-i64\" )\n"
+		"    if tuple.get( 1 ) instanceof String:\n"
+		"        puts( \"tuple-string\" )\n"
+		"    if tuple.get( 2 ) instanceof Callable<I64, <I64>>:\n"
+		"        puts( \"tuple-callable\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "list-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "list-string" ), std::string::npos );
+	EXPECT_NE( result.output.find( "list-callable" ), std::string::npos );
+	EXPECT_NE( result.output.find( "list-set-string" ), std::string::npos );
+	EXPECT_NE( result.output.find( "tuple-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "tuple-string" ), std::string::npos );
+	EXPECT_NE( result.output.find( "tuple-callable" ), std::string::npos );
+}
+
+TEST_F( UnionOptionalInstanceofTest, UnionNarrowToWiderRemap ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function widen( Union<I64, String> value ) -> Union<String, I64, Boolean>:\n"
+		"    Union<String, I64, Boolean> widened = value\n"
+		"    return widened\n"
+		"public function main() -> I32:\n"
+		"    Union<I64, String> narrowI = 42\n"
+		"    if narrowI instanceof I64:\n"
+		"        puts( \"narrow-i64\" )\n"
+		"    Union<String, I64, Boolean> widerI = narrowI\n"
+		"    if widerI instanceof I64:\n"
+		"        puts( \"wider-i64\" )\n"
+		"    if widerI instanceof String:\n"
+		"        puts( \"wider-string-bad\" )\n"
+		"    Union<I64, String> narrowS = \"hello\"\n"
+		"    Union<String, I64, Boolean> widerS = narrowS\n"
+		"    if widerS instanceof String:\n"
+		"        puts( \"wider-string\" )\n"
+		"    if widerS instanceof I64:\n"
+		"        puts( \"wider-i64-bad\" )\n"
+		"    Union<I64, String> narrowR = \"returned\"\n"
+		"    Union<String, I64, Boolean> viaReturn = widen( narrowR )\n"
+		"    if viaReturn instanceof String:\n"
+		"        puts( \"return-string\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "narrow-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "wider-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "wider-string" ), std::string::npos );
+	EXPECT_NE( result.output.find( "return-string" ), std::string::npos );
+	EXPECT_EQ( result.output.find( "bad" ), std::string::npos );
+}
+
+TEST_F( UnionOptionalInstanceofTest, OptionalUnionReturnAndMatchUnification ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function maybe( Boolean flag ) -> ?Union<I64, String>:\n"
+		"    if flag:\n"
+		"        return 42\n"
+		"    return None\n"
+		"public function classify( I64 value ) -> Union<I64, String>:\n"
+		"    Union<I64, String> result = match value in \\\n"
+		"        1 => 100, \\\n"
+		"        * => \"other\"\n"
+		"    return result\n"
+		"public function main() -> I32:\n"
+		"    ?Union<I64, String> present = maybe( True )\n"
+		"    if present instanceof I64:\n"
+		"        puts( \"opt-union-i64\" )\n"
+		"    if present instanceof NoneType:\n"
+		"        puts( \"opt-union-none-bad\" )\n"
+		"    ?Union<I64, String> absent = maybe( False )\n"
+		"    if absent instanceof NoneType:\n"
+		"        puts( \"opt-union-none\" )\n"
+		"    if absent instanceof I64:\n"
+		"        puts( \"opt-union-i64-bad\" )\n"
+		"    Union<I64, String> plain = 7\n"
+		"    ?Union<I64, String> wrapped = plain\n"
+		"    if wrapped instanceof I64:\n"
+		"        puts( \"wrap-i64\" )\n"
+		"    Union<I64, String> matchedOne = classify( 1 )\n"
+		"    if matchedOne instanceof I64:\n"
+		"        puts( \"match-i64\" )\n"
+		"    Union<I64, String> matchedOther = classify( 5 )\n"
+		"    if matchedOther instanceof String:\n"
+		"        puts( \"match-string\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "opt-union-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "opt-union-none" ), std::string::npos );
+	EXPECT_NE( result.output.find( "wrap-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "match-i64" ), std::string::npos );
+	EXPECT_NE( result.output.find( "match-string" ), std::string::npos );
+	EXPECT_EQ( result.output.find( "bad" ), std::string::npos );
+}
