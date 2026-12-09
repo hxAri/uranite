@@ -620,6 +620,7 @@ namespace uranite::descriptor {
 				methodInformation.isOverride = false;
 				methodInformation.isStatic = false;
 				methodInformation.isFinal = false;
+				methodInformation.isNative = true;
 				methodInformation.virtualTableIndex = -1;
 				std::vector<semantic::TypeSharedPointer> parameterTypes;
 				for( const MethodParameter& parameterDescriptor : methodDescriptor.parameters ) {
