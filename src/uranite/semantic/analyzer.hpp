@@ -155,6 +155,17 @@ namespace uranite::semantic {
 			
 			/** @brief Resolves an AST TypeNode to its semantic Type representation. */
 			TypeSharedPointer resolveTypeFromNode( const ast::nodes::TypeNodeSharedPointer& typeNode );
+			
+			/**
+			 * @brief Replaces generic parameter placeholders within a type by their concrete substitutions.
+			 *
+			 * This is the public entry point used by later compiler stages (such as HIR lowering) that
+			 * need to reason about the instantiated form of a parameter or return type.
+			 * @param type The possibly-generic type to instantiate.
+			 * @param substitutionMap Mapping of generic parameter names to their concrete types.
+			 * @return The substituted type, or the original type when no substitution applies.
+			 */
+			TypeSharedPointer substituteGenerics( TypeSharedPointer type, const std::unordered_map<std::string, TypeSharedPointer>& substitutionMap );
 		
 		private:
 			
