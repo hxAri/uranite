@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/comparable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Comparable interface for types that support ordering comparisons.
+# Defines the Comparable operator contract for ordering comparisons.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,29 +21,106 @@
 
 package uranite.operators.comparable
 
-interface Comparable<T>:
-    
-    """
-    Interface for types that support ordering comparisons (<, >, <=, >=).
-    Implementing types must define a total ordering over their values.
-    """
-    
-    public function compareTo( self, T other ) -> I32:
-        
-        """ Return a negative, zero, or positive I32 for less-than, equal, or greater-than respectively. """
-    
-    public function lessThan( self, T other ) -> Boolean:
-        
-        """ Return True if self is strictly less than other. """
-    
-    public function greaterThan( self, T other ) -> Boolean:
-        
-        """ Return True if self is strictly greater than other. """
-    
-    public function lessOrEqual( self, T other ) -> Boolean:
-        
-        """ Return True if self is less than or equal to other. """
-    
-    public function greaterOrEqual( self, T other ) -> Boolean:
-        
-        """ Return True if self is greater than or equal to other. """
+public interface Comparable<T>:
+
+	"""
+	Contract for types that support total ordering comparisons.
+
+	Implementations define a consistent ordering between values, exposed both
+	as a three-way comparison and as named relational predicates.
+	"""
+
+	public function compareTo( self, T other ) -> I32:
+
+		"""
+		Compare this value with another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			I32:
+				A negative value when this value is less, zero when equal, or
+				a positive value when greater.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function lessThan( self, T other ) -> Boolean:
+
+		"""
+		Determine whether this value is strictly less than another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is less than the other value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function greaterThan( self, T other ) -> Boolean:
+
+		"""
+		Determine whether this value is strictly greater than another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is greater than the other value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function lessOrEqual( self, T other ) -> Boolean:
+
+		"""
+		Determine whether this value is less than or equal to another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is less than or equal to the other value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function greaterOrEqual( self, T other ) -> Boolean:
+
+		"""
+		Determine whether this value is greater than or equal to another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is greater than or equal to the other value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Comparable
+}
