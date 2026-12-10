@@ -1,14 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/externs.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Declares extern bindings to standard C library (libc) functions for I/O,
-# memory management, string operations, and process control.
+# Declares extern bindings to standard C library functions.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,70 +21,69 @@
 
 package uranite.functions.externs
 
-
-
 extern function calloc( I64 count, I64 size ) -> *Void;
-""" Allocate memory for an array of count elements each of the given size, initializing all bytes to zero. """
+"""Allocate and zero-initialize `count` elements of `size` bytes."""
 
 extern function clock() -> I64;
-""" Return the processor time consumed by the program as a clock tick count. """
+"""Return processor time consumed by the program as clock ticks."""
 
 extern function exit( I32 status ) -> Void;
-""" Terminate the calling process with the given exit status code. """
+"""Terminate the process with the given exit status."""
 
 extern function free( *Void ptr ) -> Void;
-""" Release a previously allocated memory block back to the system. """
+"""Release a heap allocation previously obtained from libc allocation APIs."""
 
 extern function malloc( I64 size ) -> *Void;
-""" Allocate a contiguous block of memory of the given size in bytes, returning a pointer to the allocated block. """
+"""Allocate `size` bytes of heap memory."""
 
 extern function memcpy( *Void dest, *Void src, I64 size ) -> *Void;
-""" Copy a block of memory from source to destination, returning a pointer to the destination. """
+"""Copy `size` bytes from `src` to `dest` and return `dest`."""
 
 extern function memset( *Void ptr, I32 value, I64 size ) -> *Void;
-""" Fill a block of memory with the given byte value, returning a pointer to the memory block. """
+"""Fill `size` bytes at `ptr` with `value` and return `ptr`."""
 
 extern function printf( String format, ... ) -> I32;
-""" Print a formatted string to standard output, returning the number of characters written. """
+"""Write formatted output to standard output."""
 
 extern function putchar( I32 c ) -> I32;
-""" Write a char followed by a newline to standard output, returning a non-negative value on success. """
+"""Write a single character to standard output."""
 
 extern function puts( String string ) -> I32;
-""" Write a string followed by a newline to standard output, returning a non-negative value on success. """
+"""Write a string followed by a newline to standard output."""
 
 extern function realloc( *Void ptr, I64 size ) -> *Void;
-""" Resize a previously allocated memory block to a new size, returning a pointer to the reallocated block. """
+"""Resize a heap allocation to `size` bytes."""
 
 extern function snprintf( String buffer, I64 size, String format, ... ) -> I32;
-""" Write a formatted string into a buffer with a maximum size limit, returning the number of characters that would have been written. """
+"""Write formatted output into a bounded buffer."""
 
 extern function sqrt( Double x ) -> Double;
+"""Return the square root of `x`."""
 
 extern function strcat( String dest, String src ) -> String;
-""" Append the source string to the end of the destination string, returning a pointer to the destination. """
+"""Append `src` to `dest` and return `dest`."""
 
 extern function strcmp( String a, String b ) -> I32;
-""" Compare two null-terminated strings lexicographically, returning zero if equal, a negative value if the first is less, or a positive value if the first is greater. """
+"""Compare two strings lexicographically."""
 
 extern function strlen( String str ) -> I64;
-""" Compute the length of a null-terminated string, not including the terminating null character. """
+"""Return the length of a null-terminated string."""
 
 export {
-    calloc,
-    clock,
-    exit,
-    free,
-    malloc,
-    memcpy,
-    memset,
-    printf,
-    putchar,
-    puts,
-    realloc,
-    snprintf,
-    sqrt,
-    strcat,
-    strcmp,
-    strlen
+	calloc,
+	clock,
+	exit,
+	free,
+	malloc,
+	memcpy,
+	memset,
+	printf,
+	putchar,
+	puts,
+	realloc,
+	snprintf,
+	sqrt,
+	strcat,
+	strcmp,
+	strlen
 }
