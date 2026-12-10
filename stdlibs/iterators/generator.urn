@@ -1,0 +1,37 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/iterators/generator.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Defines the Generator contract for lazy, coroutine-style iteration.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.iterators.generator
+
+from uranite.iterators.iterator import Iterator
+
+public interface Generator<T> extends Iterator<T>:
+
+	"""
+	Lazy iterator that produces values on demand.
+
+	Generators extend the Iterator contract and represent sequences whose
+	values may be computed incrementally rather than eagerly materialized.
+	"""
+
+export {
+	Generator
+}
