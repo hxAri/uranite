@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-07-29 17:30
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/u64.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the U64 class, an unsigned 64-bit integer type extending UInt.
+# Defines the U64 unsigned integer wrapper type.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,27 +23,30 @@ package uranite.language.u64
 
 from uranite.language.uint import UInt
 
-final class U64 extends UInt:
-    
-    """
-    Unsigned 64-bit integer.
-    Extends UInt and provides the full range of 64-bit unsigned integer values.
-    """
-    
-    public function U64( self, U64 value ) -> Void:
-        
-        """ Construct a new U64 from the given 64-bit unsigned value. """
-        
-        self.value = value
-    
-    public function toU64( self ) -> U64:
-        
-        """ Return the underlying U64 value. """
-        
-        return self.value
-    
-    public function toString( self ) -> String:
-        
-        """ Return the string representation of this U64's numeric value. """
-        
-        return self.value as String
+public final class U64 extends UInt:
+
+	"""
+	Unsigned U64 integer wrapper.
+	"""
+
+	public function U64( self, U64 value ) -> Void:
+
+		"""Create a U64 wrapper."""
+
+		self.value = value
+
+	public function toU64( self ) -> U64:
+
+		"""Return the underlying U64 value."""
+
+		return self.value
+
+	public native function toString( self ) -> String:
+
+		"""Return the string representation of this value."""
+
+		return self.value as String
+
+export {
+	U64
+}
