@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-30 10:00
-# @update 2026-06-25 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/syscall.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Architecture-neutral IO syscall policy layer. Syscall numbers, the raw syscall
 # instruction, byte-level memory primitives, and the legacy/at operation shims
@@ -36,9 +37,9 @@ from uranite.io.errors import {
     PermissionError
 }
 from uranite.os.syscall.invoke import {
-    syscall1,
-    syscall2,
-    syscall3
+    invokeSyscall1,
+    invokeSyscall2,
+    invokeSyscall3
 }
 from uranite.os.syscall.result import SyscallResult
 from uranite.os.arch.native.memory import {
@@ -278,7 +279,7 @@ public function sysClose( I64 fd ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall1( SYS_CLOSE, fd )
+    SyscallResult syscallResult = invokeSyscall1( SYS_CLOSE, fd )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "close failed" )
 
@@ -292,7 +293,7 @@ public function sysRead( I64 fd, I64 bufPtr, I64 count ) -> I64:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall3( SYS_READ, fd, bufPtr, count )
+    SyscallResult syscallResult = invokeSyscall3( SYS_READ, fd, bufPtr, count )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "read failed" )
     return syscallResult.value()
@@ -307,7 +308,7 @@ public function sysWrite( I64 fd, I64 bufPtr, I64 count ) -> I64:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall3( SYS_WRITE, fd, bufPtr, count )
+    SyscallResult syscallResult = invokeSyscall3( SYS_WRITE, fd, bufPtr, count )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "write failed" )
     return syscallResult.value()
@@ -322,7 +323,7 @@ public function sysLseek( I64 fd, I64 offset, I64 whence ) -> I64:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall3( SYS_LSEEK, fd, offset, whence )
+    SyscallResult syscallResult = invokeSyscall3( SYS_LSEEK, fd, offset, whence )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "lseek failed" )
     return syscallResult.value()
@@ -352,7 +353,7 @@ public function sysFstat( I64 fd, I64 statBufPtr ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall2( SYS_FSTAT, fd, statBufPtr )
+    SyscallResult syscallResult = invokeSyscall2( SYS_FSTAT, fd, statBufPtr )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "fstat failed" )
 
@@ -381,7 +382,7 @@ public function sysFtruncate( I64 fd, I64 length ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall2( SYS_FTRUNCATE, fd, length )
+    SyscallResult syscallResult = invokeSyscall2( SYS_FTRUNCATE, fd, length )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "ftruncate failed" )
 
@@ -395,7 +396,7 @@ public function sysFsync( I64 fd ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall1( SYS_FSYNC, fd )
+    SyscallResult syscallResult = invokeSyscall1( SYS_FSYNC, fd )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "fsync failed" )
 
@@ -524,7 +525,7 @@ public function sysFchmod( I64 fd, I64 mode ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall2( SYS_FCHMOD, fd, mode )
+    SyscallResult syscallResult = invokeSyscall2( SYS_FCHMOD, fd, mode )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "fchmod failed" )
 
@@ -552,7 +553,7 @@ public function sysFchown( I64 fd, I64 uid, I64 gid ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall3( SYS_FCHOWN, fd, uid, gid )
+    SyscallResult syscallResult = invokeSyscall3( SYS_FCHOWN, fd, uid, gid )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "fchown failed" )
 
@@ -580,7 +581,7 @@ public function sysGetcwd( I64 bufPtr, I64 size ) -> I64:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall2( SYS_GETCWD, bufPtr, size )
+    SyscallResult syscallResult = invokeSyscall2( SYS_GETCWD, bufPtr, size )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "getcwd failed" )
     return syscallResult.value()
@@ -595,7 +596,7 @@ public function sysChdir( I64 pathPtr ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall1( SYS_CHDIR, pathPtr )
+    SyscallResult syscallResult = invokeSyscall1( SYS_CHDIR, pathPtr )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "chdir failed" )
 
@@ -613,7 +614,7 @@ public function sysGetdents64( I64 fd, I64 bufPtr, I64 bufSize ) -> I64:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall3( SYS_GETDENTS64, fd, bufPtr, bufSize )
+    SyscallResult syscallResult = invokeSyscall3( SYS_GETDENTS64, fd, bufPtr, bufSize )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "getdents64 failed" )
     return syscallResult.value()
@@ -628,7 +629,7 @@ public function sysStatfs( I64 pathPtr, I64 bufPtr ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall2( SYS_STATFS, pathPtr, bufPtr )
+    SyscallResult syscallResult = invokeSyscall2( SYS_STATFS, pathPtr, bufPtr )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "statfs failed" )
 
@@ -642,7 +643,7 @@ public function sysFlock( I64 fd, I64 operation ) -> Void:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall2( SYS_FLOCK, fd, operation )
+    SyscallResult syscallResult = invokeSyscall2( SYS_FLOCK, fd, operation )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "flock failed" )
 
@@ -660,7 +661,7 @@ public function sysIoctl( I64 fd, I64 request, I64 argPtr ) -> I64:
             If the syscall fails.
     """
 
-    SyscallResult syscallResult = syscall3( SYS_IOCTL, fd, request, argPtr )
+    SyscallResult syscallResult = invokeSyscall3( SYS_IOCTL, fd, request, argPtr )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "ioctl failed" )
     return syscallResult.value()
@@ -680,7 +681,7 @@ public function sysPipe2( I64 pipefdPtr, I64 flags ) -> Void:
         Space: O(1)
     """
 
-    SyscallResult syscallResult = syscall2( SYS_PIPE2, pipefdPtr, flags )
+    SyscallResult syscallResult = invokeSyscall2( SYS_PIPE2, pipefdPtr, flags )
     if syscallResult.isError():
         raiseFromErrno( syscallResult.errorCode(), "pipe2 failed" )
 
@@ -705,35 +706,6 @@ export {
     SEEK_CUR,
     SEEK_END,
     SEEK_SET,
-    SYS_ACCESS,
-    SYS_CHDIR,
-    SYS_CHMOD,
-    SYS_CHOWN,
-    SYS_CLOSE,
-    SYS_FCHMOD,
-    SYS_FCHOWN,
-    SYS_FLOCK,
-    SYS_FSTAT,
-    SYS_FSYNC,
-    SYS_FTRUNCATE,
-    SYS_GETCWD,
-    SYS_GETDENTS64,
-    SYS_IOCTL,
-    SYS_LINK,
-    SYS_LSEEK,
-    SYS_LSTAT,
-    SYS_MKDIR,
-    SYS_OPEN,
-    SYS_PIPE2,
-    SYS_READ,
-    SYS_READLINK,
-    SYS_RENAME,
-    SYS_RMDIR,
-    SYS_STAT,
-    SYS_STATFS,
-    SYS_SYMLINK,
-    SYS_UNLINK,
-    SYS_WRITE,
     S_IFBLK,
     S_IFCHR,
     S_IFDIR,
@@ -747,15 +719,8 @@ export {
     TIOCGWINSZ,
     W_OK,
     X_OK,
-    memoryToPtr,
-    ptrToString,
     raiseFromErrno,
-    readByteAt,
-    readI16At,
-    readI32At,
-    readI64At,
     stringLen,
-    stringToPtr,
     sysAccess,
     sysChdir,
     sysChmod,
@@ -784,9 +749,5 @@ export {
     sysStatfs,
     sysSymlink,
     sysUnlink,
-    sysWrite,
-    writeByteAt,
-    writeI16At,
-    writeI32At,
-    writeI64At
+    sysWrite
 }
