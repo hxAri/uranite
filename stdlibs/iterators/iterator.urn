@@ -1,16 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2025-02-24 15:15
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/iterators/iterator.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Defines the Iterator generic interface, a stateful cursor that yields elements
-# of type T one at a time from a collection or data source. Provides the has
-# property to check for remaining elements and the next property to retrieve
-# the current element and advance the cursor position.
+# Defines the Iterator contract for stateful sequential element access.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -26,48 +24,46 @@ package uranite.iterators.iterator
 from uranite.language import Boolean
 
 public interface Iterator<T>:
-    
-    """
-    Stateful cursor interface that yields elements of type T one at a time
-    from a collection or data source. An Iterator maintains an internal
-    position that advances with each call to next, and provides the has
-    property to check whether more elements remain before attempting to
-    retrieve them. Once all elements have been consumed (has returns false),
-    calling next produces undefined behavior. Iterators are single-use and
-    forward-only; to traverse a collection again, obtain a new Iterator
-    from the Iterable interface.
-    """
-    
-    public property has( self ) -> Boolean:
-        
-        """
-        Check whether this iterator has more elements remaining to yield.
-        Returns true if a subsequent call to next will produce a valid element,
-        or false if the iterator has been exhausted and all elements have been
-        consumed. This should be checked before each call to next to avoid
-        accessing past the end of the underlying data source.
-        
-        Returns:
-            Boolean:
-                True if more elements remain, false if the iterator is exhausted.
-        """
-    
-    public property next( self ) -> T:
 
-        """
-        Return the current element and advance the iterator cursor to the next
-        position. Implementations must raise StateError when called on an
-        exhausted iterator (when has returns false). The returned element is
-        of the generic type T matching the collection's element type.
+	"""
+	Stateful cursor over a sequence of values.
 
-        Returns:
-            T:
-                The current element at the iterator's position before advancing.
+	An iterator exposes whether more values remain and yields the next value
+	while advancing its internal position.
+	"""
 
-        Raises:
-            StateError: If the iterator has been exhausted and no elements remain.
-        """
+	public property has( self ) -> Boolean:
+
+		"""
+		Report whether another value is available.
+
+		Returns:
+			Boolean:
+				True when at least one more value can be yielded.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public property next( self ) -> T:
+
+		"""
+		Yield the current value and advance the cursor.
+
+		Returns:
+			T:
+				The next value in the iteration sequence.
+
+		Raises:
+			StateError:
+				Raised when iteration has already been exhausted.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
 export {
-    Iterator
+	Iterator
 }
