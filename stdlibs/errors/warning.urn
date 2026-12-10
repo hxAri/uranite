@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/warning.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Warning class, representing a non-fatal condition that may require attention but does not halt execution.
+# Defines Warning, a non-fatal throwable diagnostic condition.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,83 +22,120 @@
 package uranite.errors.warning
 
 from uranite.errors.runtime import __uranite_release_traceback_of
-from uranite.errors.throwable import Throwable
-from uranite.errors.traceback.traceback import Traceback
+from uranite.errors.throwable import Throwable, formatThrowable
+from uranite.errors.traceback import Traceback
 
 public Readonly class Warning implements Throwable:
-    
-    """
-    Non-fatal condition that may require attention but is less severe than an Error.
-    
-    Warnings represent situations that are not necessarily wrong but could indicate
-    potential problems, such as deprecated API usage or suspicious but valid input.
-    They implement the Throwable interface and can be raised and caught like exceptions.
-    """
-    
-    protect I64 code
-    protect String file
-    protect I64 line
-    protect String message
-    protect ?Throwable previous
-    protect ?Traceback traceback = None
-    
-    public function Warning( self, String message, I64 code, ?Throwable previous ) -> Void:
-        
-        """
-        Create a new warning with a message, code, and optional chained cause.
-        
-        Parameters:
-            message (String):
-                A human-readable description of the warning condition.
-            code (I64):
-                A numeric code identifying the type of warning.
-            previous (?Throwable):
-                An optional previous throwable that caused this warning, or None.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        self.code = code
-        self.file = ""
-        self.line = 0
-        self.message = message
-        self.previous = previous
-    
-    public function getCode( self ) -> I64:
-        return self.code
-    
-    public function getFile( self ) -> String:
-        return self.file
-    
-    public function getLine( self ) -> I64:
-        return self.line
-    
-    public function getMessage( self ) -> String:
-        return self.message
-    
-    public function getPrevious( self ) -> ?Throwable:
-        return self.previous
-    
-    public function getTraceback( self ) -> ?Traceback:
-        return self.traceback
 
-    public function drop( self ) -> Void:
+	"""
+	Non-fatal throwable diagnostic condition.
 
-        """
-        Release the heap-allocated traceback captured when this warning was
-        raised, freeing the frame buffer, every captured frame record, and the
-        traceback container. Called automatically when the owning reference
-        leaves scope; calling it manually more than once releases shared
-        memory twice.
+	Warnings indicate potentially problematic situations that do not
+	necessarily prevent execution.
+	"""
 
-        Complexity:
-            Time: O(f) where f is the number of captured stack frames.
-            Space: O(1)
-        """
+	private Int code
+	private String filename
+	private Int lineno
+	private String message
+	private ?Warning previous
+	private ?Traceback traceback
 
-        __uranite_release_traceback_of( addressof self )
+	public function Warning( self, String message, I64 code, ?Warning previous ) -> Void:
 
-    public function toString( self ) -> String:
-        return self.message
+		"""
+		Create a warning with a message, code, and optional cause.
+
+		Parameters:
+			message (String):
+				Human-readable description of the warning.
+			code (I64):
+				Numeric warning code.
+			previous (?Warning):
+				Optional chained cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.code = code
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = previous
+		self.traceback = None
+
+	public function Warning( self, String message, I64 code ) -> Void:
+
+		"""Create a warning with a message and code."""
+
+		self.code = code
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = None
+		self.traceback = None
+
+	public function Warning( self, String message ) -> Void:
+
+		"""Create a warning with a message and default code zero."""
+
+		self.code = 0
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = None
+		self.traceback = None
+
+	public function getCode( self ) -> Int:
+
+		"""Return the numeric warning code."""
+
+		return self.code
+
+	public function getFile( self ) -> String:
+
+		"""Return the source file associated with this warning."""
+
+		return self.filename
+
+	public function getLine( self ) -> Int:
+
+		"""Return the source line associated with this warning."""
+
+		return self.lineno
+
+	public function getMessage( self ) -> String:
+
+		"""Return the human-readable warning message."""
+
+		return self.message
+
+	public function getPrevious( self ) -> ?Throwable:
+
+		"""Return the chained cause, if present."""
+
+		return self.previous
+
+	public function getTraceback( self ) -> ?Traceback:
+
+		"""Return the captured traceback, if present."""
+
+		return self.traceback
+
+	public function toString( self ) -> String:
+
+		"""Format this warning as a diagnostic string."""
+
+		return formatThrowable( self, "Warning" )
+
+	public function drop( self ) -> Void:
+
+		"""Release traceback resources attached to this warning."""
+
+		__uranite_release_traceback_of( 0 )
+
+export {
+	Warning
+}
