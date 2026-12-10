@@ -1,14 +1,15 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/memory.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Memory generic class, a raw typed pointer abstraction that maps
-# directly to LLVM memory operations for allocation, deallocation, and element access.
+# Provides the Memory intrinsic, a typed raw-memory primitive backed by
+# compiler-generated LLVM operations.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -25,80 +26,91 @@ from uranite.language.int import Int
 from uranite.language.void import Void
 
 public final native class Memory<T>:
-    
-    """
-    Raw typed pointer abstraction that serves as a compiler intrinsic for
-    direct memory management. Each method translates directly to LLVM
-    instructions without any runtime overhead.
-    """
-    
-    public native function Memory( self, Int capacity ) -> Void:
-        
-        """
-        Allocate a contiguous memory block for the given number of elements.
-        
-        Translates to a call to malloc(capacity * sizeof(T)) at the LLVM level.
-        
-        Parameters:
-            capacity (Int):
-                The number of elements of type T to allocate space for.
-        """
-    
-    public native function free( self ) -> Void:
-        
-        """
-        Release the memory block back to the allocator.
-        
-        Translates to a call to free(pointer) at the LLVM level. After calling
-        free, the Memory instance must not be used again.
-        """
-    
-    public native function get( self, Int index ) -> T:
-        
-        """
-        Read a value at the given element offset.
-        
-        Translates to a getelementptr followed by a load instruction at the
-        LLVM level.
-        
-        Parameters:
-            index (Int):
-                The zero-based element offset to read from.
-        
-        Returns:
-            T:
-                The value stored at the given index.
-        """
-    
-    public native function set( self, Int index, T value ) -> Void:
-        
-        """
-        Write a value at the given element offset.
-        
-        Translates to a getelementptr followed by a store instruction at the
-        LLVM level.
-        
-        Parameters:
-            index (Int):
-                The zero-based element offset to write to.
-            value (T):
-                The value to store at the given index.
-        """
-    
-    public native function copyTo( self, Memory<T> destination, Int length ) -> Void:
-        
-        """
-        Copy elements from this memory block to a destination memory block.
-        
-        Translates to an llvm.memcpy intrinsic call for bulk copy optimization.
-        
-        Parameters:
-            destination (Memory<T>):
-                The target memory block to copy elements into.
-            length (Int):
-                The number of elements to copy.
-        """
+
+	"""
+	Typed contiguous memory block exposed as a compiler intrinsic.
+
+	Memory provides low-level allocation, element access, bulk copy, and
+	deallocation. Each operation lowers directly to LLVM instructions with no
+	additional runtime abstraction.
+	"""
+
+	public native function Memory( self, Int capacity ) -> Void:
+
+		"""
+		Allocate storage for a fixed number of elements.
+
+		Parameters:
+			capacity (Int):
+				The number of `T` elements to allocate.
+
+		Complexity:
+			Time: O(1)
+			Space: O(n)
+		"""
+
+	public native function free( self ) -> Void:
+
+		"""
+		Release the underlying memory block.
+
+		After this call, the instance must not be accessed.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function get( self, Int index ) -> T:
+
+		"""
+		Read the element at a zero-based index.
+
+		Parameters:
+			index (Int):
+				The element offset to read.
+
+		Returns:
+			T:
+				The value stored at the requested index.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function set( self, Int index, T value ) -> Void:
+
+		"""
+		Write an element at a zero-based index.
+
+		Parameters:
+			index (Int):
+				The element offset to write.
+			value (T):
+				The value to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function copyTo( self, Memory<T> destination, Int length ) -> Void:
+
+		"""
+		Copy a sequence of elements into another memory block.
+
+		Parameters:
+			destination (Memory<T>):
+				The target memory block.
+			length (Int):
+				The number of elements to copy.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
 export {
-    Memory
+	Memory
 }
