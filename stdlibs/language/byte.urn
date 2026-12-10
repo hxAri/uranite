@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/byte.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Byte class, an unsigned 8-bit value with bitwise and shift operations.
+# Defines the Byte wrapper type for unsigned 8-bit values.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,95 +21,110 @@
 
 package uranite.language.byte
 
-final class Byte:
-    
-    """
-    Unsigned 8-bit value (0-255) with bitwise and shift operations.
-    Wraps a U8 value and provides methods for bitwise AND, OR, XOR, and bit shifting.
-    """
-    
-    protect U8 value
-    
-    public function Byte( self, U8 value ) -> Void:
-        
-        """ Construct a new Byte wrapping the given U8 value. """
-        
-        self.value = value
-    
-    public function getValue( self ) -> U8:
-        
-        """ Return the underlying U8 value. """
-        
-        return self.value
-    
-    public function toString( self ) -> String:
-        
-        """ Return the string representation of this Byte's numeric value. """
-        
-        return self.value as String
-    
-    public function toInt( self ) -> I32:
-        
-        """ Convert this Byte to a signed 32-bit integer. """
-        
-        return self.value as I32
-    
-    public function bitwiseAnd( self, Byte other ) -> Byte:
-        
-        """
-        Return a new Byte with the bitwise AND of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Byte( self.value & other.value )
-    
-    public function bitwiseOr( self, Byte other ) -> Byte:
-        
-        """
-        Return a new Byte with the bitwise OR of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Byte( self.value | other.value )
-    
-    public function bitwiseXor( self, Byte other ) -> Byte:
-        
-        """
-        Return a new Byte with the bitwise XOR of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Byte( self.value ^ other.value )
-    
-    public function shiftLeft( self, I32 amount ) -> Byte:
-        
-        """
-        Return a new Byte with the bits shifted left by the given amount.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Byte( ( self.value as I32 << amount ) as U8 )
-    
-    public function shiftRight( self, I32 amount ) -> Byte:
-        
-        """
-        Return a new Byte with the bits shifted right by the given amount.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Byte( ( self.value as I32 >> amount ) as U8 )
+public final class Byte:
+
+	"""
+	Wrapper for an unsigned 8-bit value.
+
+	Byte provides bitwise and shift operations over an underlying `U8` value.
+	"""
+
+	protect U8 value
+
+	public function Byte( self, U8 value ) -> Void:
+
+		"""
+		Create a Byte wrapper.
+
+		Parameters:
+			value (U8):
+				The underlying byte value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public native function getValue( self ) -> U8:
+
+		"""
+		Return the underlying byte value.
+
+		Returns:
+			U8:
+				The wrapped value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+	public native function toString( self ) -> String:
+
+		"""
+		Return the decimal string representation of this byte.
+
+		Returns:
+			String:
+				The numeric string representation.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value as String
+
+	public native function toInt( self ) -> I32:
+
+		"""
+		Convert this byte to a signed 32-bit integer.
+
+		Returns:
+			I32:
+				The converted value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value as I32
+
+	public native function bitwiseAnd( self, Byte other ) -> Byte:
+
+		"""Return the bitwise AND of this byte and another."""
+
+		return new Byte( self.value & other.value )
+
+	public native function bitwiseOr( self, Byte other ) -> Byte:
+
+		"""Return the bitwise OR of this byte and another."""
+
+		return new Byte( self.value | other.value )
+
+	public native function bitwiseXor( self, Byte other ) -> Byte:
+
+		"""Return the bitwise XOR of this byte and another."""
+
+		return new Byte( self.value ^ other.value )
+
+	public native function shiftLeft( self, I32 amount ) -> Byte:
+
+		"""Return this byte shifted left by `amount` bits."""
+
+		return new Byte( ( self.value as I32 << amount ) as U8 )
+
+	public native function shiftRight( self, I32 amount ) -> Byte:
+
+		"""Return this byte shifted right by `amount` bits."""
+
+		return new Byte( ( self.value as I32 >> amount ) as U8 )
+
+export {
+	Byte
+}
