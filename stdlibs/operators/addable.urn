@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/addable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Addable interface for types that support the addition (+) operator.
+# Defines the Addable operator contract for types that support addition.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,13 +21,33 @@
 
 package uranite.operators.addable
 
-interface Addable<T>:
-    
-    """
-    Interface for types that support the addition (+) operator.
-    Implementing types must define how two values of the same type are added together.
-    """
-    
-    public function add( self, T other ) -> T:
-        
-        """ Return the result of adding the other value to self. """
+public interface Addable<T>:
+
+	"""
+	Contract for types that support additive composition.
+
+	Implementations define how a value of type `T` is combined with another
+	value of the same type to produce a new result.
+	"""
+
+	public function add( self, T other ) -> T:
+
+		"""
+		Compute the sum of this value and another value.
+
+		Parameters:
+			other (T):
+				The right-hand operand to add.
+
+		Returns:
+			T:
+				The result of the addition.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Addable
+}
