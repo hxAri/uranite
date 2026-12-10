@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/crypto/sha512.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # SHA-512 cryptographic hash function per FIPS 180-4. Produces a 64-byte
 # (512-bit) message digest. Uses 64-bit word operations natively matching
@@ -23,8 +24,13 @@
 package uranite.crypto.sha512
 
 from uranite.encoding.binary import readI64Be, writeI64Be
-from uranite.functions.builtin import ptrToString
-from uranite.io.syscall import readByteAt, stringLen, stringToPtr, writeByteAt
+from uranite.os.arch.native.memory import ptrToString
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    stringToPtr,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc, dealloc
 
 const I64 SHA512_BLOCK_SIZE = 128
