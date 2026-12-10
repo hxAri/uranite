@@ -1,10 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-25 00:00
+# @create 2026-12-03 00:00
+# @update -
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/arch/x86-64/context.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # x86-64 coroutine context switching: saves and restores the callee-saved
 # register set (RBX, RBP, R12-R15) and swaps RSP between two context slots.
@@ -67,15 +69,15 @@ public function makeContext( I64 stackBase, I64 stackSize, I64 entryFn ) -> I64:
 
     I64 stackTop = stackBase + stackSize
     I64 aligned = stackTop - ( stackTop % 16 )
-    I64 base = aligned - 8
-    writeI64At( base, 0, entryFn )
-    writeI64At( base, -8, 0 )
-    writeI64At( base, -16, 0 )
-    writeI64At( base, -24, 0 )
-    writeI64At( base, -32, 0 )
-    writeI64At( base, -40, 0 )
-    writeI64At( base, -48, 0 )
-    return base - 48
+    I64 returnSlot = aligned - 16
+    writeI64At( returnSlot, 0, entryFn )
+    writeI64At( returnSlot, -8, 0 )
+    writeI64At( returnSlot, -16, 0 )
+    writeI64At( returnSlot, -24, 0 )
+    writeI64At( returnSlot, -32, 0 )
+    writeI64At( returnSlot, -40, 0 )
+    writeI64At( returnSlot, -48, 0 )
+    return returnSlot - 48
 
 export {
     makeContext,
