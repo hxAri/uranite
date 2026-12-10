@@ -1,14 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-12 03:30
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/lookup.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Data retrieval error hierarchy: LookupError, IndexError, KeyError.
-# Raised by collections and associative containers on failed access.
+# Defines lookup-related errors for failed index or key access.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -26,131 +26,96 @@ from uranite.errors.error import Error
 
 public class LookupError extends Error:
 
-    """
-    Base class for all failed data retrieval operations.
+	"""
+	Base error for failed data retrieval operations.
 
-    Raised when an element, key, or index cannot be found in a data
-    structure. Subclasses distinguish between positional access failures
-    (IndexError) and key-based access failures (KeyError).
+	LookupError is raised when a requested element cannot be found by index,
+	key, or other lookup mechanism.
+	"""
 
-    Parameters:
-        message (String):
-            Human-readable description of the lookup failure.
-        code (I64):
-            Numeric error code (0 for generic lookup failures).
-        cause (?Error):
-            Optional underlying error that triggered the lookup failure,
-            or None if this is the root cause.
+	public function LookupError( self, String message, I64 code, ?Error cause ) -> Void:
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+		"""
+		Create a lookup error.
 
-    public function LookupError( self, String message, I64 code, ?Error cause ) -> Void:
+		Parameters:
+			message (String):
+				Description of the lookup failure.
+			code (I64):
+				Numeric error code.
+			cause (?Error):
+				Optional chained cause.
 
-        """
-        Construct a LookupError with a descriptive message.
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            message (String):
-                Human-readable description of the lookup failure.
-            code (I64):
-                Numeric error code identifying the failure category.
-            cause (?Error):
-                Optional chained error that caused this failure, or None.
+		parent( message, code, cause )
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        parent( message, code, cause )
 
 public class IndexError extends LookupError:
 
-    """
-    Raised when a positional index is outside the valid range of a
-    sequential container such as ArrayList or StringBuilder.
+	"""
+	Error raised when a positional index is outside a valid range.
+	"""
 
-    Stores the requested index and container size for diagnostic purposes.
-    The error message is automatically formatted from these values.
+	public I64 requestedIndex
+	"""The index that was requested."""
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+	public I64 containerSize
+	"""The container size at the time of the failed access."""
 
-    public I64 requestedIndex
-    """ The index that was requested but fell outside valid bounds. """
-    public I64 containerSize
-    """ The number of elements in the container at the time of the error. """
+	public function IndexError( self, I64 requestedIndex, I64 containerSize ) -> Void:
 
-    public function IndexError( self, I64 requestedIndex, I64 containerSize ) -> Void:
+		"""
+		Create an index error for an out-of-range access.
 
-        """
-        Construct an IndexError from the offending index and container size.
+		Parameters:
+			requestedIndex (I64):
+				The invalid index.
+			containerSize (I64):
+				The current container size.
 
-        The error message is automatically formatted as:
-        "index N out of range for container of size M"
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            requestedIndex (I64):
-                The index that was attempted.
-            containerSize (I64):
-                The current number of elements in the container.
+		self.requestedIndex = requestedIndex
+		self.containerSize = containerSize
+		String formattedMessage = "index " + intToString( requestedIndex ) + " out of range for container of size " + intToString( containerSize )
+		parent( formattedMessage, 0, None )
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        self.requestedIndex = requestedIndex
-        self.containerSize = containerSize
-        String indexText = intToString( requestedIndex )
-        String sizeText = intToString( containerSize )
-        String errorMessage = "index " + indexText + " out of range for container of size " + sizeText
-        parent( errorMessage, 0, None )
 
 public class KeyError extends LookupError:
 
-    """
-    Raised when a key is not found in an associative container such
-    as HashMap or Kwargs.
+	"""
+	Error raised when a key is not found in an associative container.
+	"""
 
-    Stores the requested key string for diagnostic purposes.
+	public String requestedKey
+	"""The missing key."""
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+	public function KeyError( self, String requestedKey ) -> Void:
 
-    public String requestedKey
-    """ The key that was queried but does not exist in the container. """
+		"""
+		Create a key error for a missing key.
 
-    public function KeyError( self, String requestedKey ) -> Void:
+		Parameters:
+			requestedKey (String):
+				The key that was not found.
 
-        """
-        Construct a KeyError from the missing key.
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        The error message is automatically formatted as:
-        "key not found: '<key>'"
-
-        Parameters:
-            requestedKey (String):
-                The key that was looked up but does not exist.
-
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        self.requestedKey = requestedKey
-        String errorMessage = "key not found: '" + requestedKey + "'"
-        parent( errorMessage, 0, None )
+		self.requestedKey = requestedKey
+		parent( "key not found: '" + requestedKey + "'", 0, None )
 
 export {
-    IndexError,
-    KeyError,
-    LookupError
+	IndexError,
+	KeyError,
+	LookupError
 }
