@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-28 01:00
-# @update 2026-07-29 17:30
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/collection/immutable-mapping.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Defines the ImmutableMapping interface for read-only key-value containers
 # where all mutation operations return new copies.
