@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/dividable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Dividable interface for types that support the division (/) operator.
+# Defines the Dividable operator contract for types that support division.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,13 +21,33 @@
 
 package uranite.operators.dividable
 
-interface Dividable<T>:
-    
-    """
-    Interface for types that support the division (/) operator.
-    Implementing types must define how self is divided by another value of the same type.
-    """
-    
-    public function divide( self, T other ) -> T:
-        
-        """ Return the result of dividing self by the other value. """
+public interface Dividable<T>:
+
+	"""
+	Contract for types that support division.
+
+	Implementations define how this value is divided by another value of the
+	same type.
+	"""
+
+	public function divide( self, T other ) -> T:
+
+		"""
+		Compute the quotient of this value divided by another value.
+
+		Parameters:
+			other (T):
+				The divisor.
+
+		Returns:
+			T:
+				The result of the division.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Dividable
+}
