@@ -2,11 +2,11 @@
 # 
 # @author hxAri (hxari)
 # @create 2026-05-04 11:00
-# @update 2026-08-04 01:15
+# @update 2026-12-04 00:21
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/k-nucleotide.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 # 
 # Extreme K-nucleotide benchmark for testing HashMap, String slicing, 
 # and hash calculation performance at massive scale.
