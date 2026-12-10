@@ -2,14 +2,14 @@
 #
 # @author hxAri (hxari)
 # @create 2026-05-01 15:00
-# @update 2026-07-23 21:00
-# @github https://github.com/uranite-lang/uranite/blob/prod/examples/
+# @update 2026-12-06 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/examples/tutorials/async-io.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Example demonstrating async I/O with file descriptor waiting
-# and timer-based sleeping via the C async runtime.
+# and timer-based sleeping via the pure-Uranite async scheduler.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,16 +22,16 @@
 
 package uranite.examples.tutorials.async-io
 
+from uranite.concurrent.async.runtime import runtimeSleep
 from uranite.errors.exception import Exception
-from uranite.functions.runtime import uraniteSleep
 from uranite.io.console import puts
 
 async function slowCompute( I64 value, U64 delayMs ) -> Future<I64>:
-    uraniteSleep( delayMs )
+    runtimeSleep( delayMs as I64 )
     return value * value
 
 async function computeSum( I64 a, I64 b, U64 delayMs ) -> Future<I64>:
-    uraniteSleep( delayMs )
+    runtimeSleep( delayMs as I64 )
     return a + b
 
 async function pipeline( I64 input ) -> Future<I64>:
@@ -40,7 +40,7 @@ async function pipeline( I64 input ) -> Future<I64>:
     return result
 
 async function delayedFailure( U64 delayMs ) -> Future<I64>:
-    uraniteSleep( delayMs )
+    runtimeSleep( delayMs as I64 )
     raise new Exception( "timed out after delay", 0, None )
 
 public async function main() -> Future<I32>:
