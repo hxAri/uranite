@@ -1,0 +1,130 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/transforms.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Provides common value transformation helpers.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.functions.transforms
+
+public function clampI64( I64 value, I64 minimum, I64 maximum ) -> I64:
+
+	"""
+	Clamp an integer to an inclusive range.
+
+	Parameters:
+		value (I64):
+			The value to clamp.
+		minimum (I64):
+			Lower bound.
+		maximum (I64):
+			Upper bound.
+
+	Returns:
+		I64:
+			The clamped value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	if value < minimum:
+		return minimum
+	if value > maximum:
+		return maximum
+	return value
+
+
+public function absI64( I64 value ) -> I64:
+
+	"""
+	Return the absolute value of an integer.
+
+	Parameters:
+		value (I64):
+			The input value.
+
+	Returns:
+		I64:
+			The absolute value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	if value < 0:
+		return 0 - value
+	return value
+
+
+public function minI64( I64 left, I64 right ) -> I64:
+
+	"""
+	Return the smaller of two integers.
+
+	Parameters:
+		left (I64):
+			First value.
+		right (I64):
+			Second value.
+
+	Returns:
+		I64:
+			The smaller value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	if left < right:
+		return left
+	return right
+
+
+public function maxI64( I64 left, I64 right ) -> I64:
+
+	"""
+	Return the larger of two integers.
+
+	Parameters:
+		left (I64):
+			First value.
+		right (I64):
+			Second value.
+
+	Returns:
+		I64:
+			The larger value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	if left > right:
+		return left
+	return right
+
+export {
+	absI64,
+	clampI64,
+	maxI64,
+	minI64
+}
