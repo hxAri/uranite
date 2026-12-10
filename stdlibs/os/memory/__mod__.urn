@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/memory/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all kernel memory management types from the object, pmm, vmm, and heap submodules for convenient access.
+# OS memory package uranite.os.memory
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,17 +21,23 @@
 
 package uranite.os.memory
 
+from uranite.os.memory.address-space import AddressSpace, protReadOnly, protReadWrite, protUser, protUserReadOnly
 from uranite.os.memory.heap import KernelHeap, SlabCache
 from uranite.os.memory.object import KernelObject, ObjectOps, ObjectType
 from uranite.os.memory.pmm import PhysicalMemoryManager
-from uranite.os.memory.vmm import AddressSpace
+from uranite.os.memory.vmm import AddressSpace as VmmAddressSpace
 
 export {
-    AddressSpace,
-    KernelHeap,
-    KernelObject,
-    ObjectOps,
-    ObjectType,
-    PhysicalMemoryManager,
-    SlabCache
+	AddressSpace,
+	KernelHeap,
+	KernelObject,
+	ObjectOps,
+	ObjectType,
+	PhysicalMemoryManager,
+	SlabCache,
+	VmmAddressSpace,
+	protReadOnly,
+	protReadWrite,
+	protUser,
+	protUserReadOnly
 }
