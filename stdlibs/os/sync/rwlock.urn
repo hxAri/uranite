@@ -1,0 +1,150 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/sync/rwlock.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Read-write lock primitive with writer preference.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.sync.rwlock
+
+from uranite.os.sync.spinlock import Spinlock
+
+public class ReadWriteLock:
+
+	"""
+	Read-write lock allowing concurrent readers or one exclusive writer.
+
+	Writer preference is enforced: when a writer is active or waiting, new
+	readers do not acquire the lock.
+	"""
+
+	protect Spinlock guard
+	protect I64 readerCount
+	protect Boolean writerActive
+	protect I64 writerWaiting
+
+	public function ReadWriteLock( self ) -> Void:
+
+		"""Create an unlocked read-write lock."""
+
+		self.guard = new Spinlock()
+		self.readerCount = 0
+		self.writerActive = False
+		self.writerWaiting = 0
+
+	public function readLock( self ) -> Boolean:
+
+		"""
+		Attempt to acquire a read lock.
+
+		Returns:
+			Boolean:
+				True when acquired; False when the caller should block.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.guard.lock()
+		if self.writerActive or self.writerWaiting > 0:
+			self.guard.unlock()
+			return False
+		self.readerCount = self.readerCount + 1
+		self.guard.unlock()
+		return True
+
+	public function readUnlock( self ) -> Boolean:
+
+		"""
+		Release a read lock.
+
+		Returns:
+			Boolean:
+				True when a reader lock was released.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.guard.lock()
+		if self.readerCount == 0:
+			self.guard.unlock()
+			return False
+		self.readerCount = self.readerCount - 1
+		self.guard.unlock()
+		return True
+
+	public function writeLock( self ) -> Boolean:
+
+		"""
+		Attempt to acquire the exclusive write lock.
+
+		Returns:
+			Boolean:
+				True when acquired; False when the caller should block.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.guard.lock()
+		if self.writerActive or self.readerCount > 0:
+			self.writerWaiting = self.writerWaiting + 1
+			self.guard.unlock()
+			return False
+		self.writerActive = True
+		self.guard.unlock()
+		return True
+
+	public function writeUnlock( self ) -> I64:
+
+		"""
+		Release the exclusive write lock.
+
+		Returns:
+			I64:
+				Number of writers still waiting.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.guard.lock()
+		self.writerActive = False
+		I64 waiters = self.writerWaiting
+		self.guard.unlock()
+		return waiters
+
+	public function getReaderCount( self ) -> I64:
+
+		"""Return the active reader count."""
+
+		return self.readerCount
+
+	public function isWriterActive( self ) -> Boolean:
+
+		"""Check whether a writer currently holds the lock."""
+
+		return self.writerActive
+
+export {
+	ReadWriteLock
+}
