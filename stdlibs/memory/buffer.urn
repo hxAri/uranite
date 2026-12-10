@@ -1,0 +1,157 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/buffer.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Provides Buffer, an owned contiguous byte buffer with explicit length and
+# capacity tracking.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.memory.buffer
+
+from uranite.memory.allocator import alloc, dealloc
+
+public final class Buffer:
+
+	"""
+	Owned contiguous byte buffer.
+
+	The buffer owns a heap allocation, tracks logical byte length separately
+	from allocated capacity, and exposes explicit operations for inspection
+	and release.
+	"""
+
+	protect I64 dataPointer
+	protect I64 bufferCapacity
+	protect I64 bufferLength
+
+	public function Buffer( self, I64 initialCapacity ) -> Void:
+
+		"""
+		Allocate a buffer with the requested initial capacity.
+
+		Parameters:
+			initialCapacity (I64):
+				The requested capacity in bytes. Values below one are
+				normalized to one.
+
+		Complexity:
+			Time: O(1)
+			Space: O(n)
+		"""
+
+		I64 normalizedCapacity = initialCapacity
+		if normalizedCapacity < 1:
+			normalizedCapacity = 1
+		self.dataPointer = alloc( normalizedCapacity )
+		self.bufferCapacity = normalizedCapacity
+		self.bufferLength = 0
+
+	public function capacity( self ) -> I64:
+
+		"""
+		Return the allocated capacity in bytes.
+
+		Returns:
+			I64:
+				The buffer capacity.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.bufferCapacity
+
+	public function length( self ) -> I64:
+
+		"""
+		Return the logical length in bytes.
+
+		Returns:
+			I64:
+				The number of bytes currently stored.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.bufferLength
+
+	public function data( self ) -> I64:
+
+		"""
+		Return the raw pointer to the owned storage.
+
+		Returns:
+			I64:
+				The raw data pointer, or zero when released.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.dataPointer
+
+	public function isEmpty( self ) -> Boolean:
+
+		"""
+		Check whether the buffer currently holds no bytes.
+
+		Returns:
+			Boolean:
+				True when logical length is zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.bufferLength == 0
+
+	public function clear( self ) -> Void:
+
+		"""
+		Reset the logical length to zero without releasing storage.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.bufferLength = 0
+
+	public function drop( self ) -> Void:
+
+		"""
+		Release owned storage and reset buffer state.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		if self.dataPointer != 0:
+			dealloc( self.dataPointer )
+			self.dataPointer = 0
+			self.bufferCapacity = 0
+			self.bufferLength = 0
+
+export {
+	Buffer
+}
