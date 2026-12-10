@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-08-23 02:50
-# @update 2026-08-23 02:50
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/traceback/traceback.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Traceback class, an immutable ordered sequence of stack
-# frames captured at the point where a throwable was raised. Backed by
-# Memory<Frame> for zero-allocation iteration with no collection imports.
+# Defines Traceback, an immutable sequence of captured stack frames.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -27,102 +26,175 @@ from uranite.iterators.iterable import Iterable
 from uranite.iterators.iterator import Iterator
 from uranite.memory.memory import Memory
 
-
 public Readonly class Traceback implements Iterable<Frame>:
 
-    """
-    Immutable ordered sequence of stack frames captured at the point
-    where a throwable was raised. Frames are ordered from outermost
-    caller to the raise site. Backed by Memory<Frame> with a fixed
-    size determined at capture time.
-    """
+	"""
+	Immutable ordered sequence of stack frames captured at a raise site.
 
-    protect Memory<Frame> frames
-    protect I64 size
+	Frames are stored in capture order, from outermost caller to the raise
+	location, in a fixed-size `Memory<Frame>` buffer.
+	"""
 
-    public function Traceback( self, Memory<Frame> frames, I64 size ) -> Void:
+	protect Memory<Frame> frames
+	protect I64 size
 
-        """
-        Create a new traceback from a pre-populated frame buffer.
+	public function Traceback( self, Memory<Frame> frames, I64 size ) -> Void:
 
-        Parameters:
-            frames (Memory<Frame>):
-                The buffer containing captured stack frame entries.
-            size (I64):
-                The number of valid frames in the buffer.
-        """
+		"""
+		Create a traceback from a pre-populated frame buffer.
 
-        self.frames = frames
-        self.size = size
+		Parameters:
+			frames (Memory<Frame>):
+				Buffer containing captured frames.
+			size (I64):
+				Number of valid frames in the buffer.
 
-    public property length( self ) -> I64:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """ Return the number of stack frames in this traceback. """
+		self.frames = frames
+		self.size = size
 
-        return self.size
+	public property length( self ) -> I64:
 
-    public function get( self, I64 index ) -> Frame:
+		"""
+		Return the number of captured frames.
 
-        """ Return the stack frame at the given index. """
+		Returns:
+			I64:
+				The frame count.
 
-        return self.frames.get( index )
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public property iterator( self ) -> Iterator<Frame>:
+		return self.size
 
-        """ Return a fresh iterator over frames in this traceback. """
+	public function get( self, I64 index ) -> Frame:
 
-        return new TracebackIterator( self )
+		"""
+		Return the frame at a given index.
 
-    public function toString( self ) -> String:
+		Parameters:
+			index (I64):
+				Zero-based frame index.
 
-        """ Return a string representation identifying this as a traceback with its frame count. """
-        
-        I64 position = 0
-        String traceback = ""
-        while position < self.size:
-            Frame frame = self.frames.get( position )
-            traceback+= "\x0a"
-            traceback+= frame.toString()
-            position++
-        return traceback
+		Returns:
+			Frame:
+				The captured frame.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.frames.get( index )
+
+	public property iterator( self ) -> Iterator<Frame>:
+
+		"""
+		Create a fresh iterator over the captured frames.
+
+		Returns:
+			Iterator<Frame>:
+				A forward iterator over frames.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new TracebackIterator( self )
+
+	public function toString( self ) -> String:
+
+		"""
+		Format the traceback as a human-readable string.
+
+		Returns:
+			String:
+				The formatted traceback.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		I64 position = 0
+		String rendered = ""
+		while position < self.size:
+			Frame frame = self.frames.get( position )
+			if rendered != "":
+				rendered = rendered + "\x0a"
+			rendered = rendered + frame.toString()
+			position = position + 1
+		return rendered
+
 
 public final class TracebackIterator implements Iterator<Frame>:
 
-    """
-    Forward-only iterator over the stack frames in a Traceback.
-    """
+	"""
+	Forward iterator over frames in a Traceback.
+	"""
 
-    private Traceback source
-    private I64 position
+	private Traceback source
+	private I64 position
 
-    public function TracebackIterator( self, Traceback source ) -> Void:
+	public function TracebackIterator( self, Traceback source ) -> Void:
 
-        """
-        Create a new iterator positioned at the start of the given traceback.
+		"""
+		Create an iterator positioned at the first frame.
 
-        Parameters:
-            source (Traceback):
-                The traceback to iterate over.
-        """
+		Parameters:
+			source (Traceback):
+				The traceback to iterate.
 
-        self.source = source
-        self.position = 0
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public property has( self ) -> Boolean:
+		self.source = source
+		self.position = 0
 
-        """ Check whether more frames remain to yield. """
+	public property has( self ) -> Boolean:
 
-        return self.position < self.source.length
+		"""
+		Check whether more frames remain.
 
-    public property next( self ) -> Frame:
+		Returns:
+			Boolean:
+				True when another frame is available.
 
-        """ Return the current frame and advance to the next position. """
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Frame frame = self.source.get( self.position )
-        self.position = self.position + 1
-        return frame
+		return self.position < self.source.length
+
+	public property next( self ) -> Frame:
+
+		"""
+		Return the current frame and advance the iterator.
+
+		Returns:
+			Frame:
+				The next frame.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Frame frame = self.source.get( self.position )
+		self.position = self.position + 1
+		return frame
 
 export {
-    Traceback,
-    TracebackIterator
+	Traceback,
+	TracebackIterator
 }
