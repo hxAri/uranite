@@ -1,118 +1,25 @@
-# 
+
+#
 # @author hxAri (hxari)
-# @create 2026-05-01 15:00
-# @update 2026-06-21 01:44
-# @github https://github.com/uranite-lang/uranite/blob/prod/examples/
-# 
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/__mod__.urn
+#
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
-# 
-# The core operating system module for Uranite, providing high-level 
-# abstractions for memory management, security, task scheduling, 
-# and hardware communication.
-# 
+# Uranite License under GNU General Public License v3
+#
+# OS package uranite.os
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
 # any later version.
-# 
+#
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
 package uranite.os
 
-from uranite.os.bus import PciBus, PciDevice
-from uranite.os.driver import Driver, DriverDescriptor, DriverRegistry, DriverState
-from uranite.os.hal import InterruptTable, IrqEntry
-from uranite.os.identity import ProcessIdentity
-from uranite.os.io import {
-    BufferCache,
-    BufferEntry,
-    DmaChannel,
-    DmaDescriptor,
-    IoRequestQueue
-}
-from uranite.os.ipc import {
-    Event,
-    Message,
-    Port,
-    SharedMemoryRegistry,
-    SharedRegion
-}
-from uranite.os.memory import {
-    AddressSpace,
-    KernelHeap,
-    KernelObject,
-    ObjectOps,
-    ObjectType,
-    PhysicalMemoryManager
-}
-from uranite.os.scheduler import Scheduler
-from uranite.os.security import Capability, CapabilityFlag, HandleEntry, HandleTable
-from uranite.os.sync import KernelMutex, ReadWriteLock, Semaphore, Spinlock
-from uranite.os.syscall import SyscallDispatch, SyscallError, SyscallNumber, SyscallResult
-from uranite.os.task import Task, TaskState
-from uranite.os.vfs import {
-    FileDescriptor,
-    FileDescriptorTable,
-    FileSystem,
-    FileSystemType,
-    MountEntry,
-    MountTable,
-    VNode,
-    VNodeCache,
-    VNodeType
-}
-
 export {
-    #DriverFramework:InfrastructurefordevicedriversDriver,
-    #HardwareAbstraction&Bus:Low-levelinterruptandbusmanagementInterruptTable,
-    #I/OSubsystem:High-performancedatatransferandDMABufferCache,
-    #IPC:Inter-ProcessCommunicationmechanismsEvent,
-    #Identity:ProcesscredentialsandownershipProcessIdentity,
-    #MemoryManagement:Logicforphysical/virtualmemoryandobjectlifecycleAddressSpace,
-    #Security:Capability-basedaccesscontrolandhandlemanagementCapability,
-    #Synchronization:Primitivesformulti-coreconcurrencycontrolKernelMutex,
-    #SystemInterface:Gatewayforuserland-to-kernelcommunicationSyscallDispatch,
-    #Tasking&Scheduling:ExecutionunitsandCPUschedulinglogicScheduler,
-    #VirtualFileSystem:AbstractionforstorageandfilesystemsFileDescriptor,
-    BufferEntry,
-    CapabilityFlag,
-    DmaChannel,
-    DmaDescriptor,
-    DriverDescriptor,
-    DriverRegistry,
-    DriverState,
-    FileDescriptorTable,
-    FileSystem,
-    FileSystemType,
-    HandleEntry,
-    HandleTable,
-    IoRequestQueue,
-    IrqEntry,
-    KernelHeap,
-    KernelObject,
-    Message,
-    MountEntry,
-    MountTable,
-    ObjectOps,
-    ObjectType,
-    PciBus,
-    PciDevice,
-    PhysicalMemoryManager,
-    Port,
-    ReadWriteLock,
-    Semaphore,
-    SharedMemoryRegistry,
-    SharedRegion,
-    Spinlock,
-    SyscallError,
-    SyscallNumber,
-    SyscallResult,
-    Task,
-    TaskState,
-    VNode,
-    VNodeCache,
-    VNodeType
 }
