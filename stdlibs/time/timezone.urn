@@ -1,0 +1,648 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/timezone.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Timezone offsets and conversions.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.time.timezone
+
+from uranite.convert.convert import intToString
+from uranite.time.datetime import DateTime, fromTimestamp
+
+public const I64 UTC_OFFSET = 0
+""" UTC offset in seconds. """
+public const I64 GMT_OFFSET = 0
+""" GMT offset in seconds. """
+public const I64 EST_OFFSET = -18000
+""" US Eastern Standard Time offset. """
+public const I64 EDT_OFFSET = -14400
+""" US Eastern Daylight Time offset. """
+public const I64 CST_OFFSET = -21600
+""" US Central Standard Time offset. """
+public const I64 CDT_OFFSET = -18000
+""" US Central Daylight Time offset. """
+public const I64 MST_OFFSET = -25200
+""" US Mountain Standard Time offset. """
+public const I64 MDT_OFFSET = -21600
+""" US Mountain Daylight Time offset. """
+public const I64 PST_OFFSET = -28800
+""" US Pacific Standard Time offset. """
+public const I64 PDT_OFFSET = -25200
+""" US Pacific Daylight Time offset. """
+public const I64 AKST_OFFSET = -32400
+""" Alaska Standard Time offset. """
+public const I64 AKDT_OFFSET = -28800
+""" Alaska Daylight Time offset. """
+public const I64 HST_OFFSET = -36000
+""" Hawaii Standard Time offset. """
+public const I64 CET_OFFSET = 3600
+""" Central European Time offset. """
+public const I64 CEST_OFFSET = 7200
+""" Central European Summer Time offset. """
+public const I64 EET_OFFSET = 7200
+""" Eastern European Time offset. """
+public const I64 EEST_OFFSET = 10800
+""" Eastern European Summer Time offset. """
+public const I64 IST_OFFSET = 19800
+""" India Standard Time offset. """
+public const I64 CST_CHINA_OFFSET = 28800
+""" China Standard Time offset. """
+public const I64 JST_OFFSET = 32400
+""" Japan Standard Time offset. """
+public const I64 KST_OFFSET = 32400
+""" Korea Standard Time offset. """
+public const I64 AEST_OFFSET = 36000
+""" Australian Eastern Standard Time offset. """
+public const I64 AEDT_OFFSET = 39600
+""" Australian Eastern Daylight Time offset. """
+public const I64 NZST_OFFSET = 43200
+""" New Zealand Standard Time offset. """
+public const I64 NZDT_OFFSET = 46800
+""" New Zealand Daylight Time offset. """
+public const I64 WIB_OFFSET = 25200
+""" Western Indonesia Time offset. """
+
+public class Timezone:
+
+	"""
+	A named fixed UTC offset.
+	"""
+
+	public String name
+	""" Timezone abbreviation. """
+
+	public I64 offset
+	""" UTC offset in seconds. """
+
+	public function Timezone( self, String name, I64 offset ) -> Void:
+
+		"""
+		Construct a timezone.
+
+		Parameters:
+			name (String):
+				Timezone abbreviation.
+			offset (I64):
+				UTC offset in seconds.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.name = name
+		self.offset = offset
+
+	public function abbreviation( self ) -> String:
+
+		"""
+		Return timezone abbreviation.
+
+		Returns:
+			String:
+				Timezone name.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.name
+
+	public function offsetHours( self ) -> I64:
+
+		"""
+		Return whole-hour offset component.
+
+		Returns:
+			I64:
+				Offset hours.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.offset / 3600
+
+	public function offsetMinutes( self ) -> I64:
+
+		"""
+		Return remaining minute offset component.
+
+		Returns:
+			I64:
+				Absolute minute remainder.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		I64 totalMinutes = self.offset / 60
+		I64 hours = totalMinutes / 60
+		I64 minutes = totalMinutes - hours * 60
+		if minutes < 0:
+			minutes = 0 - minutes
+		return minutes
+
+	public function formatOffset( self ) -> String:
+
+		"""
+		Format offset as +HH:MM or -HH:MM.
+
+		Returns:
+			String:
+				Formatted UTC offset.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		if self.offset == 0:
+			return "+00:00"
+		I64 sign = 1
+		I64 absoluteOffset = self.offset
+		if absoluteOffset < 0:
+			sign = -1
+			absoluteOffset = 0 - absoluteOffset
+		I64 hours = absoluteOffset / 3600
+		I64 minutes = ( absoluteOffset - hours * 3600 ) / 60
+		String hourText = intToString( hours )
+		if hours < 10:
+			hourText = "0" + hourText
+		String minuteText = intToString( minutes )
+		if minutes < 10:
+			minuteText = "0" + minuteText
+		if sign < 0:
+			return "-" + hourText + ":" + minuteText
+		return "+" + hourText + ":" + minuteText
+
+	public function convertFrom( self, DateTime dateTime ) -> DateTime:
+
+		"""
+		Convert a DateTime to this timezone.
+
+		Parameters:
+			dateTime (DateTime):
+				Source datetime.
+
+		Returns:
+			DateTime:
+				Converted datetime.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		I64 timestamp = dateTime.toTimestamp()
+		return fromTimestamp( timestamp, dateTime.nanosecond, self.offset )
+
+public function fromOffset( String name, I64 offsetSeconds ) -> Timezone:
+
+	"""
+	Create a timezone from name and offset.
+
+	Parameters:
+		name (String):
+			Timezone name.
+		offsetSeconds (I64):
+			UTC offset in seconds.
+
+	Returns:
+		Timezone:
+			Timezone value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Timezone( name, offsetSeconds )
+
+public function fromHoursOffset( String name, I64 hours ) -> Timezone:
+
+	"""
+	Create a timezone from hour offset.
+
+	Parameters:
+		name (String):
+			Timezone name.
+		hours (I64):
+			UTC offset hours.
+
+	Returns:
+		Timezone:
+			Timezone value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Timezone( name, hours * 3600 )
+
+public function fromHoursMinutesOffset( String name, I64 hours, I64 minutes ) -> Timezone:
+
+	"""
+	Create a timezone from hour and minute offset.
+
+	Parameters:
+		name (String):
+			Timezone name.
+		hours (I64):
+			Hour component.
+		minutes (I64):
+			Minute component.
+
+	Returns:
+		Timezone:
+			Timezone value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 sign = 1
+	if hours < 0:
+		sign = -1
+	I64 absoluteHours = hours
+	if absoluteHours < 0:
+		absoluteHours = 0 - absoluteHours
+	I64 absoluteMinutes = minutes
+	if absoluteMinutes < 0:
+		absoluteMinutes = 0 - absoluteMinutes
+	I64 offsetSeconds = absoluteHours * 3600 + absoluteMinutes * 60
+	return new Timezone( name, sign * offsetSeconds )
+
+public function utcTimezone() -> Timezone:
+
+	"""
+	Create UTC timezone.
+
+	Returns:
+		Timezone:
+			UTC timezone.
+	"""
+
+	return new Timezone( "UTC", UTC_OFFSET )
+
+public function gmtTimezone() -> Timezone:
+
+	"""
+	Create GMT timezone.
+
+	Returns:
+		Timezone:
+			GMT timezone.
+	"""
+
+	return new Timezone( "GMT", GMT_OFFSET )
+
+public function estTimezone() -> Timezone:
+
+	"""
+	Create Eastern Standard Time timezone.
+
+	Returns:
+		Timezone:
+			EST timezone.
+	"""
+
+	return new Timezone( "EST", EST_OFFSET )
+
+public function edtTimezone() -> Timezone:
+
+	"""
+	Create Eastern Daylight Time timezone.
+
+	Returns:
+		Timezone:
+			EDT timezone.
+	"""
+
+	return new Timezone( "EDT", EDT_OFFSET )
+
+public function cstTimezone() -> Timezone:
+
+	"""
+	Create Central Standard Time timezone.
+
+	Returns:
+		Timezone:
+			CST timezone.
+	"""
+
+	return new Timezone( "CST", CST_OFFSET )
+
+public function cdtTimezone() -> Timezone:
+
+	"""
+	Create Central Daylight Time timezone.
+
+	Returns:
+		Timezone:
+			CDT timezone.
+	"""
+
+	return new Timezone( "CDT", CDT_OFFSET )
+
+public function mstTimezone() -> Timezone:
+
+	"""
+	Create Mountain Standard Time timezone.
+
+	Returns:
+		Timezone:
+			MST timezone.
+	"""
+
+	return new Timezone( "MST", MST_OFFSET )
+
+public function mdtTimezone() -> Timezone:
+
+	"""
+	Create Mountain Daylight Time timezone.
+
+	Returns:
+		Timezone:
+			MDT timezone.
+	"""
+
+	return new Timezone( "MDT", MDT_OFFSET )
+
+public function pstTimezone() -> Timezone:
+
+	"""
+	Create Pacific Standard Time timezone.
+
+	Returns:
+		Timezone:
+			PST timezone.
+	"""
+
+	return new Timezone( "PST", PST_OFFSET )
+
+public function pdtTimezone() -> Timezone:
+
+	"""
+	Create Pacific Daylight Time timezone.
+
+	Returns:
+		Timezone:
+			PDT timezone.
+	"""
+
+	return new Timezone( "PDT", PDT_OFFSET )
+
+public function cetTimezone() -> Timezone:
+
+	"""
+	Create Central European Time timezone.
+
+	Returns:
+		Timezone:
+			CET timezone.
+	"""
+
+	return new Timezone( "CET", CET_OFFSET )
+
+public function cestTimezone() -> Timezone:
+
+	"""
+	Create Central European Summer Time timezone.
+
+	Returns:
+		Timezone:
+			CEST timezone.
+	"""
+
+	return new Timezone( "CEST", CEST_OFFSET )
+
+public function eetTimezone() -> Timezone:
+
+	"""
+	Create Eastern European Time timezone.
+
+	Returns:
+		Timezone:
+			EET timezone.
+	"""
+
+	return new Timezone( "EET", EET_OFFSET )
+
+public function eestTimezone() -> Timezone:
+
+	"""
+	Create Eastern European Summer Time timezone.
+
+	Returns:
+		Timezone:
+			EEST timezone.
+	"""
+
+	return new Timezone( "EEST", EEST_OFFSET )
+
+public function istTimezone() -> Timezone:
+
+	"""
+	Create India Standard Time timezone.
+
+	Returns:
+		Timezone:
+			IST timezone.
+	"""
+
+	return new Timezone( "IST", IST_OFFSET )
+
+public function jstTimezone() -> Timezone:
+
+	"""
+	Create Japan Standard Time timezone.
+
+	Returns:
+		Timezone:
+			JST timezone.
+	"""
+
+	return new Timezone( "JST", JST_OFFSET )
+
+public function kstTimezone() -> Timezone:
+
+	"""
+	Create Korea Standard Time timezone.
+
+	Returns:
+		Timezone:
+			KST timezone.
+	"""
+
+	return new Timezone( "KST", KST_OFFSET )
+
+public function aestTimezone() -> Timezone:
+
+	"""
+	Create Australian Eastern Standard Time timezone.
+
+	Returns:
+		Timezone:
+			AEST timezone.
+	"""
+
+	return new Timezone( "AEST", AEST_OFFSET )
+
+public function nzstTimezone() -> Timezone:
+
+	"""
+	Create New Zealand Standard Time timezone.
+
+	Returns:
+		Timezone:
+			NZST timezone.
+	"""
+
+	return new Timezone( "NZST", NZST_OFFSET )
+
+public function wibTimezone() -> Timezone:
+
+	"""
+	Create Western Indonesian Time timezone.
+
+	Returns:
+		Timezone:
+			WIB timezone.
+	"""
+
+	return new Timezone( "WIB", WIB_OFFSET )
+
+public function lookupTimezone( String name ) -> Timezone:
+
+	"""
+	Look up a timezone by common abbreviation.
+
+	Parameters:
+		name (String):
+			Timezone abbreviation.
+
+	Returns:
+		Timezone:
+			Matching timezone, or UTC when unknown.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	if name == "UTC":
+		return utcTimezone()
+	if name == "GMT":
+		return gmtTimezone()
+	if name == "EST":
+		return estTimezone()
+	if name == "EDT":
+		return edtTimezone()
+	if name == "CST":
+		return cstTimezone()
+	if name == "CDT":
+		return cdtTimezone()
+	if name == "MST":
+		return mstTimezone()
+	if name == "MDT":
+		return mdtTimezone()
+	if name == "PST":
+		return pstTimezone()
+	if name == "PDT":
+		return pdtTimezone()
+	if name == "CET":
+		return cetTimezone()
+	if name == "CEST":
+		return cestTimezone()
+	if name == "EET":
+		return eetTimezone()
+	if name == "EEST":
+		return eestTimezone()
+	if name == "IST":
+		return istTimezone()
+	if name == "JST":
+		return jstTimezone()
+	if name == "KST":
+		return kstTimezone()
+	if name == "AEST":
+		return aestTimezone()
+	if name == "NZST":
+		return nzstTimezone()
+	if name == "WIB":
+		return wibTimezone()
+	return utcTimezone()
+
+export {
+	AEDT_OFFSET,
+	AEST_OFFSET,
+	AKDT_OFFSET,
+	AKST_OFFSET,
+	CDT_OFFSET,
+	CEST_OFFSET,
+	CET_OFFSET,
+	CST_CHINA_OFFSET,
+	CST_OFFSET,
+	EDT_OFFSET,
+	EEST_OFFSET,
+	EET_OFFSET,
+	EST_OFFSET,
+	GMT_OFFSET,
+	HST_OFFSET,
+	IST_OFFSET,
+	JST_OFFSET,
+	KST_OFFSET,
+	MDT_OFFSET,
+	MST_OFFSET,
+	NZDT_OFFSET,
+	NZST_OFFSET,
+	PDT_OFFSET,
+	PST_OFFSET,
+	Timezone,
+	UTC_OFFSET,
+	WIB_OFFSET,
+	aestTimezone,
+	cdtTimezone,
+	cestTimezone,
+	cetTimezone,
+	cstTimezone,
+	edtTimezone,
+	eestTimezone,
+	eetTimezone,
+	estTimezone,
+	fromHoursMinutesOffset,
+	fromHoursOffset,
+	fromOffset,
+	gmtTimezone,
+	istTimezone,
+	jstTimezone,
+	kstTimezone,
+	lookupTimezone,
+	mdtTimezone,
+	mstTimezone,
+	nzstTimezone,
+	pdtTimezone,
+	pstTimezone,
+	utcTimezone,
+	wibTimezone
+}
