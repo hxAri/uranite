@@ -1,14 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-12 03:30
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/type.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# TypeError for runtime type mismatch conditions where an operation
-# encounters an unexpected type that cannot be coerced or processed.
+# Defines TypeError for runtime type mismatches.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -25,47 +25,36 @@ from uranite.errors.error import Error
 
 public class TypeError extends Error:
 
-    """
-    Raised when an operation encounters a value of an unexpected type
-    at runtime.
+	"""
+	Error raised when a runtime operation receives an unexpected type.
+	"""
 
-    Stores the expected and actual type names for diagnostic messages.
-    The error message is automatically formatted from these values.
+	public String expectedType
+	"""The type name expected by the operation."""
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+	public String actualType
+	"""The type name actually encountered."""
 
-    public String expectedType
-    """ The type name that was expected by the operation. """
-    public String actualType
-    """ The type name that was actually encountered. """
+	public function TypeError( self, String expectedType, String actualType ) -> Void:
 
-    public function TypeError( self, String expectedType, String actualType ) -> Void:
+		"""
+		Create a type mismatch error.
 
-        """
-        Construct a TypeError from the expected and actual type names.
+		Parameters:
+			expectedType (String):
+				The expected type name.
+			actualType (String):
+				The actual type name.
 
-        The error message is automatically formatted as:
-        "expected type '<expected>' but got '<actual>'"
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            expectedType (String):
-                The type name the operation expected.
-            actualType (String):
-                The type name that was actually received.
-
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        self.expectedType = expectedType
-        self.actualType = actualType
-        String errorMessage = "expected type '" + expectedType + "' but got '" + actualType + "'"
-        parent( errorMessage, 0, None )
+		self.expectedType = expectedType
+		self.actualType = actualType
+		parent( "expected type '" + expectedType + "' but got '" + actualType + "'", 0, None )
 
 export {
-    TypeError
+	TypeError
 }
