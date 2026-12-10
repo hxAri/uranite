@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/logging/logger.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Logger with configurable level, named loggers, formatted output.
 # Output goes to stdout via raw syscalls. Zero C runtime dependency.
@@ -25,12 +26,12 @@ from uranite.collection.array-list import ArrayList
 from uranite.collection.hash-map import HashMap
 from uranite.collection.hash-set import HashSet
 from uranite.convert.convert import intToString
-from uranite.datetime.datetime import DateTime, now
+from uranite.time.datetime import DateTime, now
 from uranite.io.file import File
 from uranite.io.writer import STDERR_FD, STDOUT_FD, writeFd, writeNewlineFd
 from uranite.logging.level import LogLevel
 from uranite.string.format import formatUtcOffset, padRight, padZero
-from uranite.sys.process import getUsername, getpid
+from uranite.os.process.info import getUsername, getpid
 
 public class Logger:
     
