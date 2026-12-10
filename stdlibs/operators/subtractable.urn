@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/subtractable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Subtractable interface for types that support the subtraction (-) operator.
+# Defines the Subtractable operator contract for types that support subtraction.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,14 +21,33 @@
 
 package uranite.operators.subtractable
 
-interface Subtractable<T>:
-    
-    """
-    Interface for types that support the subtraction (-) operator.
-    Implementing types must define how to subtract one value from another of the same type.
-    """
-    
-    public function subtract( self, T other ) -> T:
-        
-        """ Return the result of subtracting the other value from self. """
-    
+public interface Subtractable<T>:
+
+	"""
+	Contract for types that support subtraction.
+
+	Implementations define how one value is subtracted from another value of
+	the same type.
+	"""
+
+	public function subtract( self, T other ) -> T:
+
+		"""
+		Compute the difference between this value and another value.
+
+		Parameters:
+			other (T):
+				The right-hand operand to subtract.
+
+		Returns:
+			T:
+				The result of the subtraction.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Subtractable
+}
