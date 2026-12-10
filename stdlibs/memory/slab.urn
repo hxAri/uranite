@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-11 12:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/slab.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Slab-based memory allocator for fixed-size object pools. Wraps the
-# kernel SlabCache with a high-level allocation interface and exposes
-# KernelHeap for multi-size slab routing.
+# Provides a high-level slab allocator wrapper for fixed-size object pools.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -26,88 +25,141 @@ from uranite.os.memory.heap import KernelHeap, SlabCache
 
 public class SlabAllocator:
 
-    """
-    Slab-based memory allocator for fixed-size object pools. Provides
-    O(1) allocation and deallocation via a free-list backed slab cache.
-    Each allocator serves objects of a single size.
-    """
+	"""
+	Fixed-size object allocator backed by a slab cache.
 
-    protect SlabCache cache
+	SlabAllocator delegates slot management to a `SlabCache`, providing
+	constant-time allocation and deallocation for objects of a single size.
+	"""
 
-    public function SlabAllocator( self, I64 objectSize, I64 pageCount ) -> Void:
+	protect SlabCache cache
 
-        """
-        Construct a slab allocator for objects of the given size.
+	public function SlabAllocator( self, I64 objectSize, I64 pageCount ) -> Void:
 
-        Parameters:
-            objectSize (I64):
-                Size in bytes of each object this allocator serves.
-            pageCount (I64):
-                Number of 4KB pages backing this cache.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		"""
+		Create a slab allocator for a fixed object size.
 
-        self.cache = new SlabCache( objectSize, pageCount )
+		Parameters:
+			objectSize (I64):
+				Size in bytes of each object slot.
+			pageCount (I64):
+				Number of backing pages assigned to the cache.
 
-    public function allocate( self ) -> I64:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """ Allocate one object slot. Returns slot index on success, -1 if full. """
+		self.cache = new SlabCache( objectSize, pageCount )
 
-        return self.cache.allocate()
+	public function allocate( self ) -> I64:
 
-    public function deallocate( self, I64 slot ) -> Void:
+		"""
+		Allocate one object slot.
 
-        """
-        Return an object slot to the free list.
+		Returns:
+			I64:
+				The allocated slot index, or -1 when the cache is full.
 
-        Parameters:
-            slot (I64):
-                Slot index to free.
-        """
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        self.cache.deallocate( slot )
+		return self.cache.allocate()
 
-    public function getObjectSize( self ) -> I64:
+	public function deallocate( self, I64 slotIndex ) -> Void:
 
-        """ Return the fixed object size in bytes. """
+		"""
+		Return a previously allocated slot to the cache.
 
-        return self.cache.getObjectSize()
+		Parameters:
+			slotIndex (I64):
+				The slot index to release.
 
-    public function getUsed( self ) -> I64:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """ Return the number of currently allocated slots. """
+		self.cache.deallocate( slotIndex )
 
-        return self.cache.getUsed()
+	public function getObjectSize( self ) -> I64:
 
-    public function getCapacity( self ) -> I64:
+		"""
+		Return the fixed object size served by this allocator.
 
-        """ Return total number of available slots. """
+		Returns:
+			I64:
+				The object size in bytes.
 
-        return self.cache.getCapacity()
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public function isFull( self ) -> Boolean:
+		return self.cache.getObjectSize()
 
-        """ Return whether all slots are allocated. """
+	public function getUsed( self ) -> I64:
 
-        return self.cache.isFull()
+		"""
+		Return the number of currently allocated slots.
 
-    public function destroy( self ) -> Void:
+		Returns:
+			I64:
+				The allocated slot count.
 
-        """
-        Free all backing memory.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        self.cache.destroy()
+		return self.cache.getUsed()
+
+	public function getCapacity( self ) -> I64:
+
+		"""
+		Return the total number of slots available in the cache.
+
+		Returns:
+			I64:
+				The total slot capacity.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.cache.getCapacity()
+
+	public function isFull( self ) -> Boolean:
+
+		"""
+		Check whether the cache has no free slots.
+
+		Returns:
+			Boolean:
+				True when all slots are allocated.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.cache.isFull()
+
+	public function destroy( self ) -> Void:
+
+		"""
+		Release backing storage owned by the cache.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.cache.destroy()
 
 export {
-    KernelHeap,
-    SlabAllocator,
-    SlabCache
+	SlabAllocator
 }
