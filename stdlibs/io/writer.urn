@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-06 04:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/writer.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Centralized file-descriptor write utilities and standard FD constants.
 # All modules that write to stdout, stderr, or any fd must import from
@@ -22,7 +23,14 @@
 
 package uranite.io.writer
 
-from uranite.io.syscall import stringLen, stringToPtr, sysWrite, writeByteAt
+from uranite.io.syscall import {
+    stringLen,
+    sysWrite
+}
+from uranite.os.arch.native.memory import {
+    stringToPtr,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc
 
 public const I64 STDIN_FD = 0
