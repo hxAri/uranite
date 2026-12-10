@@ -1,0 +1,212 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/clock.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# System clock access helpers.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.time.clock
+
+from uranite.errors.error import Error
+from uranite.functions.builtin import ptrToString
+from uranite.io.syscall import {
+	memoryToPtr,
+	writeI64At
+}
+from uranite.memory.allocator import alloc
+from uranite.memory.memory import Memory
+from uranite.os.arch.native.syscall import {
+	SYS_CLOCK_GETTIME
+}
+from uranite.os.syscall.invoke import invokeSyscall2
+from uranite.os.syscall.result import SyscallResult
+
+public const I64 CLOCK_REALTIME = 0
+""" Wall clock time. """
+
+public const I64 CLOCK_MONOTONIC = 1
+""" Monotonic clock time. """
+
+public class ClockError extends Error:
+
+	"""
+	Error raised when a clock syscall fails.
+	"""
+
+	public function ClockError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Construct a clock error.
+
+		Parameters:
+			message (String):
+				Error message.
+			code (I64):
+				Error code.
+			cause (?Error):
+				Optional cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
+function clockGettime( I64 clockId ) -> Memory<I64>:
+
+	"""
+	Read time from a clock.
+
+	Parameters:
+		clockId (I64):
+			Clock identifier.
+
+	Returns:
+		Memory<I64>:
+			Two-element buffer: [seconds, nanoseconds].
+
+	Raises:
+		ClockError:
+			When syscall fails.
+	"""
+
+	Memory<I64> timespec = new Memory<I64>( 2 )
+	writeI64At( memoryToPtr( timespec ), 0, 0 )
+	writeI64At( memoryToPtr( timespec ), 8, 0 )
+	SyscallResult result = invokeSyscall2( SYS_CLOCK_GETTIME, clockId, memoryToPtr( timespec ) )
+	if result.isError():
+		raise new ClockError( "clock_gettime failed", result.errorCode(), None )
+	return timespec
+
+public function nowNanos( I64 clockId ) -> I64:
+
+	"""
+	Get current time in nanoseconds.
+
+	Parameters:
+		clockId (I64):
+			Clock identifier.
+
+	Returns:
+		I64:
+			Nanoseconds since clock epoch.
+
+	Raises:
+		ClockError:
+			When syscall fails.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	Memory<I64> timespec = clockGettime( clockId )
+	return timespec.get( 0 ) * 1000000000 + timespec.get( 1 )
+
+public function nowMillis( I64 clockId ) -> I64:
+
+	"""
+	Get current time in milliseconds.
+
+	Parameters:
+		clockId (I64):
+			Clock identifier.
+
+	Returns:
+		I64:
+			Milliseconds since clock epoch.
+
+	Raises:
+		ClockError:
+			When syscall fails.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	Memory<I64> timespec = clockGettime( clockId )
+	return timespec.get( 0 ) * 1000 + timespec.get( 1 ) / 1000000
+
+public function nowSeconds( I64 clockId ) -> I64:
+
+	"""
+	Get current time in seconds.
+
+	Parameters:
+		clockId (I64):
+			Clock identifier.
+
+	Returns:
+		I64:
+			Seconds since clock epoch.
+
+	Raises:
+		ClockError:
+			When syscall fails.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	Memory<I64> timespec = clockGettime( clockId )
+	return timespec.get( 0 )
+
+public function realtimeNanos() -> I64:
+
+	"""
+	Get wall-clock time in nanoseconds.
+
+	Returns:
+		I64:
+			Nanoseconds since Unix epoch.
+
+	Raises:
+		ClockError:
+			When syscall fails.
+	"""
+
+	return nowNanos( CLOCK_REALTIME )
+
+public function realtimeMillis() -> I64:
+
+	"""
+	Get wall-clock time in milliseconds.
+
+	Returns:
+		I64:
+			Milliseconds since Unix epoch.
+
+	Raises:
+		ClockError:
+			When syscall fails.
+	"""
+
+	return nowMillis( CLOCK_REALTIME )
+
+export {
+	CLOCK_MONOTONIC,
+	CLOCK_REALTIME,
+	ClockError,
+	nowMillis,
+	nowNanos,
+	nowSeconds,
+	realtimeMillis,
+	realtimeNanos
+}
