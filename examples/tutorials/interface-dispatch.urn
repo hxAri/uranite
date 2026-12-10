@@ -2,11 +2,11 @@
 #
 # @author hxAri (hxari)
 # @create 2026-07-24 00:00
-# @update 2026-07-29 17:29
-# @github https://github.com/uranite-lang/uranite
+# @update 2026-12-05 12:12
+# @github https://github.com/uranite-lang/uranite/blob/prod/examples/tutorials/interface-dispatch.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Interface dispatch: polymorphic method calls through interface-typed
 # variables, concrete class resolution, and multi-implementation patterns.
