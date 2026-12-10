@@ -1,0 +1,121 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/conversions.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Provides function-layer conversion helpers that delegate to convert primitives.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.functions.conversions
+
+from uranite.convert.convert import {
+	floatToString,
+	intToString,
+	stringToFloat,
+	stringToInt
+}
+
+public function toInt( String value ) -> I64:
+
+	"""
+	Parse a string as a decimal integer.
+
+	Parameters:
+		value (String):
+			The string to parse.
+
+	Returns:
+		I64:
+			The parsed integer.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	return stringToInt( value )
+
+
+public function toFloat( String value ) -> F64:
+
+	"""
+	Parse a string as a floating-point number.
+
+	Parameters:
+		value (String):
+			The string to parse.
+
+	Returns:
+		F64:
+			The parsed floating-point value.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	return stringToFloat( value )
+
+
+public function fromInt( I64 value ) -> String:
+
+	"""
+	Convert an integer to its decimal string representation.
+
+	Parameters:
+		value (I64):
+			The integer to convert.
+
+	Returns:
+		String:
+			The decimal string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return intToString( value )
+
+
+public function fromFloat( F64 value, I64 precision ) -> String:
+
+	"""
+	Convert a floating-point number to a string with fixed precision.
+
+	Parameters:
+		value (F64):
+			The floating-point value.
+		precision (I64):
+			Number of decimal digits.
+
+	Returns:
+		String:
+			The formatted string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return floatToString( value, precision )
+
+export {
+	fromFloat,
+	fromInt,
+	toFloat,
+	toInt
+}
