@@ -1,0 +1,94 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/formatting.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Provides simple string formatting helpers.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.functions.formatting
+
+from uranite.convert.convert import intToString
+
+public function formatI64( String label, I64 value ) -> String:
+
+	"""
+	Format a labeled integer value.
+
+	Parameters:
+		label (String):
+			Label to prefix before the value.
+		value (I64):
+			Integer value to format.
+
+	Returns:
+		String:
+			A string in the form `label: value`.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return label + ": " + intToString( value )
+
+
+public function quote( String value ) -> String:
+
+	"""
+	Wrap a string in double quotes.
+
+	Parameters:
+		value (String):
+			The string to quote.
+
+	Returns:
+		String:
+			The quoted string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return "\"" + value + "\""
+
+
+public function parenthesize( String value ) -> String:
+
+	"""
+	Wrap a string in parentheses.
+
+	Parameters:
+		value (String):
+			The string to wrap.
+
+	Returns:
+		String:
+			The wrapped string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return "(" + value + ")"
+
+export {
+	formatI64,
+	parenthesize,
+	quote
+}
