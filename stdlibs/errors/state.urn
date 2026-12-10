@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-12 03:30
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/state.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# State-related errors: StateError for invalid object state,
-# CapacityError for exhausted container capacity, and
-# NotImplementedError for unoverridden abstract stubs.
+# Defines state-related errors.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -26,109 +25,86 @@ from uranite.errors.error import Error
 
 public class StateError extends Error:
 
-    """
-    Raised when an operation is invalid for the current state of an object.
+	"""
+	Error raised when an operation is invalid for an object's current state.
+	"""
 
-    Examples: calling next() on an exhausted iterator, reading from a
-    closed file, sending on a shutdown channel.
+	public function StateError( self, String message, I64 code, ?Error cause ) -> Void:
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+		"""
+		Create a state error.
 
-    public function StateError( self, String message, I64 code, ?Error cause ) -> Void:
+		Parameters:
+			message (String):
+				Description of the invalid state.
+			code (I64):
+				Numeric error code.
+			cause (?Error):
+				Optional chained cause.
 
-        """
-        Construct a StateError with a descriptive message.
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            message (String):
-                Human-readable description of the invalid state.
-            code (I64):
-                Numeric error code (0 for generic state errors).
-            cause (?Error):
-                Optional chained error, or None.
+		parent( message, code, cause )
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        parent( message, code, cause )
 
 public class CapacityError extends StateError:
 
-    """
-    Raised when a container or allocator has reached its maximum capacity
-    and cannot accept additional elements.
+	"""
+	Error raised when a container or allocator cannot accept more elements.
+	"""
 
-    Examples: arena allocator exhausted, fixed-size buffer full,
-    thread pool at worker limit.
+	public function CapacityError( self, String message, I64 code, ?Error cause ) -> Void:
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+		"""
+		Create a capacity error.
 
-    public function CapacityError( self, String message, I64 code, ?Error cause ) -> Void:
+		Parameters:
+			message (String):
+				Description of the capacity exhaustion.
+			code (I64):
+				Numeric error code.
+			cause (?Error):
+				Optional chained cause.
 
-        """
-        Construct a CapacityError with a descriptive message.
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            message (String):
-                Human-readable description of the capacity exhaustion.
-            code (I64):
-                Numeric error code (0 for generic capacity errors).
-            cause (?Error):
-                Optional chained error, or None.
+		parent( message, code, cause )
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        parent( message, code, cause )
 
 public class NotImplementedError extends Error:
 
-    """
-    Raised when an abstract method stub has not been overridden by a
-    concrete subclass, or when a feature is intentionally left
-    unimplemented as a placeholder.
+	"""
+	Error raised when a requested behavior has no implementation.
+	"""
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+	public String methodName
+	"""The name of the unimplemented method."""
 
-    public String methodName
-    """ The name of the method that was called but is not implemented. """
+	public function NotImplementedError( self, String methodName ) -> Void:
 
-    public function NotImplementedError( self, String methodName ) -> Void:
+		"""
+		Create a not-implemented error.
 
-        """
-        Construct a NotImplementedError from the unimplemented method name.
+		Parameters:
+			methodName (String):
+				Name of the method that is not implemented.
 
-        The error message is automatically formatted as:
-        "method not implemented: '<methodName>'"
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            methodName (String):
-                The name of the method that lacks an implementation.
-
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        self.methodName = methodName
-        String errorMessage = "method not implemented: '" + methodName + "'"
-        parent( errorMessage, 0, None )
+		self.methodName = methodName
+		parent( "method not implemented: '" + methodName + "'", 0, None )
 
 export {
-    CapacityError,
-    NotImplementedError,
-    StateError
+	CapacityError,
+	NotImplementedError,
+	StateError
 }
