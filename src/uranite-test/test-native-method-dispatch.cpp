@@ -145,6 +145,41 @@ TEST_F( NativeMethodDispatchTest, NativePrimitiveIntrinsicsStillWork ) {
 	EXPECT_NE( result.output.find( "False" ), std::string::npos );
 }
 
+TEST_F( NativeMethodDispatchTest, NonNativeScalarWrapperMethodsUseUnboxedSelf ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    I64 a = 42\n"
+		"    puts( a.isEven().toString() )\n"
+		"    F64 b = 2.5\n"
+		"    puts( b.half().toString() )\n"
+		"    Boolean t = True\n"
+		"    puts( t.toInt().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "True" ), std::string::npos );
+	EXPECT_NE( result.output.find( "1.25" ), std::string::npos );
+	EXPECT_NE( result.output.find( "1" ), std::string::npos );
+}
+
+TEST_F( NativeMethodDispatchTest, NonNativeScalarMethodCanCallSiblingNativeAndChain ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.language.i64 import I64\n"
+		"public function main() -> I32:\n"
+		"    I64 a = 10\n"
+		"    puts( a.doubleVal().isEven().toString() )\n"
+		"    puts( a.toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "True" ), std::string::npos );
+	EXPECT_NE( result.output.find( "10" ), std::string::npos );
+}
+
 TEST_F( NativeMethodDispatchTest, NonNativePureUraniteMethodOnStringWrapper ) {
 	CompileResult result = this->compileAndRun(
 		"package test\n"
