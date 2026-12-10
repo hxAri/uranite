@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-09 18:16
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/testing/runner.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # TestRunner: collects test functions, runs them, tracks pass/fail/error
 # counts, and prints a summary report. Uses monotonic clock for timing.
@@ -22,7 +23,10 @@
 package uranite.testing.runner
 
 from uranite.convert.convert import intToString
-from uranite.datetime.datetime import nowMonotonic
+from uranite.testing.reporter import TestReporter, TreeReporter
+from uranite.testing.result import TestResult, TestStatus
+from uranite.testing.test-suite import TestEntry, TestSuite
+from uranite.time.datetime import nowMonotonic
 from uranite.io.console import putsln
 
 public class TestRunner:
@@ -125,6 +129,36 @@ public class TestRunner:
         else:
             putsln( "TESTS FAILED" )
     
+    public function runSuite( self, TestSuite suite, TestReporter reporter ) -> Void:
+
+        """
+        Run all tests in a suite, timing and reporting each via the
+        given reporter.
+        """
+
+        reporter.onSuiteStart( suite.name )
+        I64 i = 0
+        while i < suite.size():
+            TestEntry entry = suite.tests.get( i )
+            I64 start = nowMonotonic()
+            TestStatus status = TestStatus.Pass
+            String message = ""
+            try:
+                entry.fn.call()
+            except:
+                status = TestStatus.Fail
+                message = "exception"
+            I64 end = nowMonotonic()
+            I64 duration = end - start
+            TestResult result = new TestResult( entry.name, status, message, duration )
+            if status == TestStatus.Pass:
+                self.passed = self.passed + 1
+            else:
+                self.failed = self.failed + 1
+            self.total = self.total + 1
+            reporter.onTestEnd( result )
+            i = i + 1
+
     public function allPassed( self ) -> Boolean:
         
         """
