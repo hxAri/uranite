@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-09 18:16
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/testing/assertions.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Assertion functions for unit testing. Each assertion raises
 # AssertionError on failure with a descriptive message.
