@@ -1,10 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-25 00:00
+# @create 2026-12-03 00:00
+# @update -
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/arch/x86-64/memory.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # x86-64 byte-level memory access primitives implemented with inline assembly.
 # Provides raw pointer extraction and width-specific load/store helpers used by
