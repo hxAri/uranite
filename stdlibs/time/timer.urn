@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-11 12:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/timer.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # High-level timer scheduling with one-shot and periodic modes.
-# Wraps the kernel TimerWheel and SystemClock with a unified
-# interface that computes absolute deadlines from relative delays.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,250 +21,254 @@
 
 package uranite.time.timer
 
-from uranite.io.syscall import memoryToPtr, writeI64At
-from uranite.memory.memory import Memory
-from uranite.os.arch.native.syscall import {
-    SYS_NANOSLEEP
+from uranite.os.arch.native.memory import {
+    memoryToPtr,
+    writeI64At
 }
-from uranite.os.syscall.invoke import syscall2
+from uranite.memory.memory import Memory
+from uranite.os.arch.native.syscall import SYS_NANOSLEEP
+from uranite.os.arch.native.syscall import syscall2
 from uranite.os.syscall.result import SyscallResult
 from uranite.os.time.clock import SystemClock
-from uranite.os.time.timer import {
-    TIMER_ACTIVE,
-    TIMER_EXPIRED,
-    TIMER_INACTIVE,
-    TIMER_ONE_SHOT,
-    TIMER_PERIODIC,
-    TimerEntry,
-    TimerWheel
-}
+from uranite.os.time.timer import TimerWheel
 
 public class Timer:
 
-    """
-    High-level timer with one-shot and periodic scheduling. Combines
-    a kernel TimerWheel with a SystemClock to compute absolute deadlines
-    from relative delay values. Drives expiration via tick advancement.
-    """
+	"""
+	High-level timer facade over `TimerWheel` and `SystemClock`.
 
-    protect TimerWheel wheel
-    protect SystemClock clock
+	The timer converts relative delays into absolute deadlines, advances time,
+	fires expired timers, and exposes uptime information.
+	"""
 
-    public function Timer( self, I64 maxTimers, I64 tickFrequency ) -> Void:
+	protect TimerWheel wheel
+	protect SystemClock clock
 
-        """
-        Construct a timer with the given capacity and clock frequency.
+	public function Timer( self, I64 maxTimers, I64 tickFrequency ) -> Void:
 
-        Parameters:
-            maxTimers (I64):
-                Maximum number of concurrent timer slots.
-            tickFrequency (I64):
-                Clock ticks per second (e.g., 1000 for millisecond resolution).
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		"""
+		Create a timer.
 
-        self.wheel = new TimerWheel( maxTimers )
-        self.clock = new SystemClock( tickFrequency )
+		Parameters:
+			maxTimers (I64):
+				Maximum number of concurrent timer slots.
+			tickFrequency (I64):
+				Clock ticks per second.
 
-    public function scheduleOnce( self, I64 callbackId, I64 delayTicks ) -> I64:
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
 
-        """
-        Schedule a one-shot timer that fires after delayTicks from now.
-        Returns timer ID on success, -1 if wheel is full.
+		self.wheel = new TimerWheel( maxTimers )
+		self.clock = new SystemClock( tickFrequency )
 
-        Parameters:
-            callbackId (I64):
-                Application-defined callback identifier dispatched on fire.
-            delayTicks (I64):
-                Number of ticks from now until the timer fires.
+	public function scheduleOnce( self, I64 callbackId, I64 delayTicks ) -> I64:
 
-        Returns:
-            I64:
-                Timer ID on success, -1 if no slots available.
-        """
+		"""
+		Schedule a one-shot timer.
 
-        I64 deadline = self.clock.getTicks() + delayTicks
-        return self.wheel.scheduleOneShot( deadline, callbackId )
+		Parameters:
+			callbackId (I64):
+				Callback identifier dispatched when the timer fires.
+			delayTicks (I64):
+				Delay in ticks from the current clock position.
 
-    public function schedulePeriodic( self, I64 callbackId, I64 intervalTicks ) -> I64:
+		Returns:
+			I64:
+				Timer identifier, or -1 when no slot is available.
 
-        """
-        Schedule a periodic timer that first fires after intervalTicks
-        from now, then repeats at the same interval.
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        Parameters:
-            callbackId (I64):
-                Application-defined callback identifier dispatched on fire.
-            intervalTicks (I64):
-                Interval in ticks between each firing.
+		I64 deadline = self.clock.getTicks() + delayTicks
+		return self.wheel.scheduleOneShot( deadline, callbackId )
 
-        Returns:
-            I64:
-                Timer ID on success, -1 if no slots available.
-        """
+	public function schedulePeriodic( self, I64 callbackId, I64 intervalTicks ) -> I64:
 
-        I64 deadline = self.clock.getTicks() + intervalTicks
-        return self.wheel.schedulePeriodic( deadline, intervalTicks, callbackId )
+		"""
+		Schedule a periodic timer.
 
-    public function cancel( self, I64 slot ) -> Boolean:
+		Parameters:
+			callbackId (I64):
+				Callback identifier dispatched when the timer fires.
+			intervalTicks (I64):
+				Interval between firings in ticks.
 
-        """
-        Cancel an active timer at the given slot. Returns True on success.
+		Returns:
+			I64:
+				Timer identifier, or -1 when no slot is available.
 
-        Parameters:
-            slot (I64):
-                Timer slot index to cancel.
-        """
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        return self.wheel.cancel( slot )
+		I64 deadline = self.clock.getTicks() + intervalTicks
+		return self.wheel.schedulePeriodic( deadline, intervalTicks, callbackId )
 
-    public function tick( self ) -> I64:
+	public function cancel( self, I64 slot ) -> Boolean:
 
-        """
-        Advance the clock by one tick and fire any expired timers.
-        Returns the number of timers that fired.
-        """
+		"""
+		Cancel a timer slot.
 
-        self.clock.tick()
-        return self.wheel.fire( self.clock.getTicks() )
+		Parameters:
+			slot (I64):
+				Timer slot index.
 
-    public function advanceTicks( self, I64 count ) -> I64:
+		Returns:
+			Boolean:
+				True when the timer was cancelled.
 
-        """
-        Advance the clock by multiple ticks (catch-up after sleep)
-        and fire any expired timers.
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        Parameters:
-            count (I64):
-                Number of ticks to advance.
+		return self.wheel.cancel( slot )
 
-        Returns:
-            I64:
-                Number of timers that fired.
-        """
+	public function tick( self ) -> I64:
 
-        self.clock.advance( count )
-        return self.wheel.fire( self.clock.getTicks() )
+		"""
+		Advance the clock by one tick and fire expired timers.
 
-    public function drain( self ) -> I64:
+		Returns:
+			I64:
+				Number of timers fired.
 
-        """
-        Reclaim all expired one-shot timer slots for reuse.
-        Returns the number of slots drained.
-        """
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        return self.wheel.drain()
+		self.clock.tick()
+		return self.wheel.fire( self.clock.getTicks() )
 
-    public function getTimerState( self, I64 slot ) -> I64:
+	public function advanceTicks( self, I64 count ) -> I64:
 
-        """
-        Return state of timer at slot (0=inactive, 1=active, 2=expired).
+		"""
+		Advance the clock by multiple ticks and fire expired timers.
 
-        Parameters:
-            slot (I64):
-                Timer slot index.
-        """
+		Parameters:
+			count (I64):
+				Number of ticks to advance.
 
-        return self.wheel.getState( slot )
+		Returns:
+			I64:
+				Number of timers fired.
 
-    public function getTimerCallback( self, I64 slot ) -> I64:
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        """
-        Return callback ID associated with timer at slot.
+		self.clock.advance( count )
+		return self.wheel.fire( self.clock.getTicks() )
 
-        Parameters:
-            slot (I64):
-                Timer slot index.
-        """
+	public function drain( self ) -> I64:
 
-        return self.wheel.getCallbackId( slot )
+		"""
+		Reclaim expired one-shot timer slots.
 
-    public function getActiveCount( self ) -> I64:
+		Returns:
+			I64:
+				Number of drained slots.
 
-        """ Return number of active and expired timers in the wheel. """
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        return self.wheel.getCount()
+		return self.wheel.drain()
 
-    public function getUptimeMillis( self ) -> I64:
+	public function getTimerState( self, I64 slot ) -> I64:
 
-        """ Return total elapsed milliseconds since timer construction. """
+		"""Return the state of a timer slot."""
 
-        return self.clock.uptimeMillis()
+		return self.wheel.getState( slot )
 
-    public function getUptimeMicros( self ) -> I64:
+	public function getTimerCallback( self, I64 slot ) -> I64:
 
-        """ Return total elapsed microseconds since timer construction. """
+		"""Return the callback identifier for a timer slot."""
 
-        return self.clock.uptimeMicros()
+		return self.wheel.getCallbackId( slot )
 
-    public function getCurrentTick( self ) -> I64:
+	public function getActiveCount( self ) -> I64:
 
-        """ Return raw tick count since timer construction. """
+		"""Return the number of active and expired timers."""
 
-        return self.clock.getTicks()
+		return self.wheel.getCount()
 
-    public function destroy( self ) -> Void:
+	public function getUptimeMillis( self ) -> I64:
 
-        """ Release all resources held by the timer wheel. """
+		"""Return uptime in milliseconds."""
 
-        self.wheel.destroy()
+		return self.clock.uptimeMillis()
+
+	public function getUptimeMicros( self ) -> I64:
+
+		"""Return uptime in microseconds."""
+
+		return self.clock.uptimeMicros()
+
+	public function getCurrentTick( self ) -> I64:
+
+		"""Return the current raw clock tick."""
+
+		return self.clock.getTicks()
+
+	public function destroy( self ) -> Void:
+
+		"""Release timer resources."""
+
+		self.wheel.destroy()
+
 
 public function sleep( I64 milliseconds ) -> Void:
 
-    """
-    Suspend the current thread for the specified duration.
+	"""
+	Suspend the current thread for a duration in milliseconds.
 
-    Uses the nanosleep syscall. The actual sleep may be slightly longer
-    due to scheduling granularity.
+	Parameters:
+		milliseconds (I64):
+			Duration to sleep.
 
-    Parameters:
-        milliseconds (I64):
-            The number of milliseconds to sleep.
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
 
-    Complexity:
-        Time: O(1) (blocks for the specified duration)
-        Space: O(1)
-    """
+	I64 seconds = milliseconds / 1000
+	I64 remainingMillis = milliseconds - seconds * 1000
+	I64 nanoseconds = remainingMillis * 1000000
+	Memory<I64> timespec = new Memory<I64>( 2 )
+	I64 timespecAddress = memoryToPtr( timespec )
+	writeI64At( timespecAddress, 0, seconds )
+	writeI64At( timespecAddress, 8, nanoseconds )
+	SyscallResult result = syscall2( SYS_NANOSLEEP, timespecAddress, 0 )
+	timespec.free()
 
-    I64 seconds = milliseconds / 1000
-    I64 remainingMillis = milliseconds - seconds * 1000
-    I64 nanoseconds = remainingMillis * 1000000
-    Memory<I64> timespec = new Memory<I64>( 2 )
-    I64 timespecAddr = memoryToPtr( timespec )
-    writeI64At( timespecAddr, 0, seconds )
-    writeI64At( timespecAddr, 8, nanoseconds )
-    SyscallResult result = syscall2( SYS_NANOSLEEP, timespecAddr, 0 )
-    timespec.free()
 
 public function sleepSeconds( I64 seconds ) -> Void:
 
-    """
-    Suspend the current thread for the specified number of seconds.
+	"""
+	Suspend the current thread for a duration in seconds.
 
-    Parameters:
-        seconds (I64):
-            The number of seconds to sleep.
+	Parameters:
+		seconds (I64):
+			Duration to sleep.
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
 
-    sleep( seconds * 1000 )
+	sleep( seconds * 1000 )
 
 export {
-    SystemClock,
-    TIMER_ACTIVE,
-    TIMER_EXPIRED,
-    TIMER_INACTIVE,
-    TIMER_ONE_SHOT,
-    TIMER_PERIODIC,
-    Timer,
-    TimerEntry,
-    TimerWheel,
-    sleep,
-    sleepSeconds
+	Timer,
+	sleep,
+	sleepSeconds
 }
