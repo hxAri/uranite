@@ -1,11 +1,12 @@
+
 # 
 # @author hxAri (hxari)
 # @create 2025-04-27 17:05
-# @update 2026-07-29 17:29
-# @github https://github.com/uranite-lang/uranite/blob/prod/examples/
+# @update 2026-12-06 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/examples/tutorials/event-loop-test.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 # 
 # Example demonstrating event loop, .
 # 
@@ -19,22 +20,22 @@
 # 
 package uranite.examples.tutorials.event-loop-test
 
-from uranite.functions.runtime import uraniteSleep
+from uranite.concurrent.async.runtime import runtimeSleep
 from uranite.io.console import puts
 
 async function taskA() -> Future<Void>:
     puts( "Task A: starting, sleeping 100ms..." )
-    uraniteSleep( 100 )
+    runtimeSleep( 100 )
     puts( "Task A: resumed and finished." )
 
 async function taskB() -> Future<Void>:
     puts( "Task B: starting, sleeping 50ms..." )
-    uraniteSleep( 50 )
+    runtimeSleep( 50 )
     puts( "Task B: resumed and finished." )
 
 async function taskC() -> Future<I64>:
     puts( "Task C: computing..." )
-    uraniteSleep( 75 )
+    runtimeSleep( 75 )
     puts( "Task C: done computing." )
     return 42
 
