@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-08-22 21:27
-# @update 2026-08-22 21:27
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/os.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the OSError class, raised when a system-level operation fails
-# due to an operating system error such as a failed syscall or resource
-# exhaustion.
+# Defines OSError for operating-system and syscall failures.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -24,35 +23,35 @@ package uranite.errors.os
 
 from uranite.errors.error import Error
 
-
 public class OSError extends Error:
 
-    """
-    Raised when a system-level operation fails due to an operating system
-    error. Wraps errno-style error codes from failed syscalls with a
-    human-readable context message describing the operation that failed.
-    """
+	"""
+	Error raised when an operating-system operation fails.
 
-    public function OSError( self, String message, I64 code, ?Error cause ) -> Void:
+	The error code typically carries an errno-style value from the underlying
+	system call.
+	"""
 
-        """
-        Construct an OSError with a descriptive message and errno code.
+	public function OSError( self, String message, I64 code, ?Error cause ) -> Void:
 
-        Parameters:
-            message (String):
-                Human-readable description of the failed operation.
-            code (I64):
-                The errno value from the failed syscall.
-            cause (?Error):
-                Optional chained error, or None.
+		"""
+		Create an OS error.
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		Parameters:
+			message (String):
+				Description of the failed operation.
+			code (I64):
+				Operating-system or syscall error code.
+			cause (?Error):
+				Optional chained cause.
 
-        parent( message, code, cause )
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
 
 export {
-    OSError
+	OSError
 }
