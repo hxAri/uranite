@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/exception.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Exception class, representing a recoverable error condition that applications may catch and handle.
+# Defines Exception, the base type for recoverable throwable conditions.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,84 +22,141 @@
 package uranite.errors.exception
 
 from uranite.errors.runtime import __uranite_release_traceback_of
-from uranite.errors.throwable import formatter, Throwable
-from uranite.errors.traceback.traceback import Traceback
+from uranite.errors.throwable import Throwable, formatThrowable
+from uranite.errors.traceback import Traceback
 
 public Readonly class Exception implements Throwable:
-    
-    """
-    Recoverable error condition that applications may catch and handle.
-    
-    Exceptions represent problems that a well-written application should
-    anticipate and recover from, such as invalid input, file-not-found errors,
-    or network failures. They implement the Throwable interface for use with
-    the raise and catch mechanism.
-    """
-    
-    protect I64 code
-    protect String file
-    protect I64 line
-    protect String message
-    protect ?Throwable previous
-    protect ?Traceback traceback = None
-    
-    public function Exception( self, String message, I64 code, ?Throwable previous ) -> Void:
-        
-        """
-        Create a new exception with a message, error code, and optional chained cause.
-        
-        Parameters:
-            message (String):
-                A human-readable description of the exception condition.
-            code (I64):
-                A numeric error code identifying the type of exception.
-            previous (?Throwable):
-                An optional previous throwable that caused this exception, or None.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        self.code = code
-        self.file = ""
-        self.line = 0
-        self.message = message
-        self.previous = previous
-    
-    public function getCode( self ) -> I64:
-        return self.code
-    
-    public function getFile( self ) -> String:
-        return self.file
-    
-    public function getLine( self ) -> I64:
-        return self.line
-    
-    public function getMessage( self ) -> String:
-        return self.message
-    
-    public function getPrevious( self ) -> ?Throwable:
-        return self.previous
-    
-    public function getTraceback( self ) -> ?Traceback:
-        return self.traceback
 
-    public function drop( self ) -> Void:
+	"""
+	Recoverable throwable condition.
 
-        """
-        Release the heap-allocated traceback captured when this exception was
-        raised, freeing the frame buffer, every captured frame record, and the
-        traceback container. Called automatically when the owning reference
-        leaves scope; calling it manually more than once releases shared
-        memory twice.
+	Exceptions represent failures that applications may anticipate and handle.
+	"""
 
-        Complexity:
-            Time: O(f) where f is the number of captured stack frames.
-            Space: O(1)
-        """
+	private Int code
+	private String filename
+	private Int lineno
+	private String message
+	private ?Exception previous
+	private ?Traceback traceback
 
-        __uranite_release_traceback_of( addressof self )
+	public function Exception( self, String message, I64 code, ?Exception previous ) -> Void:
 
-    public function toString( self ) -> String:
-        return formatter( self)
+		"""
+		Create an exception with a message, code, and optional cause.
+
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+			code (I64):
+				Numeric exception code.
+			previous (?Exception):
+				Optional chained cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.code = code
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = previous
+		self.traceback = None
+
+	public function Exception( self, String message, I64 code ) -> Void:
+
+		"""
+		Create an exception with a message and code.
+
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+			code (I64):
+				Numeric exception code.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.code = code
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = None
+		self.traceback = None
+
+	public function Exception( self, String message ) -> Void:
+
+		"""
+		Create an exception with a message and default code zero.
+
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.code = 0
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = None
+		self.traceback = None
+
+	public function getCode( self ) -> Int:
+
+		"""Return the numeric exception code."""
+
+		return self.code
+
+	public function getFile( self ) -> String:
+
+		"""Return the source file associated with this exception."""
+
+		return self.filename
+
+	public function getLine( self ) -> Int:
+
+		"""Return the source line associated with this exception."""
+
+		return self.lineno
+
+	public function getMessage( self ) -> String:
+
+		"""Return the human-readable exception message."""
+
+		return self.message
+
+	public function getPrevious( self ) -> ?Throwable:
+
+		"""Return the chained cause, if present."""
+
+		return self.previous
+
+	public function getTraceback( self ) -> ?Traceback:
+
+		"""Return the captured traceback, if present."""
+
+		return self.traceback
+
+	public function toString( self ) -> String:
+
+		"""Format this exception as a diagnostic string."""
+
+		return formatThrowable( self, "Exception" )
+
+	public function drop( self ) -> Void:
+
+		"""Release traceback resources attached to this exception."""
+
+		__uranite_release_traceback_of( 0 )
+
+export {
+	Exception
+}
