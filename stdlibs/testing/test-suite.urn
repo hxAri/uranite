@@ -1,0 +1,69 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-05 00:00
+# @update 2026-12-09 18:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/testing/test-suite.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Zero-boilerplate test suite: register named test callables, run them
+# through a TestRunner, which times and reports each.
+#
+
+package uranite.testing.test-suite
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.pair import Pair
+from uranite.language.callable import Callable
+from uranite.testing.result import TestResult, TestStatus
+
+public class TestEntry:
+
+	"""
+	A single registered test: name + callable.
+	"""
+
+	public String name
+	public Callable<Void, <>> fn
+
+	public function TestEntry( self, String name, Callable<Void, <>> fn ) -> Void:
+
+		"""Create a test entry."""
+
+		self.name = name
+		self.fn = fn
+
+public class TestSuite:
+
+	"""
+	A named collection of test callables.
+	"""
+
+	public String name
+	public ArrayList<TestEntry> tests
+
+	public function TestSuite( self, String name ) -> Void:
+
+		"""Create an empty test suite."""
+
+		self.name = name
+		self.tests = new ArrayList<TestEntry>()
+
+	public function add( self, String name, Callable<Void, <>> fn ) -> Void:
+
+		"""Register a test callable under the given name."""
+
+		self.tests.add( new TestEntry( name, fn ) )
+
+	public function size( self ) -> I64:
+
+		"""Return the number of registered tests."""
+
+		return self.tests.length
+
+export {
+    TestEntry,
+    TestSuite
+}
