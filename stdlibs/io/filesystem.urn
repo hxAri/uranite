@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-30 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/filesystem.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # High-level filesystem operations: copy, move, rename, remove, symlinks,
 # pipes, file locking, terminal control, permissions, filesystem info,
@@ -40,21 +41,11 @@ from uranite.io.syscall import {
     O_RDWR,
     O_TRUNC,
     O_WRONLY,
-    SYS_FLOCK,
-    SYS_GETDENTS64,
-    SYS_MKDIR,
-    SYS_OPEN,
-    SYS_RENAME,
     TCGETS,
     TCSETS,
     TIOCGWINSZ,
-    memoryToPtr,
     raiseFromErrno,
-    readByteAt,
-    readI32At,
-    readI64At,
     stringLen,
-    stringToPtr,
     sysChdir,
     sysChmod,
     sysChown,
@@ -74,13 +65,27 @@ from uranite.io.syscall import {
     sysStatfs,
     sysSymlink,
     sysUnlink,
-    sysWrite,
+    sysWrite
+}
+from uranite.os.arch.native.syscall import {
+    SYS_FLOCK,
+    SYS_GETDENTS64,
+    SYS_MKDIR,
+    SYS_OPEN,
+    SYS_RENAME
+}
+from uranite.os.arch.native.memory import {
+    memoryToPtr,
+    readByteAt,
+    readI32At,
+    readI64At,
+    stringToPtr,
     writeByteAt,
     writeI32At
 }
 from uranite.memory.memory import Memory
 from uranite.os.arch.native.syscall import scReadlink, SYS_GETPID
-from uranite.os.syscall.invoke import syscall0, syscall2, syscall3
+from uranite.os.syscall.invoke import invokeSyscall0, invokeSyscall2, invokeSyscall3
 from uranite.os.syscall.result import SyscallResult
 from uranite.os.vfs.file-descriptor import {
     FLAG_APPEND,
@@ -177,7 +182,7 @@ public function moveFile( String source, String dest ) -> Void:
     
     I64 sourcePointer = stringToPtr( source )
     I64 destPointer = stringToPtr( dest )
-    SyscallResult renameResult = syscall2( SYS_RENAME, sourcePointer, destPointer )
+    SyscallResult renameResult = invokeSyscall2( SYS_RENAME, sourcePointer, destPointer )
     if renameResult.isOk():
         return
     copy( source, dest )
@@ -361,7 +366,7 @@ public function tryLockExclusive( I64 fd ) -> Boolean:
         Space: O(1)
     """
     
-    SyscallResult lockResult = syscall2( SYS_FLOCK, fd, LOCK_EX | LOCK_NB )
+    SyscallResult lockResult = invokeSyscall2( SYS_FLOCK, fd, LOCK_EX | LOCK_NB )
     return lockResult.isOk()
 
 public class Pipe:
@@ -997,7 +1002,7 @@ public function tempFile( String prefix ) -> File:
     """
     
     I64 attemptCount = 0
-    SyscallResult pidResult = syscall0( SYS_GETPID )
+    SyscallResult pidResult = invokeSyscall0( SYS_GETPID )
     I64 processId = pidResult.value()
     I64 randomSeed = processId * 31 + 12345
     String temporaryDirectory = "/tmp/"
@@ -1035,7 +1040,7 @@ public function tempFile( String prefix ) -> File:
             suffixValue = suffixValue / 10 + attemptCount
             suffixDigitIndex = suffixDigitIndex + 1
         writeByteAt( nameAddress, writePosition, 0 )
-        SyscallResult openResult = syscall3( SYS_OPEN, nameAddress, O_CREAT | O_EXCL | O_RDWR, 420 )
+        SyscallResult openResult = invokeSyscall3( SYS_OPEN, nameAddress, O_CREAT | O_EXCL | O_RDWR, 420 )
         if openResult.isOk():
             sysClose( openResult.value() )
             String temporaryPath = ""
@@ -1073,7 +1078,7 @@ public function tempDir( String prefix ) -> String:
     """
     
     I64 attemptCount = 0
-    SyscallResult pidResult = syscall0( SYS_GETPID )
+    SyscallResult pidResult = invokeSyscall0( SYS_GETPID )
     I64 processId = pidResult.value()
     I64 randomSeed = processId * 37 + 54321
     String temporaryDirectory = "/tmp/"
@@ -1111,7 +1116,7 @@ public function tempDir( String prefix ) -> String:
             suffixValue = suffixValue / 10 + attemptCount
             suffixDigitIndex = suffixDigitIndex + 1
         writeByteAt( nameAddress, writePosition, 0 )
-        SyscallResult mkdirResult = syscall2( SYS_MKDIR, nameAddress, 448 )
+        SyscallResult mkdirResult = invokeSyscall2( SYS_MKDIR, nameAddress, 448 )
         if mkdirResult.isOk():
             String directoryPath = ""
             asm volatile:
@@ -1232,33 +1237,12 @@ public function makeDirectories( String path, I64 mode ) -> Void:
                 writeByteAt( componentAddress, copyPosition, readByteAt( pathPtr, copyPosition ) )
                 copyPosition = copyPosition + 1
             writeByteAt( componentAddress, componentEnd, 0 )
-            SyscallResult mkdirResult = syscall2( SYS_MKDIR, componentAddress, mode )
+            SyscallResult mkdirResult = invokeSyscall2( SYS_MKDIR, componentAddress, mode )
             componentBuffer.free()
 
 export {
-    FLAG_APPEND,
-    FLAG_CREATE,
-    FLAG_READ,
-    FLAG_TRUNCATE,
-    FLAG_WRITE,
-    FileDescriptor,
-    FileDescriptorTable,
     FilesystemInfo,
-    MOUNT_NO_EXEC,
-    MOUNT_NO_SUID,
-    MOUNT_READ_ONLY,
-    MountEntry,
-    MountTable,
-    PERM_EXECUTE,
-    PERM_OWNER_EXECUTE,
-    PERM_OWNER_READ,
-    PERM_OWNER_WRITE,
-    PERM_READ,
-    PERM_WRITE,
     Pipe,
-    VNode,
-    VNodeCache,
-    VNodeType,
     chdir,
     chmod,
     chown,
