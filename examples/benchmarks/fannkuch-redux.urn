@@ -2,11 +2,11 @@
 # 
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-08-04 00:58
+# @update 2026-12-04 00:21
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/fannkuch-redux.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 # 
 # Extreme Fannkuch-redux benchmark using raw Memory access, 
 # optimized block rotations, and efficient permutations.
