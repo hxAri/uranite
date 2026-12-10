@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-30 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/file.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # File class implementing InputStream and OutputStream interfaces.
 # Wraps a file descriptor with read/write/seek/close operations.
@@ -41,15 +42,9 @@ from uranite.io.syscall import {
     SEEK_CUR,
     SEEK_END,
     SEEK_SET,
-    SYS_FLOCK,
     TCGETS,
     TCSETS,
-    memoryToPtr,
-    readByteAt,
-    readI32At,
-    readI64At,
     stringLen,
-    stringToPtr,
     sysClose,
     sysFchmod,
     sysFchown,
@@ -61,12 +56,20 @@ from uranite.io.syscall import {
     sysLseek,
     sysOpen,
     sysRead,
-    sysWrite,
+    sysWrite
+}
+from uranite.os.arch.native.syscall import SYS_FLOCK
+from uranite.os.arch.native.memory import {
+    memoryToPtr,
+    readByteAt,
+    readI32At,
+    readI64At,
+    stringToPtr,
     writeByteAt,
     writeI32At
 }
 from uranite.memory.memory import Memory
-from uranite.os.syscall.invoke import syscall2
+from uranite.os.syscall.invoke import invokeSyscall2
 from uranite.os.syscall.result import SyscallResult
 
 const I64 DEFAULT_FILE_PERMISSIONS = 420
@@ -701,7 +704,7 @@ public class File implements InputStream, OutputStream:
             Time: O(1)
         """
 
-        SyscallResult lockResult = syscall2( SYS_FLOCK, self.fd, LOCK_EX + LOCK_NB )
+        SyscallResult lockResult = invokeSyscall2( SYS_FLOCK, self.fd, LOCK_EX + LOCK_NB )
         return lockResult.isOk()
 
     public function setRawMode( self ) -> Memory<I64>:
