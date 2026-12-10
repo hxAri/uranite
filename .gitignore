@@ -73,3 +73,7 @@ Testing/
 
 # disable vscode settings
 .vscode
+
+# disable blueprint files
+blueprints/
+blueprints/*
