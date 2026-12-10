@@ -382,6 +382,7 @@ namespace uranite::ir::mir {
 				if( functionDefinition->variableDescriptorTable.count( parameterVariable ) > 0 ) {
 					firstParamType = functionDefinition->variableDescriptorTable[parameterVariable].variableType;
 				}
+				bool useUnboxedScalarSelf = false;
 				if( functionDefinition->ownerClassQualifiedName.empty() == false &&
 					functionDefinition->isStaticMethod == false && parameterTypes.empty() &&
 					firstParamType != nullptr &&
@@ -390,7 +391,38 @@ namespace uranite::ir::mir {
 					  firstParamType->kind == semantic::Type::Kind::Interface ||
 					  firstParamType->kind == semantic::Type::Kind::Pointer ||
 					  firstParamType->kind == semantic::Type::Kind::GenericParameter ) ) {
-					parameterType = llvm::PointerType::getUnqual( this->llvmContext );
+					std::string ownerQualifiedName = functionDefinition->ownerClassQualifiedName;
+					size_t ownerGenericPosition = ownerQualifiedName.find( '<' );
+					if( ownerGenericPosition != std::string::npos ) {
+						ownerQualifiedName = ownerQualifiedName.substr( 0, ownerGenericPosition );
+					}
+					std::string ownerShortName = ownerQualifiedName;
+					size_t ownerDotPosition = ownerShortName.rfind( '.' );
+					if( ownerDotPosition != std::string::npos ) {
+						ownerShortName = ownerShortName.substr( ownerDotPosition + 1 );
+					}
+					bool isScalarWrapperOwner = descriptor::Builtin::integerBitWidths.count( ownerShortName ) > 0 ||
+						descriptor::Builtin::floatOopNames.count( ownerShortName ) > 0 ||
+						ownerShortName == semantic::qualname::classes::boolean::Name ||
+						ownerShortName == semantic::qualname::classes::byte::Name ||
+						ownerShortName == semantic::qualname::classes::Char::Name;
+					bool isConstructorMethod = ( functionDefinition->functionName == ownerShortName );
+					if( isScalarWrapperOwner && isConstructorMethod == false ) {
+						semantic::TypeSharedPointer ownerType = this->semanticAnalyzer.types().lookupType( ownerQualifiedName );
+						if( ownerType == nullptr ) {
+							ownerType = this->semanticAnalyzer.types().lookupType( ownerShortName );
+						}
+						if( ownerType != nullptr && ownerType->kind == semantic::Type::Kind::Class ) {
+							semantic::ClassType* ownerClassType = static_cast<semantic::ClassType*>( ownerType.get() );
+							semantic::MethodInfo* methodInfo = ownerClassType->findMethod( functionDefinition->functionName );
+							if( methodInfo != nullptr && methodInfo->isNative == false ) {
+								useUnboxedScalarSelf = true;
+							}
+						}
+					}
+					if( useUnboxedScalarSelf == false ) {
+						parameterType = llvm::PointerType::getUnqual( this->llvmContext );
+					}
 				}
 				parameterTypes.push_back( parameterType );
 			}
@@ -1200,9 +1232,40 @@ namespace uranite::ir::mir {
 				if( parameterType->isVoidTy() ) {
 					parameterType = llvm::PointerType::getUnqual( this->llvmContext );
 				}
+				bool useUnboxedScalarSelf = false;
 				if( functionDefinition.ownerClassQualifiedName.empty() == false &&
 					functionDefinition.isStaticMethod == false && parameterTypes.empty() ) {
-					parameterType = llvm::PointerType::getUnqual( this->llvmContext );
+					std::string ownerQualifiedName = functionDefinition.ownerClassQualifiedName;
+					size_t ownerGenericPosition = ownerQualifiedName.find( '<' );
+					if( ownerGenericPosition != std::string::npos ) {
+						ownerQualifiedName = ownerQualifiedName.substr( 0, ownerGenericPosition );
+					}
+					std::string ownerShortName = ownerQualifiedName;
+					size_t ownerDotPosition = ownerShortName.rfind( '.' );
+					if( ownerDotPosition != std::string::npos ) {
+						ownerShortName = ownerShortName.substr( ownerDotPosition + 1 );
+					}
+					bool isScalarWrapperOwner = descriptor::Builtin::integerBitWidths.count( ownerShortName ) > 0 ||
+						descriptor::Builtin::floatOopNames.count( ownerShortName ) > 0 ||
+						ownerShortName == semantic::qualname::classes::boolean::Name ||
+						ownerShortName == semantic::qualname::classes::byte::Name ||
+						ownerShortName == semantic::qualname::classes::Char::Name;
+					if( isScalarWrapperOwner ) {
+						semantic::TypeSharedPointer ownerType = this->semanticAnalyzer.types().lookupType( ownerQualifiedName );
+						if( ownerType == nullptr ) {
+							ownerType = this->semanticAnalyzer.types().lookupType( ownerShortName );
+						}
+						if( ownerType != nullptr && ownerType->kind == semantic::Type::Kind::Class ) {
+							semantic::ClassType* ownerClassType = static_cast<semantic::ClassType*>( ownerType.get() );
+							semantic::MethodInfo* methodInfo = ownerClassType->findMethod( functionDefinition.functionName );
+							if( methodInfo != nullptr && methodInfo->isNative == false ) {
+								useUnboxedScalarSelf = true;
+							}
+						}
+					}
+					if( useUnboxedScalarSelf == false ) {
+						parameterType = llvm::PointerType::getUnqual( this->llvmContext );
+					}
 				}
 				parameterTypes.push_back( parameterType );
 			}
@@ -6217,6 +6280,17 @@ namespace uranite::ir::mir {
 					if( methodName == semantic::qualname::classes::object::methods::ToString ) {
 						llvm::Value* selfValue = loadSelf();
 						if( selfValue != nullptr ) {
+							if( wrapperName == semantic::qualname::classes::boolean::Name ) {
+								llvm::Constant* trueStringPointer = this->irBuilder.CreateGlobalStringPtr( "True", "true.str" );
+								llvm::Constant* falseStringPointer = this->irBuilder.CreateGlobalStringPtr( "False", "false.str" );
+								llvm::Value* boolValue = selfValue;
+								if( boolValue->getType()->isIntegerTy( 1 ) == false && boolValue->getType()->isIntegerTy() ) {
+									boolValue = this->irBuilder.CreateICmpNE( boolValue, llvm::ConstantInt::get( boolValue->getType(), 0 ), "bool.tostr" );
+								}
+								llvm::Value* toStringResult = this->irBuilder.CreateSelect( boolValue, trueStringPointer, falseStringPointer, "boolstr" );
+								setResult( toStringResult );
+								return;
+							}
 							llvm::Type* i64Type = llvm::Type::getInt64Ty( this->llvmContext );
 							llvm::Function* snprintfFunction = this->getOrCreateSnprintf();
 							llvm::Function* mallocFunction = this->getOrCreateMalloc();
@@ -7593,6 +7667,15 @@ namespace uranite::ir::mir {
 														primitiveBuf, llvm::ConstantInt::get( i64Type, 48 ), fltFmt, floatVal
 													} );
 													argValue = primitiveBuf;
+												}
+												else if( variadicArgTypeName == semantic::qualname::classes::boolean::Name ) {
+													llvm::Constant* trueStr = this->irBuilder.CreateGlobalStringPtr( "True", "varg.bool.true" );
+													llvm::Constant* falseStr = this->irBuilder.CreateGlobalStringPtr( "False", "varg.bool.false" );
+													llvm::Value* boolValue = argValue;
+													if( boolValue->getType()->isIntegerTy( 1 ) == false && boolValue->getType()->isIntegerTy() ) {
+														boolValue = this->irBuilder.CreateICmpNE( boolValue, llvm::ConstantInt::get( boolValue->getType(), 0 ), "varg.bool.cond" );
+													}
+													argValue = this->irBuilder.CreateSelect( boolValue, trueStr, falseStr, "varg.bool.str" );
 												}
 												else if( variadicArgTypeName == semantic::qualname::classes::Char::Name ) {
 													llvm::Value* primitiveBuf = this->irBuilder.CreateCall( mallocFn, {
@@ -11611,20 +11694,6 @@ namespace uranite::ir::mir {
 			for( const semantic::MethodInfo& method : classType->methods ) {
 				if( method.name == methodName ) {
 					if( method.isNative == false && semantic::qualname::isOopWrapper( classType->qualified ) ) {
-						if( classType->qualified == semantic::qualname::classes::string::Qualified ) {
-							return true;
-						}
-						std::string shortWrapperName = classType->name;
-						bool isScalarWrapper = descriptor::Builtin::integerBitWidths.count( shortWrapperName ) > 0 ||
-							descriptor::Builtin::floatOopNames.count( shortWrapperName ) > 0 ||
-							shortWrapperName == semantic::qualname::classes::boolean::Name ||
-							shortWrapperName == semantic::qualname::classes::byte::Name ||
-							shortWrapperName == semantic::qualname::classes::Char::Name ||
-							shortWrapperName == semantic::qualname::classes::Void::Name ||
-							shortWrapperName == semantic::qualname::classes::nonetype::Name;
-						if( isScalarWrapper ) {
-							return false;
-						}
 						return true;
 					}
 					return false;
@@ -12075,7 +12144,39 @@ namespace uranite::ir::mir {
 				paramType = i64Type;
 			}
 			if( functionDefinition.ownerClassQualifiedName.empty() == false && paramLLVMTypes.empty() ) {
-				paramType = ptrType;
+				std::string ownerQualifiedName = functionDefinition.ownerClassQualifiedName;
+				size_t ownerGenericPosition = ownerQualifiedName.find( '<' );
+				if( ownerGenericPosition != std::string::npos ) {
+					ownerQualifiedName = ownerQualifiedName.substr( 0, ownerGenericPosition );
+				}
+				std::string ownerShortName = ownerQualifiedName;
+					size_t ownerDotPosition = ownerShortName.rfind( '.' );
+				if( ownerDotPosition != std::string::npos ) {
+					ownerShortName = ownerShortName.substr( ownerDotPosition + 1 );
+				}
+				bool isScalarWrapperOwner = descriptor::Builtin::integerBitWidths.count( ownerShortName ) > 0 ||
+					descriptor::Builtin::floatOopNames.count( ownerShortName ) > 0 ||
+					ownerShortName == semantic::qualname::classes::boolean::Name ||
+					ownerShortName == semantic::qualname::classes::byte::Name ||
+					ownerShortName == semantic::qualname::classes::Char::Name;
+				bool isConstructorMethod = ( functionDefinition.functionName == ownerShortName );
+				bool keepPointerSelf = true;
+				if( isScalarWrapperOwner && isConstructorMethod == false ) {
+					semantic::TypeSharedPointer ownerType = this->semanticAnalyzer.types().lookupType( ownerQualifiedName );
+					if( ownerType == nullptr ) {
+						ownerType = this->semanticAnalyzer.types().lookupType( ownerShortName );
+					}
+					if( ownerType != nullptr && ownerType->kind == semantic::Type::Kind::Class ) {
+						semantic::ClassType* ownerClassType = static_cast<semantic::ClassType*>( ownerType.get() );
+						semantic::MethodInfo* methodInfo = ownerClassType->findMethod( functionDefinition.functionName );
+						if( methodInfo != nullptr && methodInfo->isNative == false ) {
+							keepPointerSelf = false;
+						}
+					}
+				}
+				if( keepPointerSelf ) {
+					paramType = ptrType;
+				}
 			}
 			paramLLVMTypes.push_back( paramType );
 			paramNames.push_back( paramName );
