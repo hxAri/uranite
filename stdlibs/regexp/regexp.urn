@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/regexp.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Backtracking regex engine. Supports:
 #   . (any char), * (zero+), + (one+), ? (zero/one),
@@ -28,7 +29,11 @@ package uranite.regexp.regexp
 
 from uranite.collection.array-list import ArrayList
 from uranite.functions.builtin import substring
-from uranite.io.syscall import readByteAt, stringLen, stringToPtr
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    stringToPtr
+}
 from uranite.regexp.errors import RegexSyntaxError
 from uranite.regexp.match import Match, noMatch
 
@@ -298,10 +303,13 @@ public class RegExp:
 
     public String pattern
     """The original pattern string."""
+    
     public I64 patternPtr
     """Raw pointer to the pattern bytes for efficient access."""
+    
     public I64 patternLen
     """Length of the pattern in bytes."""
+    
     public Boolean anchored
     """Whether the pattern is anchored to the start of the subject (^ prefix)."""
 
@@ -340,8 +348,7 @@ public class RegExp:
             True if a match is found, False otherwise.
         """
         
-        Match matchResult = self.find( input )
-        return matchResult.matched
+        return self.find( input ).matched
 
     public function find( self, String input ) -> Match:
         
