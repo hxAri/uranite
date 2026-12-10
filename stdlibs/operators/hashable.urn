@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/hashable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Hashable interface for types that can produce an integer hash code.
+# Defines the Hashable operator contract for hash-code generation.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,13 +21,29 @@
 
 package uranite.operators.hashable
 
-interface Hashable:
-    
-    """
-    Interface for types that can produce an integer hash code.
-    Required for use as keys in hash-based collections such as HashMap and HashSet.
-    """
-    
-    public function hash( self ) -> I64:
-        
-        """ Return the integer hash code for this value, suitable for use in hash-based collections. """
+public interface Hashable:
+
+	"""
+	Contract for types that can produce a hash code.
+
+	Implementations must return a stable integer hash for values that are
+	considered equal, so the type can be used in hash-based collections.
+	"""
+
+	public function hash( self ) -> I64:
+
+		"""
+		Compute the hash code for this value.
+
+		Returns:
+			I64:
+				The integer hash code.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Hashable
+}
