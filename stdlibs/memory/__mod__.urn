@@ -1,33 +1,54 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/__mod__.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Memory package uranite.memory
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
 package uranite.memory
 
 from uranite.memory.allocator import {
-    AllocationError,
-    alignToPage,
-    alloc,
-    allocZeroed,
-    dealloc,
-    realloc
+	AllocationError,
+	HEADER_SIZE,
+	PAGE_SIZE,
+	alignToPage,
+	alloc,
+	allocZeroed,
+	dealloc,
+	realloc
 }
 from uranite.memory.arena import Arena
+from uranite.memory.buffer import Buffer
 from uranite.memory.droper import Droper
 from uranite.memory.memory import Memory
-from uranite.memory.object import KernelObject, ObjectOps, ObjectType
-from uranite.memory.slab import KernelHeap, SlabAllocator, SlabCache
+from uranite.memory.slab import SlabAllocator
 
 export {
-    AllocationError,
-    Arena,
-    Droper,
-    KernelHeap,
-    KernelObject,
-    Memory,
-    ObjectOps,
-    ObjectType,
-    SlabAllocator,
-    SlabCache,
-    alignToPage,
-    alloc,
-    allocZeroed,
-    dealloc,
-    realloc
+	AllocationError,
+	Arena,
+	Buffer,
+	Droper,
+	HEADER_SIZE,
+	Memory,
+	PAGE_SIZE,
+	SlabAllocator,
+	alignToPage,
+	alloc,
+	allocZeroed,
+	dealloc,
+	realloc
 }
