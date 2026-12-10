@@ -1,0 +1,148 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/traits.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Provides small function-trait helpers and common predicates.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.functions.traits
+
+public function identityI64( I64 value ) -> I64:
+
+	"""
+	Return the input value unchanged.
+
+	Parameters:
+		value (I64):
+			The value to return.
+
+	Returns:
+		I64:
+			The same value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value
+
+
+public function identityString( String value ) -> String:
+
+	"""
+	Return the input string unchanged.
+
+	Parameters:
+		value (String):
+			The value to return.
+
+	Returns:
+		String:
+			The same string.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value
+
+
+public function alwaysTrue() -> Boolean:
+
+	"""
+	Return the boolean constant True.
+
+	Returns:
+		Boolean:
+			Always True.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return True
+
+
+public function alwaysFalse() -> Boolean:
+
+	"""
+	Return the boolean constant False.
+
+	Returns:
+		Boolean:
+			Always False.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return False
+
+
+public function isEven( I64 value ) -> Boolean:
+
+	"""
+	Check whether an integer is even.
+
+	Parameters:
+		value (I64):
+			The value to test.
+
+	Returns:
+		Boolean:
+			True when `value` is divisible by two.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value % 2 == 0
+
+
+public function isOdd( I64 value ) -> Boolean:
+
+	"""
+	Check whether an integer is odd.
+
+	Parameters:
+		value (I64):
+			The value to test.
+
+	Returns:
+		Boolean:
+			True when `value` is not divisible by two.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value % 2 != 0
+
+export {
+	alwaysFalse,
+	alwaysTrue,
+	identityI64,
+	identityString,
+	isEven,
+	isOdd
+}
