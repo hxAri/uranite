@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-06 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/runtime.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Declares extern bindings to the Uranite C runtime functions for threading,
-# mutexes, atomics, condition variables, semaphores, read-write locks, async
-# task scheduling, subprocess management, pipes, and shared memory.
+# Declares extern bindings to the Uranite C runtime.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -23,273 +22,224 @@
 package uranite.functions.runtime
 
 extern function uraniteAtomicAdd( I64 ptr, I64 val ) -> I64;
-""" Atomically add a value to the 64-bit integer at the given pointer, returning the previous value. """
+"""Atomically add `val` to the 64-bit value at `ptr` and return the previous value."""
 
 extern function uraniteAtomicCompareExchange( I64 ptr, I64 expected, I64 desired ) -> I32;
-""" Atomically compare the value at the pointer with expected and, if equal, replace it with desired, returning non-zero on success. """
+"""Atomically compare-and-exchange a 64-bit value; returns non-zero on success."""
 
 extern function uraniteAtomicLoad( I64 ptr ) -> I64;
-""" Atomically load and return the 64-bit integer value at the given pointer. """
+"""Atomically load a 64-bit value from `ptr`."""
 
 extern function uraniteAtomicStore( I64 ptr, I64 val ) -> Void;
-""" Atomically store a 64-bit integer value at the given pointer. """
+"""Atomically store a 64-bit value to `ptr`."""
 
 extern function uraniteAtomicSub( I64 ptr, I64 val ) -> I64;
-""" Atomically subtract a value from the 64-bit integer at the given pointer, returning the previous value. """
-
-extern function uraniteAwaitFD( I32 fd, U32 events ) -> Void;
-""" Suspend the current task until the given file descriptor is ready for the specified events. """
-
-extern function uraniteAwaitTask( I64 taskId ) -> I64;
-""" Suspend the calling task until the task with the given identifier completes, returning its result. """
+"""Atomically subtract `val` from the 64-bit value at `ptr` and return the previous value."""
 
 extern function uraniteCondVarBroadcast( I64 cv ) -> Void;
-""" Wake all threads waiting on the condition variable. """
+"""Wake all waiters on a condition variable."""
 
 extern function uraniteCondVarCreate() -> I64;
-""" Create a new condition variable and return an opaque handle to it. """
+"""Create a condition variable and return its handle."""
 
 extern function uraniteCondVarDestroy( I64 cv ) -> Void;
-""" Destroy the condition variable and release its associated resources. """
+"""Destroy a condition variable handle."""
 
 extern function uraniteCondVarSignal( I64 cv ) -> Void;
-""" Wake one thread waiting on the condition variable. """
+"""Wake one waiter on a condition variable."""
 
 extern function uraniteCondVarTimedWait( I64 cv, I64 mutex, I64 timeoutMs ) -> I32;
-""" Wait on the condition variable with a timeout in milliseconds, returning non-zero if the wait timed out. """
+"""Wait on a condition variable with a millisecond timeout."""
 
 extern function uraniteCondVarWait( I64 cv, I64 mutex ) -> Void;
-""" Atomically release the mutex and block the calling thread until the condition variable is signaled. """
-
-extern function uraniteHasPendingTasks() -> I32;
-""" Check whether any tasks are still pending in the scheduler, returning non-zero if tasks remain. """
+"""Wait on a condition variable while releasing and reacquiring `mutex`."""
 
 extern function uraniteMutexCreate() -> I64;
-""" Create a new mutex and return an opaque handle to it. """
+"""Create a mutex and return its handle."""
 
 extern function uraniteMutexDestroy( I64 mutex ) -> Void;
-""" Destroy the mutex and release its associated resources. """
+"""Destroy a mutex handle."""
 
 extern function uraniteMutexLock( I64 mutex ) -> Void;
-""" Acquire the mutex lock, blocking until the lock becomes available. """
+"""Acquire a mutex lock."""
 
 extern function uraniteMutexTryLock( I64 mutex ) -> I32;
-""" Attempt to acquire the mutex lock without blocking, returning non-zero on success and zero on failure. """
+"""Try to acquire a mutex lock without blocking."""
 
 extern function uraniteMutexUnlock( I64 mutex ) -> Void;
-""" Release the mutex lock, allowing other threads to acquire it. """
+"""Release a mutex lock."""
 
 extern function uranitePipeCloseRead( I64 pipe ) -> Void;
-""" Close the read end of the pipe. """
+"""Close the read end of a pipe."""
 
 extern function uranitePipeCloseWrite( I64 pipe ) -> Void;
-""" Close the write end of the pipe. """
+"""Close the write end of a pipe."""
 
 extern function uranitePipeCreate() -> I64;
-""" Create a new unidirectional pipe and return an opaque handle to it. """
+"""Create a pipe and return its handle."""
 
 extern function uranitePipeDestroy( I64 pipe ) -> Void;
-""" Destroy the pipe and release all associated resources. """
+"""Destroy a pipe handle."""
 
 extern function uranitePipeRead( I64 pipe, String buffer, I64 maxBytes ) -> I64;
-""" Read up to maxBytes from the pipe into the buffer, returning the number of bytes actually read. """
+"""Read up to `maxBytes` from a pipe into `buffer`."""
 
 extern function uranitePipeReadFd( I64 pipe ) -> I32;
-""" Return the raw file descriptor for the read end of the pipe. """
+"""Return the read-end file descriptor for a pipe."""
 
 extern function uranitePipeWrite( I64 pipe, String data, I64 length ) -> I64;
-""" Write data of the given length to the pipe, returning the number of bytes actually written. """
+"""Write `length` bytes from `data` to a pipe."""
 
 extern function uranitePipeWriteFd( I64 pipe ) -> I32;
-""" Return the raw file descriptor for the write end of the pipe. """
+"""Return the write-end file descriptor for a pipe."""
 
 extern function uraniteProcessExec( String command ) -> I64;
-""" Execute a shell command synchronously and return its exit code. """
+"""Execute a shell command synchronously and return its exit code."""
 
 extern function uraniteProcessFree( I64 process ) -> Void;
-""" Free the memory associated with an asynchronous process handle. """
+"""Free an asynchronous process handle."""
 
 extern function uraniteProcessIsRunning( I64 process ) -> I32;
-""" Check whether the specified child process is still running, returning non-zero if it is. """
+"""Return non-zero when a child process is still running."""
 
 extern function uraniteProcessKill( I64 process ) -> Void;
-""" Send a kill signal to the specified child process. """
+"""Send a kill signal to a child process."""
 
 extern function uraniteProcessPid( I64 process ) -> I64;
-""" Return the process identifier of the specified child process. """
+"""Return the process identifier of a child process."""
 
 extern function uraniteProcessResultFree( I64 result ) -> Void;
-""" Free the memory associated with a synchronous process result handle. """
+"""Free a synchronous process result handle."""
 
 extern function uraniteProcessRun( String command ) -> I64;
-""" Run a shell command synchronously and return an opaque handle to the result containing stdout, stderr, and exit code. """
+"""Run a shell command synchronously and return a result handle."""
 
 extern function uraniteProcessSpawn( String command ) -> I64;
-""" Spawn a shell command as an asynchronous child process, returning an opaque process handle. """
+"""Spawn a shell command asynchronously and return a process handle."""
 
 extern function uraniteProcessWait( I64 process ) -> I64;
-""" Block until the specified child process exits, returning its exit code. """
-
-extern function uraniteRunScheduler() -> Void;
-""" Run the scheduler event loop, executing tasks until all pending tasks complete. """
+"""Wait for a child process to exit and return its exit code."""
 
 extern function uraniteRWLockCreate() -> I64;
-""" Create a new read-write lock and return an opaque handle to it. """
+"""Create a read-write lock and return its handle."""
 
 extern function uraniteRWLockDestroy( I64 rwl ) -> Void;
-""" Destroy the read-write lock and release its associated resources. """
+"""Destroy a read-write lock handle."""
 
 extern function uraniteRWLockReadLock( I64 rwl ) -> Void;
-""" Acquire a shared read lock, blocking until no writer holds the lock. """
+"""Acquire a shared read lock."""
 
 extern function uraniteRWLockUnlock( I64 rwl ) -> Void;
-""" Release the read or write lock currently held by the calling thread. """
+"""Release a read or write lock."""
 
 extern function uraniteRWLockWriteLock( I64 rwl ) -> Void;
-""" Acquire an exclusive write lock, blocking until no reader or writer holds the lock. """
-
-extern function uraniteSchedulerInit() -> Void;
-""" Initialize the global async task scheduler. """
+"""Acquire an exclusive write lock."""
 
 extern function uraniteSemaphoreAcquire( I64 sem ) -> Void;
-""" Acquire a permit from the semaphore, blocking if no permits are available. """
+"""Acquire a semaphore permit, blocking if none are available."""
 
 extern function uraniteSemaphoreCreate( I64 initial ) -> I64;
-""" Create a new counting semaphore initialized with the given permit count, returning an opaque handle. """
+"""Create a counting semaphore with an initial permit count."""
 
 extern function uraniteSemaphoreDestroy( I64 sem ) -> Void;
-""" Destroy the semaphore and release its associated resources. """
+"""Destroy a semaphore handle."""
 
 extern function uraniteSemaphoreRelease( I64 sem ) -> Void;
-""" Release a permit back to the semaphore, potentially waking a blocked thread. """
+"""Release a semaphore permit."""
 
 extern function uraniteSemaphoreTryAcquire( I64 sem ) -> I32;
-""" Attempt to acquire a permit without blocking, returning non-zero on success and zero on failure. """
+"""Try to acquire a semaphore permit without blocking."""
 
 extern function uraniteSharedMemoryClose( I64 shm ) -> Void;
-""" Unmap and close the shared memory handle. """
+"""Close a shared memory handle."""
 
 extern function uraniteSharedMemoryCreate( String name, I64 size ) -> I64;
-""" Create a new named shared memory region of the given size, returning an opaque handle. """
+"""Create a named shared memory region."""
 
 extern function uraniteSharedMemoryOpen( String name, I64 size ) -> I64;
-""" Open an existing named shared memory region of the given size, returning an opaque handle. """
+"""Open an existing named shared memory region."""
 
 extern function uraniteSharedMemoryPtr( I64 shm ) -> I64;
-""" Return a raw pointer to the mapped shared memory region. """
+"""Return the mapped pointer for a shared memory region."""
 
 extern function uraniteSharedMemorySize( I64 shm ) -> I64;
-""" Return the size in bytes of the shared memory region. """
+"""Return the size of a shared memory region in bytes."""
 
 extern function uraniteSharedMemoryUnlink( String name ) -> Void;
-""" Remove the named shared memory object from the filesystem namespace. """
-
-extern function uraniteSleep( U64 milliseconds ) -> Void;
-""" Suspend the current task for the specified number of milliseconds. """
-
-extern function uraniteSpawnTask( I64 func, I64 userData ) -> I64;
-""" Spawn a new async task with the given function and user data, returning a unique task identifier. """
-
-extern function uraniteTaskComplete( I64 task, I64 result ) -> Void;
-""" Mark a task as completed with the given result value. """
-
-extern function uraniteTaskError( I64 task, String message ) -> Void;
-""" Record an error message on the given task, marking it as failed. """
-
-extern function uraniteTaskGetError( I64 taskId ) -> String;
-""" Retrieve the error message string from the task with the given identifier. """
-
-extern function uraniteTaskHasError( I64 taskId ) -> I32;
-""" Check whether the task with the given identifier has an error, returning non-zero if an error exists. """
-
-extern function uraniteTaskYield() -> Void;
-""" Yield execution from the current task, allowing the scheduler to run other tasks. """
+"""Unlink a named shared memory object."""
 
 extern function uraniteThreadCreate( I64 entry, I64 arg ) -> I64;
-""" Create a new OS thread that executes the given entry function with the provided argument, returning an opaque thread handle. """
+"""Create an OS thread and return its handle."""
 
 extern function uraniteThreadDetach( I64 thread ) -> Void;
-""" Detach the specified thread so its resources are automatically reclaimed upon completion. """
+"""Detach an OS thread."""
 
 extern function uraniteThreadDestroy( I64 thread ) -> Void;
-""" Destroy the thread handle and release associated resources. """
+"""Destroy an OS thread handle."""
 
 extern function uraniteThreadId( I64 thread ) -> I64;
-""" Return the unique numeric identifier of the specified thread. """
+"""Return the numeric identifier of an OS thread."""
 
 extern function uraniteThreadJoin( I64 thread ) -> Void;
-""" Block the calling thread until the specified thread completes execution. """
+"""Join an OS thread."""
 
 extern function uraniteThreadSleep( I64 milliseconds ) -> Void;
-""" Suspend the calling thread for the specified number of milliseconds. """
-
+"""Suspend the calling OS thread for `milliseconds`."""
 
 export {
-    uraniteAtomicAdd,
-    uraniteAtomicCompareExchange,
-    uraniteAtomicLoad,
-    uraniteAtomicStore,
-    uraniteAtomicSub,
-    uraniteAwaitFD,
-    uraniteAwaitTask,
-    uraniteCondVarBroadcast,
-    uraniteCondVarCreate,
-    uraniteCondVarDestroy,
-    uraniteCondVarSignal,
-    uraniteCondVarTimedWait,
-    uraniteCondVarWait,
-    uraniteHasPendingTasks,
-    uraniteMutexCreate,
-    uraniteMutexDestroy,
-    uraniteMutexLock,
-    uraniteMutexTryLock,
-    uraniteMutexUnlock,
-    uranitePipeCloseRead,
-    uranitePipeCloseWrite,
-    uranitePipeCreate,
-    uranitePipeDestroy,
-    uranitePipeRead,
-    uranitePipeReadFd,
-    uranitePipeWrite,
-    uranitePipeWriteFd,
-    uraniteProcessExec,
-    uraniteProcessFree,
-    uraniteProcessIsRunning,
-    uraniteProcessKill,
-    uraniteProcessPid,
-    uraniteProcessResultFree,
-    uraniteProcessRun,
-    uraniteProcessSpawn,
-    uraniteProcessWait,
-    uraniteRWLockCreate,
-    uraniteRWLockDestroy,
-    uraniteRWLockReadLock,
-    uraniteRWLockUnlock,
-    uraniteRWLockWriteLock,
-    uraniteRunScheduler,
-    uraniteSchedulerInit,
-    uraniteSemaphoreAcquire,
-    uraniteSemaphoreCreate,
-    uraniteSemaphoreDestroy,
-    uraniteSemaphoreRelease,
-    uraniteSemaphoreTryAcquire,
-    uraniteSharedMemoryClose,
-    uraniteSharedMemoryCreate,
-    uraniteSharedMemoryOpen,
-    uraniteSharedMemoryPtr,
-    uraniteSharedMemorySize,
-    uraniteSharedMemoryUnlink,
-    uraniteSleep,
-    uraniteSpawnTask,
-    uraniteTaskComplete,
-    uraniteTaskError,
-    uraniteTaskGetError,
-    uraniteTaskHasError,
-    uraniteTaskYield,
-    uraniteThreadCreate,
-    uraniteThreadDestroy,
-    uraniteThreadDetach,
-    uraniteThreadId,
-    uraniteThreadJoin,
-    uraniteThreadSleep
+	uraniteAtomicAdd,
+	uraniteAtomicCompareExchange,
+	uraniteAtomicLoad,
+	uraniteAtomicStore,
+	uraniteAtomicSub,
+	uraniteCondVarBroadcast,
+	uraniteCondVarCreate,
+	uraniteCondVarDestroy,
+	uraniteCondVarSignal,
+	uraniteCondVarTimedWait,
+	uraniteCondVarWait,
+	uraniteMutexCreate,
+	uraniteMutexDestroy,
+	uraniteMutexLock,
+	uraniteMutexTryLock,
+	uraniteMutexUnlock,
+	uranitePipeCloseRead,
+	uranitePipeCloseWrite,
+	uranitePipeCreate,
+	uranitePipeDestroy,
+	uranitePipeRead,
+	uranitePipeReadFd,
+	uranitePipeWrite,
+	uranitePipeWriteFd,
+	uraniteProcessExec,
+	uraniteProcessFree,
+	uraniteProcessIsRunning,
+	uraniteProcessKill,
+	uraniteProcessPid,
+	uraniteProcessResultFree,
+	uraniteProcessRun,
+	uraniteProcessSpawn,
+	uraniteProcessWait,
+	uraniteRWLockCreate,
+	uraniteRWLockDestroy,
+	uraniteRWLockReadLock,
+	uraniteRWLockUnlock,
+	uraniteRWLockWriteLock,
+	uraniteSemaphoreAcquire,
+	uraniteSemaphoreCreate,
+	uraniteSemaphoreDestroy,
+	uraniteSemaphoreRelease,
+	uraniteSemaphoreTryAcquire,
+	uraniteSharedMemoryClose,
+	uraniteSharedMemoryCreate,
+	uraniteSharedMemoryOpen,
+	uraniteSharedMemoryPtr,
+	uraniteSharedMemorySize,
+	uraniteSharedMemoryUnlink,
+	uraniteThreadCreate,
+	uraniteThreadDestroy,
+	uraniteThreadDetach,
+	uraniteThreadId,
+	uraniteThreadJoin,
+	uraniteThreadSleep
 }
