@@ -1,0 +1,385 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/duration.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Time duration value type.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.time.duration
+
+public const I64 NANOS_PER_SECOND = 1000000000
+""" Nanoseconds in one second. """
+
+public const I64 NANOS_PER_MILLISECOND = 1000000
+""" Nanoseconds in one millisecond. """
+
+public const I64 NANOS_PER_MICROSECOND = 1000
+""" Nanoseconds in one microsecond. """
+
+public const I64 SECONDS_PER_MINUTE = 60
+""" Seconds in one minute. """
+
+public const I64 SECONDS_PER_HOUR = 3600
+""" Seconds in one hour. """
+
+public const I64 SECONDS_PER_DAY = 86400
+""" Seconds in one day. """
+
+public class Duration:
+
+	"""
+	Represents a span of time as seconds plus a normalized nanosecond remainder.
+
+	The nanosecond component is normalized to the range [0, 999999999].
+	"""
+
+	public I64 seconds
+	""" Whole seconds component. """
+
+	public I64 nanoseconds
+	""" Nanosecond remainder in [0, 999999999]. """
+
+	public function Duration( self, I64 seconds, I64 nanoseconds ) -> Void:
+
+		"""
+		Construct a duration and normalize nanoseconds.
+
+		Parameters:
+			seconds (I64):
+				Whole seconds component.
+			nanoseconds (I64):
+				Nanosecond component to normalize.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.seconds = seconds + nanoseconds / NANOS_PER_SECOND
+		self.nanoseconds = nanoseconds % NANOS_PER_SECOND
+		if self.nanoseconds < 0:
+			self.seconds = self.seconds - 1
+			self.nanoseconds = self.nanoseconds + NANOS_PER_SECOND
+
+	public function totalSeconds( self ) -> I64:
+
+		"""
+		Return whole seconds in this duration.
+
+		Returns:
+			I64:
+				Whole seconds component.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.seconds
+
+	public function totalMilliseconds( self ) -> I64:
+
+		"""
+		Return total duration in milliseconds.
+
+		Returns:
+			I64:
+				Duration in milliseconds.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.seconds * 1000 + self.nanoseconds / NANOS_PER_MILLISECOND
+
+	public function totalMicroseconds( self ) -> I64:
+
+		"""
+		Return total duration in microseconds.
+
+		Returns:
+			I64:
+				Duration in microseconds.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.seconds * 1000000 + self.nanoseconds / NANOS_PER_MICROSECOND
+
+	public function totalNanoseconds( self ) -> I64:
+
+		"""
+		Return total duration in nanoseconds.
+
+		Returns:
+			I64:
+				Duration in nanoseconds.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.seconds * NANOS_PER_SECOND + self.nanoseconds
+
+	public function add( self, Duration other ) -> Duration:
+
+		"""
+		Add another duration.
+
+		Parameters:
+			other (Duration):
+				Duration to add.
+
+		Returns:
+			Duration:
+				Sum duration.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new Duration( self.seconds + other.seconds, self.nanoseconds + other.nanoseconds )
+
+	public function subtract( self, Duration other ) -> Duration:
+
+		"""
+		Subtract another duration.
+
+		Parameters:
+			other (Duration):
+				Duration to subtract.
+
+		Returns:
+			Duration:
+				Difference duration.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new Duration( self.seconds - other.seconds, self.nanoseconds - other.nanoseconds )
+
+	public function negate( self ) -> Duration:
+
+		"""
+		Return the negated duration.
+
+		Returns:
+			Duration:
+				Negated duration.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new Duration( 0 - self.seconds, 0 - self.nanoseconds )
+
+	public function isZero( self ) -> Boolean:
+
+		"""
+		Check whether duration is zero.
+
+		Returns:
+			Boolean:
+				True when zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.seconds == 0 and self.nanoseconds == 0
+
+	public function isNegative( self ) -> Boolean:
+
+		"""
+		Check whether duration is negative.
+
+		Returns:
+			Boolean:
+				True when negative.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.seconds < 0
+
+public function fromNanoseconds( I64 nanoseconds ) -> Duration:
+
+	"""
+	Create a duration from nanoseconds.
+
+	Parameters:
+		nanoseconds (I64):
+			Nanosecond count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( 0, nanoseconds )
+
+public function fromMicroseconds( I64 microseconds ) -> Duration:
+
+	"""
+	Create a duration from microseconds.
+
+	Parameters:
+		microseconds (I64):
+			Microsecond count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( 0, microseconds * NANOS_PER_MICROSECOND )
+
+public function fromMilliseconds( I64 milliseconds ) -> Duration:
+
+	"""
+	Create a duration from milliseconds.
+
+	Parameters:
+		milliseconds (I64):
+			Millisecond count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( 0, milliseconds * NANOS_PER_MILLISECOND )
+
+public function fromSeconds( I64 seconds ) -> Duration:
+
+	"""
+	Create a duration from seconds.
+
+	Parameters:
+		seconds (I64):
+			Second count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( seconds, 0 )
+
+public function fromMinutes( I64 minutes ) -> Duration:
+
+	"""
+	Create a duration from minutes.
+
+	Parameters:
+		minutes (I64):
+			Minute count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( minutes * SECONDS_PER_MINUTE, 0 )
+
+public function fromHours( I64 hours ) -> Duration:
+
+	"""
+	Create a duration from hours.
+
+	Parameters:
+		hours (I64):
+			Hour count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( hours * SECONDS_PER_HOUR, 0 )
+
+public function fromDays( I64 days ) -> Duration:
+
+	"""
+	Create a duration from days.
+
+	Parameters:
+		days (I64):
+			Day count.
+
+	Returns:
+		Duration:
+			Duration value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return new Duration( days * SECONDS_PER_DAY, 0 )
+
+export {
+	Duration,
+	NANOS_PER_MICROSECOND,
+	NANOS_PER_MILLISECOND,
+	NANOS_PER_SECOND,
+	SECONDS_PER_DAY,
+	SECONDS_PER_HOUR,
+	SECONDS_PER_MINUTE,
+	fromDays,
+	fromHours,
+	fromMicroseconds,
+	fromMilliseconds,
+	fromMinutes,
+	fromNanoseconds,
+	fromSeconds
+}
