@@ -1,16 +1,16 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/allocator.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Userspace memory allocator built entirely on mmap/munmap syscalls.
-# Provides alloc/dealloc/realloc/allocZeroed for arbitrary-size blocks.
-# Each allocation prepends an 8-byte header storing the mapped region size
-# so dealloc and realloc can retrieve it without external bookkeeping.
+# Userspace allocator backed by mmap/munmap syscalls. Allocations carry an
+# 8-byte header so the mapped region size can be recovered for deallocation
+# and reallocation.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -24,214 +24,233 @@
 package uranite.memory.allocator
 
 from uranite.errors.error import Error
-from uranite.io.syscall import readByteAt, readI64At, writeByteAt, writeI64At
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    readI64At,
+    writeByteAt,
+    writeI64At
+}
 from uranite.os.arch.native.syscall import SYS_MMAP, SYS_MUNMAP
-from uranite.os.syscall.invoke import syscall2, syscall6
+from uranite.os.arch.native.syscall import syscall2, syscall6
 from uranite.os.syscall.result import SyscallResult
 
 const I64 PROT_READ = 1
-""" Memory protection flag: page can be read. """
+"""Memory protection flag that allows reads."""
 
 const I64 PROT_WRITE = 2
-""" Memory protection flag: page can be written. """
+"""Memory protection flag that allows writes."""
 
 const I64 PROT_RW = 3
-""" Memory protection flags: page can be read and written. """
+"""Memory protection flags that allow reads and writes."""
 
 const I64 MAP_PRIVATE = 2
-""" Mapping flag: changes are private (copy-on-write). """
+"""Mapping flag for private copy-on-write mappings."""
 
 const I64 MAP_ANONYMOUS = 32
-""" Mapping flag: not backed by any file. """
+"""Mapping flag for anonymous, file-independent mappings."""
 
 const I64 MAP_PRIVATE_ANON = 34
-""" Combined MAP_PRIVATE and MAP_ANONYMOUS flags. """
+"""Combined private anonymous mapping flags."""
 
 const I64 HEADER_SIZE = 8
-""" Size in bytes of the allocation header that stores the total mapped region size. """
+"""Allocation header size in bytes; stores the total mapped region size."""
 
 const I64 PAGE_SIZE = 4096
-""" System page size in bytes used for aligning mmap allocations. """
+"""System page size used for mmap alignment."""
 
 public class AllocationError extends Error:
-    
-    """
-    Raised when a memory allocation or deallocation operation fails,
-    typically due to an mmap or munmap syscall returning an error.
-    """
-    
-    public function AllocationError( self, String message, I64 code, ?Error cause ) -> Void:
-        
-        """
-        Create a new AllocationError.
-        
-        Parameters:
-            message (String):
-                A description of the allocation failure.
-            code (I64):
-                The syscall error code returned by the kernel.
-            cause (?Error):
-                An optional underlying error, or None.
-        """
-        
-        parent( message, code, cause )
+
+	"""
+	Error raised when a memory allocation or release operation fails.
+	"""
+
+	public function AllocationError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Create an allocation error.
+
+		Parameters:
+			message (String):
+				Description of the allocation failure.
+			code (I64):
+				Error code, typically originating from a syscall result.
+			cause (?Error):
+				Optional underlying error.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
 
 public function alignToPage( I64 size ) -> I64:
-    
-    """
-    Round a byte size up to the nearest multiple of the system page
-    size (4096 bytes). Returns the size unchanged if it is already
-    page-aligned.
-    
-    Parameters:
-        size (I64):
-            The byte size to align.
-    
-    Returns:
-        The smallest multiple of PAGE_SIZE that is greater than or
-        equal to size.
-    """
-    
-    I64 remainder = size % PAGE_SIZE
-    if remainder == 0:
-        return size
-    return size + PAGE_SIZE - remainder
+
+	"""
+	Round a byte size up to the next page boundary.
+
+	Parameters:
+		size (I64):
+			The byte size to align.
+
+	Returns:
+		I64:
+			The smallest page-aligned size greater than or equal to `size`.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 remainder = size % PAGE_SIZE
+	if remainder == 0:
+		return size
+	return size + ( PAGE_SIZE - remainder )
+
 
 public function alloc( I64 size ) -> I64:
-    
-    """
-    Allocate at least the requested number of bytes using mmap. An
-    8-byte header is prepended to store the total mapped region size,
-    enabling dealloc and realloc to operate without external metadata.
-    The returned pointer points past the header to the usable region.
-    
-    Parameters:
-        size (I64):
-            The minimum number of usable bytes to allocate.
-    
-    Returns:
-        A pointer (as I64) to the start of the usable memory region.
-    
-    Raises:
-        AllocationError: If the mmap syscall fails.
-    
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
-    
-    I64 totalSize = alignToPage( size + HEADER_SIZE )
-    SyscallResult syscallResult = syscall6( SYS_MMAP, 0, totalSize, PROT_RW, MAP_PRIVATE_ANON, -1, 0 )
-    if syscallResult.isError():
-        raise new AllocationError( "mmap allocation failed", syscallResult.errorCode(), None )
-    I64 base = syscallResult.value()
-    writeI64At( base, 0, totalSize )
-    return base + HEADER_SIZE
 
-public function dealloc( I64 ptr ) -> Void:
-    
-    """
-    Free a previously allocated memory region by calling munmap. The
-    pointer must have been returned by alloc, realloc, or allocZeroed.
-    Reads the allocation header to determine the mapped region size.
-    
-    Parameters:
-        ptr (I64):
-            The pointer (as I64) to the usable memory region to free.
-    
-    Raises:
-        AllocationError: If the munmap syscall fails.
-    
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
-    
-    I64 base = ptr - HEADER_SIZE
-    I64 totalSize = readI64At( base, 0 )
-    SyscallResult syscallResult = syscall2( SYS_MUNMAP, base, totalSize )
-    if syscallResult.isError():
-        raise new AllocationError( "munmap deallocation failed", syscallResult.errorCode(), None )
+	"""
+	Allocate a usable memory region.
 
-public function realloc( I64 ptr, I64 newSize ) -> I64:
-    
-    """
-    Resize a previously allocated memory region. If the new size
-    maps to the same page-aligned total, the original pointer is
-    returned unchanged. Otherwise, a new region is allocated, the
-    existing data is copied byte-by-byte, and the old region is freed.
-    
-    Parameters:
-        ptr (I64):
-            The pointer (as I64) to the existing allocation.
-        newSize (I64):
-            The desired new usable size in bytes.
-    
-    Returns:
-        A pointer to the resized memory region, which may differ
-        from the original pointer.
-    
-    Raises:
-        AllocationError: If the underlying alloc or dealloc fails.
-    
-    Complexity:
-        Time: O(n)
-        Space: O(1)
-    """
-    
-    I64 oldBase = ptr - HEADER_SIZE
-    I64 oldTotalSize = readI64At( oldBase, 0 )
-    I64 oldUsable = oldTotalSize - HEADER_SIZE
-    I64 newTotalSize = alignToPage( newSize + HEADER_SIZE )
-    if newTotalSize == oldTotalSize:
-        return ptr
-    I64 newPtr = alloc( newSize )
-    I64 copySize = oldUsable
-    if newSize < copySize:
-        copySize = newSize
-    I64 copyIndex = 0
-    while copyIndex < copySize:
-        I64 byteValue = readByteAt( ptr, copyIndex )
-        writeByteAt( newPtr, copyIndex, byteValue )
-        copyIndex = copyIndex + 1
-    dealloc( ptr )
-    return newPtr
+	An internal header is stored before the returned pointer so the mapped
+	size can be recovered later.
+
+	Parameters:
+		size (I64):
+			Minimum number of usable bytes to allocate.
+
+	Returns:
+		I64:
+			Pointer to the usable memory region.
+
+	Raises:
+		AllocationError:
+			Raised when the mmap syscall fails.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 mappedSize = alignToPage( size + HEADER_SIZE )
+	SyscallResult mappingResult = syscall6( SYS_MMAP, 0, mappedSize, PROT_RW, MAP_PRIVATE_ANON, -1, 0 )
+	if mappingResult.isError():
+		raise new AllocationError( "mmap allocation failed", mappingResult.errorCode(), None )
+	I64 baseAddress = mappingResult.value()
+	writeI64At( baseAddress, 0, mappedSize )
+	return baseAddress + HEADER_SIZE
+
+
+public function dealloc( I64 pointer ) -> Void:
+
+	"""
+	Release a memory region previously returned by this allocator.
+
+	Parameters:
+		pointer (I64):
+			Pointer to the usable memory region.
+
+	Raises:
+		AllocationError:
+			Raised when the munmap syscall fails.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 baseAddress = pointer - HEADER_SIZE
+	I64 mappedSize = readI64At( baseAddress, 0 )
+	SyscallResult unmapResult = syscall2( SYS_MUNMAP, baseAddress, mappedSize )
+	if unmapResult.isError():
+		raise new AllocationError( "munmap deallocation failed", unmapResult.errorCode(), None )
+
+
+public function realloc( I64 pointer, I64 newSize ) -> I64:
+
+	"""
+	Resize a previously allocated memory region.
+
+	If the new size fits within the existing mapped region, the original
+	pointer is returned. Otherwise a new region is allocated, data is copied,
+	and the old region is released.
+
+	Parameters:
+		pointer (I64):
+			Pointer to the existing usable memory region.
+		newSize (I64):
+			Requested new usable size in bytes.
+
+	Returns:
+		I64:
+			Pointer to a region with at least `newSize` usable bytes.
+
+	Raises:
+		AllocationError:
+			Raised when allocation or deallocation fails.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 baseAddress = pointer - HEADER_SIZE
+	I64 oldMappedSize = readI64At( baseAddress, 0 )
+	I64 oldUsableSize = oldMappedSize - HEADER_SIZE
+	I64 newMappedSize = alignToPage( newSize + HEADER_SIZE )
+	if newMappedSize == oldMappedSize:
+		return pointer
+	I64 newPointer = alloc( newSize )
+	I64 bytesToCopy = oldUsableSize
+	if newSize < bytesToCopy:
+		bytesToCopy = newSize
+	I64 byteIndex = 0
+	while byteIndex < bytesToCopy:
+		I64 copiedByte = readByteAt( pointer, byteIndex )
+		writeByteAt( newPointer, byteIndex, copiedByte )
+		byteIndex = byteIndex + 1
+	dealloc( pointer )
+	return newPointer
+
 
 public function allocZeroed( I64 size ) -> I64:
-    
-    """
-    Allocate memory and zero-initialize all bytes. Equivalent to
-    calling alloc followed by filling every byte with zero.
-    
-    Parameters:
-        size (I64):
-            The number of usable bytes to allocate and zero.
-    
-    Returns:
-        A pointer (as I64) to the zero-initialized memory region.
-    
-    Raises:
-        AllocationError: If the underlying alloc fails.
-    
-    Complexity:
-        Time: O(n)
-        Space: O(1)
-    """
-    
-    I64 ptr = alloc( size )
-    I64 byteIndex = 0
-    while byteIndex < size:
-        writeByteAt( ptr, byteIndex, 0 )
-        byteIndex = byteIndex + 1
-    return ptr
+
+	"""
+	Allocate a usable memory region and initialize all bytes to zero.
+
+	Parameters:
+		size (I64):
+			Number of usable bytes to allocate.
+
+	Returns:
+		I64:
+			Pointer to the zero-initialized usable memory region.
+
+	Raises:
+		AllocationError:
+			Raised when allocation fails.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 pointer = alloc( size )
+	I64 byteIndex = 0
+	while byteIndex < size:
+		writeByteAt( pointer, byteIndex, 0 )
+		byteIndex = byteIndex + 1
+	return pointer
 
 export {
-    AllocationError,
-    HEADER_SIZE,
-    PAGE_SIZE,
-    alignToPage,
-    alloc,
-    allocZeroed,
-    dealloc,
-    realloc
+	AllocationError,
+	HEADER_SIZE,
+	PAGE_SIZE,
+	alignToPage,
+	alloc,
+	allocZeroed,
+	dealloc,
+	realloc
 }
