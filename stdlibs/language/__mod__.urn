@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all language primitive types and core interfaces for convenient access.
+# Language package uranite.language
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,6 +23,7 @@ package uranite.language
 
 from uranite.language.boolean import Boolean
 from uranite.language.byte import Byte
+from uranite.language.callable import Callable
 from uranite.language.char import Char
 from uranite.language.double import Double
 from uranite.language.f32 import F32
@@ -35,6 +37,7 @@ from uranite.language.int import Int
 from uranite.language.integer import Integer
 from uranite.language.long import Long
 from uranite.language.none import NoneType
+from uranite.language.object import Object
 from uranite.language.string import String
 from uranite.language.u16 import U16
 from uranite.language.u32 import U32
@@ -42,30 +45,30 @@ from uranite.language.u64 import U64
 from uranite.language.u8 import U8
 from uranite.language.uint import UInt
 from uranite.language.void import Void
-from uranite.operators.stringable import Stringable
 
 export {
-    Boolean,
-    Byte,
-    Char,
-    Double,
-    F32,
-    F64,
-    Float,
-    I16,
-    I32,
-    I64,
-    I8,
-    Int,
-    Integer,
-    Long,
-    NoneType,
-    String,
-    Stringable,
-    U16,
-    U32,
-    U64,
-    U8,
-    UInt,
-    Void
+	Boolean,
+	Byte,
+	Callable,
+	Char,
+	Double,
+	F32,
+	F64,
+	Float,
+	I16,
+	I32,
+	I64,
+	I8,
+	Int,
+	Integer,
+	Long,
+	NoneType,
+	Object,
+	String,
+	U16,
+	U32,
+	U64,
+	U8,
+	UInt,
+	Void
 }
