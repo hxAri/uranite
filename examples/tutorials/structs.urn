@@ -2,11 +2,11 @@
 # 
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-07-29 17:29
-# @github https://github.com/uranite-lang/uranite/blob/prod/examples/
+# @update 2026-12-05 12:09
+# @github https://github.com/uranite-lang/uranite/blob/prod/examples/tutorials/structs.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 # 
 # Structs: value types with fields, constructors, and methods using self.
 # 
