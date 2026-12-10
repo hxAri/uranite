@@ -1,0 +1,180 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-05 00:00
+# @update 2026-12-09 18:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/testing/reporter.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Test reporter interface and built-in implementations (TreeReporter,
+# CompactReporter). JsonReporter is deferred (no JSON library yet).
+#
+
+package uranite.testing.reporter
+
+from uranite.io.console import putsln
+from uranite.string.builder import StringBuilder
+from uranite.testing.result import TestResult, TestStatus
+
+public interface TestReporter:
+
+	"""
+	Contract for test result reporters. The runner calls these hooks in
+	order; reporters are free to buffer, stream, or format.
+	"""
+
+	public function onRunStart( self, String targetTriple, I64 workerCount, I64 seed, String version ) -> Void:
+
+		"""Called before any suite runs."""
+
+	public function onSuiteStart( self, String suiteName ) -> Void:
+
+		"""Called before a suite's tests run."""
+
+	public function onTestEnd( self, TestResult result ) -> Void:
+
+		"""Called after each test completes."""
+
+	public function onRunEnd( self, I64 totalTests, I64 passed, I64 failed, I64 skipped, I64 totalDurationNs ) -> Void:
+
+		"""Called after all suites complete."""
+
+public class TreeReporter implements TestReporter:
+
+	"""
+	Rich interactive TTY reporter (default).
+	"""
+
+	public function TreeReporter( self ) -> Void:
+
+		"""Create a tree reporter."""
+
+	public function onRunStart( self, String targetTriple, I64 workerCount, I64 seed, String version ) -> Void:
+
+		"""Print the run header box."""
+
+		putsln( "╭────────────────────────────────────────────────────────────────────────────────╮" )
+		StringBuilder line1 = new StringBuilder()
+		line1.append( "│   URANITE TEST RUNNER v" )
+		line1.append( version )
+		line1.append( "                                                   │" )
+		putsln( line1.toString() )
+		StringBuilder line2 = new StringBuilder()
+		line2.append( "│   Target: " )
+		line2.append( targetTriple )
+		line2.append( "  •  Workers: " )
+		line2.appendI64( workerCount )
+		line2.append( "  •  Seed: 0x" )
+		line2.appendI64( seed )
+		line2.append( " │" )
+		putsln( line2.toString() )
+		putsln( "╰────────────────────────────────────────────────────────────────────────────────╯" )
+
+	public function onSuiteStart( self, String suiteName ) -> Void:
+
+		"""Print suite header."""
+
+		putsln( "" )
+		putsln( suiteName )
+
+	public function onTestEnd( self, TestResult result ) -> Void:
+
+		"""Print one test line."""
+
+		StringBuilder line = new StringBuilder()
+		if result.isPassed():
+			line.append( "     ✓ " )
+		elif result.isFailed():
+			line.append( "     ✕ " )
+		elif result.isSkipped():
+			line.append( "     ○ " )
+		else:
+			line.append( "     ✕ " )
+		line.append( result.name )
+		line.append( "  " )
+		line.appendI64( result.durationNanos )
+		line.append( "ns" )
+		putsln( line.toString() )
+
+	public function onRunEnd( self, I64 totalTests, I64 passed, I64 failed, I64 skipped, I64 totalDurationNs ) -> Void:
+
+		"""Print final summary."""
+
+		putsln( "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━" )
+		StringBuilder s1 = new StringBuilder()
+		s1.append( "Tests     : " )
+		s1.appendI64( failed )
+		s1.append( " failed, " )
+		s1.appendI64( skipped )
+		s1.append( " skipped, " )
+		s1.appendI64( passed )
+		s1.append( " passed, " )
+		s1.appendI64( totalTests )
+		s1.append( " total" )
+		putsln( s1.toString() )
+		StringBuilder s2 = new StringBuilder()
+		s2.append( "Time      : " )
+		s2.appendI64( totalDurationNs )
+		s2.append( "ns" )
+		putsln( s2.toString() )
+
+public class CompactReporter implements TestReporter:
+
+	"""
+	Minimal one-line-per-test reporter for CI.
+	"""
+
+	public function CompactReporter( self ) -> Void:
+
+		"""Create a compact reporter."""
+
+	public function onRunStart( self, String targetTriple, I64 workerCount, I64 seed, String version ) -> Void:
+
+		"""No-op header."""
+
+	public function onSuiteStart( self, String suiteName ) -> Void:
+
+		"""No-op."""
+
+	public function onTestEnd( self, TestResult result ) -> Void:
+
+		"""Print one compact line."""
+
+		StringBuilder line = new StringBuilder()
+		if result.isPassed():
+			line.append( "PASS " )
+		elif result.isFailed():
+			line.append( "FAIL " )
+		elif result.isSkipped():
+			line.append( "SKIP " )
+		else:
+			line.append( "FAIL " )
+		line.append( result.name )
+		line.append( " (" )
+		line.appendI64( result.durationNanos )
+		line.append( "ns)" )
+		putsln( line.toString() )
+
+	public function onRunEnd( self, I64 totalTests, I64 passed, I64 failed, I64 skipped, I64 totalDurationNs ) -> Void:
+
+		"""Print final summary."""
+
+		StringBuilder s = new StringBuilder()
+		s.append( "Tests: " )
+		s.appendI64( totalTests )
+		s.append( " total, " )
+		s.appendI64( passed )
+		s.append( " passed, " )
+		s.appendI64( failed )
+		s.append( " failed, " )
+		s.appendI64( skipped )
+		s.append( " skipped" )
+		putsln( s.toString() )
+
+export {
+    CompactReporter,
+    TestReporter,
+    TreeReporter
+}
