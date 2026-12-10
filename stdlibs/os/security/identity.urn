@@ -1,0 +1,135 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/security/identity.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Process identity and privilege metadata.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.security.identity
+
+from uranite.os.security.capability import Capability
+
+public class ProcessIdentity:
+
+	"""
+	Kernel process identity.
+
+	Tracks real and effective user/group identifiers and an authentication
+	token used for identity verification.
+	"""
+
+	protect I64 uid
+	protect I64 gid
+	protect I64 token
+	protect I64 effectiveUid
+	protect I64 effectiveGid
+
+	public function ProcessIdentity( self, I64 userId, I64 groupId, I64 authToken ) -> Void:
+
+		"""Create a process identity."""
+
+		self.uid = userId
+		self.gid = groupId
+		self.token = authToken
+		self.effectiveUid = userId
+		self.effectiveGid = groupId
+
+	public function getUid( self ) -> I64:
+
+		"""Return the real user identifier."""
+
+		return self.uid
+
+	public function getGid( self ) -> I64:
+
+		"""Return the real group identifier."""
+
+		return self.gid
+
+	public function getToken( self ) -> I64:
+
+		"""Return the authentication token."""
+
+		return self.token
+
+	public function getEffectiveUid( self ) -> I64:
+
+		"""Return the effective user identifier."""
+
+		return self.effectiveUid
+
+	public function getEffectiveGid( self ) -> I64:
+
+		"""Return the effective group identifier."""
+
+		return self.effectiveGid
+
+	public function setEffectiveUid( self, I64 euid ) -> Void:
+
+		"""Set the effective user identifier."""
+
+		self.effectiveUid = euid
+
+	public function setEffectiveGid( self, I64 egid ) -> Void:
+
+		"""Set the effective group identifier."""
+
+		self.effectiveGid = egid
+
+	public function isRoot( self ) -> Boolean:
+
+		"""Check whether the effective identity is root."""
+
+		return self.effectiveUid == 0
+
+	public function matches( self, I64 otherUid, I64 otherGid ) -> Boolean:
+
+		"""Check whether effective UID/GID match the given pair."""
+
+		return self.effectiveUid == otherUid and self.effectiveGid == otherGid
+
+	public function inGroup( self, I64 groupId ) -> Boolean:
+
+		"""Check whether the effective group matches `groupId`."""
+
+		return self.effectiveGid == groupId
+
+	public function verifyToken( self, I64 expectedToken ) -> Boolean:
+
+		"""Verify the authentication token."""
+
+		return self.token == expectedToken
+
+public const I64 ROOT_UID = 0
+"""Well-known root user identifier."""
+
+public const I64 ROOT_GID = 0
+"""Well-known root group identifier."""
+
+public const I64 NOBODY_UID = 65534
+"""Well-known unprivileged nobody user identifier."""
+
+public const I64 NOBODY_GID = 65534
+"""Well-known unprivileged nobody group identifier."""
+
+export {
+	NOBODY_GID,
+	NOBODY_UID,
+	ProcessIdentity,
+	ROOT_GID,
+	ROOT_UID
+}
