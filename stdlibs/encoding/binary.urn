@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/encoding/binary.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Big-endian binary serialization and deserialization for network protocol
 # wire formats. Provides read and write functions for 8/16/32/64-bit integers
@@ -23,7 +24,10 @@
 
 package uranite.encoding.binary
 
-from uranite.io.syscall import readByteAt, writeByteAt
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    writeByteAt
+}
 
 public function readI8( I64 bufferAddress, I64 offset ) -> I64:
 
