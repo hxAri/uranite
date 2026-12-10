@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-07-11 00:00
-# @update 2026-07-11 00:00
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/arch/registers.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Cross-platform CPU register context for kernel task management. Uses
 # x86-64 register naming (rax, rbx, ..., rip, rsp) as the canonical
