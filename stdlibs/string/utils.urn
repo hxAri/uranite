@@ -1,0 +1,453 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/string/utils.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Common string utility functions.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.string.utils
+
+from uranite.collection.array-list import ArrayList
+from uranite.string.builder import StringBuilder
+
+public function isEmpty( String value ) -> Boolean:
+
+	"""
+	Check whether a string is empty.
+
+	Parameters:
+		value (String):
+			String to check.
+
+	Returns:
+		Boolean:
+			True when the string length is zero.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value.length() == 0
+
+public function isBlank( String value ) -> Boolean:
+
+	"""
+	Check whether a string is empty or contains only whitespace.
+
+	Parameters:
+		value (String):
+			String to check.
+
+	Returns:
+		Boolean:
+			True when the string has no non-whitespace characters.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 index = 0
+	while index < value.length():
+		String ch = value.substring( index, index + 1 )
+		if ch != " " and ch != "\t" and ch != "\n" and ch != "\r":
+			return False
+		index = index + 1
+	return True
+
+public function trimStart( String value ) -> String:
+
+	"""
+	Remove leading whitespace.
+
+	Parameters:
+		value (String):
+			Input string.
+
+	Returns:
+		String:
+			String without leading whitespace.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	I64 index = 0
+	while index < value.length():
+		String ch = value.substring( index, index + 1 )
+		if ch != " " and ch != "\t" and ch != "\n" and ch != "\r":
+			return value.substring( index, value.length() )
+		index = index + 1
+	return ""
+
+public function trimEnd( String value ) -> String:
+
+	"""
+	Remove trailing whitespace.
+
+	Parameters:
+		value (String):
+			Input string.
+
+	Returns:
+		String:
+			String without trailing whitespace.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	I64 index = value.length() - 1
+	while index >= 0:
+		String ch = value.substring( index, index + 1 )
+		if ch != " " and ch != "\t" and ch != "\n" and ch != "\r":
+			return value.substring( 0, index + 1 )
+		index = index - 1
+	return ""
+
+public function trim( String value ) -> String:
+
+	"""
+	Remove leading and trailing whitespace.
+
+	Parameters:
+		value (String):
+			Input string.
+
+	Returns:
+		String:
+			Trimmed string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return trimEnd( trimStart( value ) )
+
+public function contains( String value, String needle ) -> Boolean:
+
+	"""
+	Check whether a string contains a substring.
+
+	Parameters:
+		value (String):
+			String to search.
+		needle (String):
+			Substring to find.
+
+	Returns:
+		Boolean:
+			True when needle is found.
+
+	Complexity:
+		Time: O(n*m)
+		Space: O(1)
+	"""
+
+	return indexOf( value, needle ) >= 0
+
+public function indexOf( String value, String needle ) -> I64:
+
+	"""
+	Find the first index of a substring.
+
+	Parameters:
+		value (String):
+			String to search.
+		needle (String):
+			Substring to find.
+
+	Returns:
+		I64:
+			Index of first occurrence, or -1 when not found.
+
+	Complexity:
+		Time: O(n*m)
+		Space: O(1)
+	"""
+
+	I64 valueLength = value.length()
+	I64 needleLength = needle.length()
+	if needleLength == 0:
+		return 0
+	if needleLength > valueLength:
+		return -1
+	I64 index = 0
+	while index <= valueLength - needleLength:
+		if value.substring( index, index + needleLength ) == needle:
+			return index
+		index = index + 1
+	return -1
+
+public function startsWith( String value, String prefix ) -> Boolean:
+
+	"""
+	Check whether a string starts with a prefix.
+
+	Parameters:
+		value (String):
+			Input string.
+		prefix (String):
+			Prefix to test.
+
+	Returns:
+		Boolean:
+			True when value starts with prefix.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	if prefix.length() > value.length():
+		return False
+	return value.substring( 0, prefix.length() ) == prefix
+
+public function endsWith( String value, String suffix ) -> Boolean:
+
+	"""
+	Check whether a string ends with a suffix.
+
+	Parameters:
+		value (String):
+			Input string.
+		suffix (String):
+			Suffix to test.
+
+	Returns:
+		Boolean:
+			True when value ends with suffix.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 valueLength = value.length()
+	I64 suffixLength = suffix.length()
+	if suffixLength > valueLength:
+		return False
+	return value.substring( valueLength - suffixLength, valueLength ) == suffix
+
+public function repeat( String value, I64 count ) -> String:
+
+	"""
+	Repeat a string a given number of times.
+
+	Parameters:
+		value (String):
+			String to repeat.
+		count (I64):
+			Number of repetitions.
+
+	Returns:
+		String:
+			Repeated string, or empty string when count <= 0.
+
+	Complexity:
+		Time: O(n*count)
+		Space: O(n*count)
+	"""
+
+	if count <= 0:
+		return ""
+	StringBuilder builder = new StringBuilder()
+	I64 index = 0
+	while index < count:
+		builder.append( value )
+		index = index + 1
+	return builder.toString()
+
+public function padLeft( String value, I64 totalLength, String padChar ) -> String:
+
+	"""
+	Pad a string on the left to a target length.
+
+	Parameters:
+		value (String):
+			Input string.
+		totalLength (I64):
+			Desired minimum length.
+		padChar (String):
+			Padding character/string.
+
+	Returns:
+		String:
+			Padded string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	if value.length() >= totalLength:
+		return value
+	I64 needed = totalLength - value.length()
+	return repeat( padChar, needed ) + value
+
+public function padRight( String value, I64 totalLength, String padChar ) -> String:
+
+	"""
+	Pad a string on the right to a target length.
+
+	Parameters:
+		value (String):
+			Input string.
+		totalLength (I64):
+			Desired minimum length.
+		padChar (String):
+			Padding character/string.
+
+	Returns:
+		String:
+			Padded string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	if value.length() >= totalLength:
+		return value
+	I64 needed = totalLength - value.length()
+	return value + repeat( padChar, needed )
+
+public function split( String value, String delimiter ) -> ArrayList<String>:
+
+	"""
+	Split a string by a delimiter.
+
+	Parameters:
+		value (String):
+			Input string.
+		delimiter (String):
+			Delimiter to split on.
+
+	Returns:
+		ArrayList<String>:
+			List of split parts.
+
+	Complexity:
+		Time: O(n*m)
+		Space: O(n)
+	"""
+
+	ArrayList<String> parts = new ArrayList<String>()
+	I64 delimiterLength = delimiter.length()
+	if delimiterLength == 0:
+		parts.add( value )
+		return parts
+	I64 start = 0
+	I64 index = 0
+	I64 valueLength = value.length()
+	while index <= valueLength - delimiterLength:
+		if value.substring( index, index + delimiterLength ) == delimiter:
+			parts.add( value.substring( start, index ) )
+			start = index + delimiterLength
+			index = start
+		else:
+			index = index + 1
+	parts.add( value.substring( start, valueLength ) )
+	return parts
+
+public function join( ArrayList<String> parts, String delimiter ) -> String:
+
+	"""
+	Join string parts with a delimiter.
+
+	Parameters:
+		parts (ArrayList<String>):
+			Parts to join.
+		delimiter (String):
+			Delimiter inserted between parts.
+
+	Returns:
+		String:
+			Joined string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	StringBuilder builder = new StringBuilder()
+	I64 index = 0
+	while index < parts.size():
+		if index > 0:
+			builder.append( delimiter )
+		builder.append( parts.get( index ) )
+		index = index + 1
+	return builder.toString()
+
+public function replace( String value, String target, String replacement ) -> String:
+
+	"""
+	Replace all occurrences of a substring.
+
+	Parameters:
+		value (String):
+			Input string.
+		target (String):
+			Substring to replace.
+		replacement (String):
+			Replacement string.
+
+	Returns:
+		String:
+			String with replacements applied.
+
+	Complexity:
+		Time: O(n*m)
+		Space: O(n)
+	"""
+
+	I64 targetLength = target.length()
+	if targetLength == 0:
+		return value
+	StringBuilder builder = new StringBuilder()
+	I64 index = 0
+	I64 valueLength = value.length()
+	while index < valueLength:
+		if index <= valueLength - targetLength and value.substring( index, index + targetLength ) == target:
+			builder.append( replacement )
+			index = index + targetLength
+		else:
+			builder.append( value.substring( index, index + 1 ) )
+			index = index + 1
+	return builder.toString()
+
+export {
+	contains,
+	endsWith,
+	indexOf,
+	isBlank,
+	isEmpty,
+	join,
+	padLeft,
+	padRight,
+	repeat,
+	replace,
+	split,
+	startsWith,
+	trim,
+	trimEnd,
+	trimStart
+}
