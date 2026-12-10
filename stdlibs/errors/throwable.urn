@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/throwable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Throwable interface, the root type for all error and exception types used with raise.
+# Defines the Throwable contract, the root interface for all raiseable types.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,120 +21,201 @@
 
 package uranite.errors.throwable
 
-from uranite.memory.droper import Droper
 from uranite.errors.traceback import Traceback
+from uranite.memory.droper import Droper
+
+public function formatThrowable( ?Throwable throwable, String prefix ) -> String:
+
+	"""
+	Format a throwable together with its cause chain and captured traceback.
+
+	Parameters:
+		throwable (?Throwable):
+			Throwable to format, or None.
+		prefix (String):
+			Throwable kind prefix, such as Error or Exception.
+
+	Returns:
+		String:
+			The formatted throwable chain, root cause first.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	if throwable == None:
+		return ""
+	String rendered = ""
+	?Throwable cause = throwable.getPrevious()
+	if cause != None:
+		rendered = formatThrowable( cause, prefix )
+		rendered = rendered + "\n\nThe above exception was the direct cause of the following exception:\n\n"
+	rendered = rendered + prefix + ": " + throwable.getCode() + ": " + throwable.getMessage()
+	?Traceback traceback = throwable.getTraceback()
+	if traceback != None:
+		rendered = rendered + "\n" + traceback.toString()
+	return rendered
+
+
+public function formatter( String prefix, Int code, String filename, Int lineno, String message ) -> String:
+
+	"""
+	Format a throwable into a standard diagnostic string.
+
+	Parameters:
+		prefix (String):
+			Throwable kind prefix, such as Error or Exception.
+		code (Int):
+			Numeric throwable code.
+		filename (String):
+			Source file associated with the throwable.
+		lineno (Int):
+			Source line number associated with the throwable.
+		message (String):
+			Human-readable throwable message.
+
+	Returns:
+		String:
+			The formatted diagnostic string.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	String formatted = "\x1b[1;38;5;244m"
+	formatted = formatted + filename
+	formatted = formatted + " on line "
+	formatted = formatted + lineno
+	formatted = formatted + ":\x1b[0m\x1b[1;38;5;240m\n"
+	formatted = formatted + "  ["
+	formatted = formatted + prefix
+	formatted = formatted + "\x1b[1;38;5;240m]: "
+	formatted = formatted + code
+	formatted = formatted + ":\x1b[0m\x1b[1;38;5;69m "
+	formatted = formatted + message
+	formatted = formatted + "\x1b[0m\x1b[1;38;5;240m\n"
+	formatted = formatted + "    "
+	formatted = formatted + prefix
+	formatted = formatted + ": "
+	formatted = formatted + message
+	formatted = formatted + " in "
+	formatted = formatted + filename
+	formatted = formatted + " on line "
+	formatted = formatted + lineno
+	return formatted + "\x1b[0m"
+
 
 public interface Throwable extends Droper:
-    
-    """
-    Root interface for all error and exception types in Uranite.
-    
-    Any type that can be used with the raise statement must implement this
-    interface. It defines the common contract for accessing error metadata
-    including the error code, source location, message, and optional chained
-    cause. Implementing types also inherit the Droper contract so that heap
-    resources captured alongside a raised throwable are released when the
-    owning reference leaves scope.
-    """
-    
-    public function drop( self ) -> Void:
-        
-        """
-        Release all heap resources captured alongside this throwable, such as
-        the traceback recorded at raise time. Called automatically when the
-        owning reference leaves scope; calling it manually more than once
-        releases shared resources twice.
-        """
-    
-    public function getCode( self ) -> I64:
-        
-        """
-        Return the numeric error code associated with this throwable.
-        
-        Returns:
-            I64:
-                The error code identifying the type of problem.
-        """
-    
-    public function getFile( self ) -> String:
-        
-        """
-        Return the source file path where this throwable originated.
-        
-        Returns:
-            String:
-                The file path of the source that raised this throwable.
-        """
-    
-    public function getLine( self ) -> I64:
-        
-        """
-        Return the source line number where this throwable originated.
-        
-        Returns:
-            I64:
-                The line number in the source file.
-        """
-    
-    public function getMessage( self ) -> String:
-        
-        """
-        Return the human-readable error message describing the problem.
-        
-        Returns:
-            String:
-                A descriptive message explaining the error or exception.
-        """
-    
-    public function getPrevious( self ) -> ?Throwable:
-        
-        """
-        Return the chained cause of this throwable, or None if this is the root cause.
-        
-        Returns:
-            ?Throwable:
-                The previous throwable that caused this one, or None.
-        """
-    
-    public function getTraceback( self ) -> ?Traceback;
-    
-    public function toString( self ) -> String:
-        
-        """
-        Return a string representation of this throwable.
-        
-        Returns:
-            String:
-                A human-readable string representation, typically the error message.
-        """
 
-public function formatter( ?Throwable throwable ) -> String:
-    
-    """
-    Format a borrowed optional throwable and every older cause.
-    
-    Parameters:
-        throwable (Throwable):
-            The borrowed newest throwable in the remaining chain, or None.
-    
-    Returns:
-        String:
-            The newly allocated root-to-newest rendering, or an empty string for None.
-    
-    Complexity:
-        Time: O(n * s), where n is the remaining chain length and s is its rendered size.
-        Space: O(s + n) for the rendered strings and recursive call stack.
-    """
-    
-    if throwable is None:
-        return ""
-    String rendered = formatter( throwable.getPrevious() )
-    if rendered != "":
-        rendered+= "\n\nThe above exception was the direct cause of the following exception:\n\n"
-    rendered+= "Traceback (most recent call last):"
-    ?Traceback capturedTraceback = throwable.getTraceback()
-    if capturedTraceback is not None:
-        Traceback traceback = capturedTraceback as Traceback
-        rendered+= traceback.toString().replace( "\x0a", "\x0a\x20\x20" )
-    rendered+= "\n{}: {}: {}".format( throwable.__qualified__, throwable.getCode(), throwable.getMessage() )
-    return rendered
+	"""
+	Root contract for all raiseable error and exception types.
+
+	Throwable defines the common diagnostic surface used by the language
+	runtime and error-handling code.
+	"""
+
+	public function getCode( self ) -> Int:
+
+		"""
+		Return the numeric throwable code.
+
+		Returns:
+			Int:
+				The throwable code.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function getFile( self ) -> String:
+
+		"""
+		Return the source file associated with this throwable.
+
+		Returns:
+			String:
+				The source filename.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function getLine( self ) -> Int:
+
+		"""
+		Return the source line associated with this throwable.
+
+		Returns:
+			Int:
+				The source line number.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function getMessage( self ) -> String:
+
+		"""
+		Return the human-readable throwable message.
+
+		Returns:
+			String:
+				The throwable message.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function getPrevious( self ) -> ?Throwable:
+
+		"""
+		Return the chained cause of this throwable, if any.
+
+		Returns:
+			?Throwable:
+				The previous throwable, or None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function getTraceback( self ) -> ?Traceback:
+
+		"""
+		Return the captured traceback, if available.
+
+		Returns:
+			?Traceback:
+				The traceback, or None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function toString( self ) -> String:
+
+		"""
+		Return a formatted diagnostic representation.
+
+		Returns:
+			String:
+				The formatted throwable string.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+export {
+	Throwable,
+	formatter,
+	formatThrowable
+}
