@@ -1,16 +1,14 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @update 2026-12-05 11:43
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/requests/requests.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# High-level HTTP requests API. Provides get(), post(), put(), delete(),
-# patch() that accept URL strings (e.g., "http://127.0.0.1:8080/api").
-# Also retains the raw IP-based request() for power users and backwards
-# compatibility. All functions return Response objects.
+# High-level HTTP request helpers built on top of uranite.os.net.http.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -23,322 +21,136 @@
 
 package uranite.requests.requests
 
-from uranite.net.http.client import sendRequest
-from uranite.net.http.request import HttpRequest
-from uranite.net.http.response import HttpResponse
-from uranite.requests.errors import RequestConnectionError, RequestError
-from uranite.requests.headers import Headers, parseHeaders
-from uranite.requests.response import Response
-from uranite.requests.url import ParsedURL, parseURL
-
-public function request( String method, String host, I64 port, String path, String body, String contentType ) -> Response:
-
-    """
-    Send an HTTP request to the specified host and port.
-
-    Parameters:
-        method (String):
-            The HTTP method (e.g., "GET", "POST").
-        host (String):
-            IPv4 address as dotted-decimal string (e.g., "127.0.0.1").
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path (e.g., "/api/users").
-        body (String):
-            The request body content, or empty string for no body.
-        contentType (String):
-            The Content-Type header value, or empty string to omit.
-
-    Returns:
-        Response:
-            A Response object containing the status code, body, and headers.
-
-    Complexity:
-        Time: O(n) where n is request + response size
-        Space: O(n)
-    """
-
-    HttpRequest httpRequest = new HttpRequest( method, path )
-    if body != "":
-        httpRequest.setBody( body )
-    if contentType != "":
-        httpRequest.setContentType( contentType )
-    HttpResponse httpResponse = sendRequest( host, port, httpRequest )
-    return new Response( httpResponse.statusCode, httpResponse.body, httpResponse.rawHeaders )
-
-public function request( String method, String url, String body, String contentType ) -> Response:
-
-    """
-    Send an HTTP request using a URL string.
-
-    Parses the URL into host, port, and path components, then delegates
-    to the host-based request function.
-
-    Parameters:
-        method (String):
-            The HTTP method (e.g., "GET", "POST").
-        url (String):
-            The full URL (e.g., "http://127.0.0.1:8080/api/users").
-        body (String):
-            The request body content, or empty string for no body.
-        contentType (String):
-            The Content-Type header value, or empty string to omit.
-
-    Returns:
-        Response:
-            A Response object containing the status code, body, and headers.
-
-    Complexity:
-        Time: O(n) where n is URL + request + response size
-        Space: O(n)
-    """
-
-    ParsedURL parsed = parseURL( url )
-    return request( method, parsed.host, parsed.port, parsed.path, body, contentType )
-
-public function get( String url ) -> Response:
-
-    """
-    Send an HTTP GET request to the given URL.
-
-    Parameters:
-        url (String):
-            The full URL (e.g., "http://127.0.0.1:8080/api/users").
-
-    Returns:
-        Response:
-            The server's response.
-    """
-
-    return request( "GET", url, "", "" )
-
-protect function get( String host, I64 port, String path ) -> Response:
-
-    """
-    Send an HTTP GET request using host and port directly.
-
-    Parameters:
-        host (String):
-            IPv4 address as dotted-decimal string.
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path.
+from uranite.convert.convert import intToString
+from uranite.os.net.http.client import sendRequest
+from uranite.os.net.http.request import HttpRequest
+from uranite.os.net.http.response import HttpResponse
+from uranite.os.net.http.url import Url, parseUrl
+from uranite.requests.errors import InvalidUrlError
+from uranite.string.utils import startsWith
+
+public function performRequest( String method, String url, String body ) -> HttpResponse:
+
+	"""
+	Send an HTTP request to the given absolute URL.
+	"""
+
+	Url parsed = parseUrl( url )
+	if parsed.host == "":
+		raise new InvalidUrlError( "invalid url: " + url )
+	I64 port = parsed.port
+	if port == 0:
+		if parsed.scheme == "https":
+			port = 443
+		else:
+			port = 80
+	String address = parsed.host + ":" + intToString( port )
+	String path = parsed.path
+	if path == "":
+		path = "/"
+	if parsed.query != "":
+		path = path + "?" + parsed.query
+	HttpRequest req = new HttpRequest( method, path )
+	return sendRequest( address, req )
 
-    Returns:
-        Response:
-            The server's response.
-    """
+public function request( String method, String url, String body ) -> HttpResponse:
 
-    return request( "GET", host, port, path, "", "" )
+	"""
+	Send an HTTP request to the given absolute URL.
+	"""
 
-public function post( String url, String body ) -> Response:
+	return performRequest( method, url, body )
 
-    """
-    Send an HTTP POST request with a JSON body.
+	"""
+	Send an HTTP request to the given absolute URL.
 
-    Parameters:
-        url (String):
-            The full URL.
-        body (String):
-            The JSON-encoded request body.
+	Parameters:
+		method (String):
+			HTTP method name.
+		url (String):
+			Absolute URL including scheme and host.
+		body (String):
+			Request body.
 
-    Returns:
-        Response:
-            The server's response.
-    """
+	Returns:
+		HttpResponse:
+			Parsed HTTP response.
 
-    return request( "POST", url, body, "application/json" )
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
 
-protect function post( String host, I64 port, String path, String body ) -> Response:
+	Url parsed = parseUrl( url )
+	if parsed.host == "":
+		raise new InvalidUrlError( "invalid url: " + url )
+	I64 port = parsed.port
+	if port == 0:
+		if parsed.scheme == "https":
+			port = 443
+		else:
+			port = 80
+	String address = parsed.host + ":" + intToString( port )
+	String path = parsed.path
+	if path == "":
+		path = "/"
+	if parsed.query != "":
+		path = path + "?" + parsed.query
+	HttpRequest req = new HttpRequest( method, path )
+	return sendRequest( address, req )
 
-    """
-    Send an HTTP POST request with a JSON body using host and port directly.
+public function get( String url ) -> HttpResponse:
 
-    Parameters:
-        host (String):
-            IPv4 address as dotted-decimal string.
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path.
-        body (String):
-            The JSON-encoded request body.
+	"""
+	Send an HTTP GET request to the given absolute URL.
 
-    Returns:
-        Response:
-            The server's response.
-    """
+	Parameters:
+		url (String):
+			Absolute URL.
 
-    return request( "POST", host, port, path, body, "application/json" )
+	Returns:
+		HttpResponse:
+			Parsed HTTP response.
 
-public function put( String url, String body ) -> Response:
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
 
-    """
-    Send an HTTP PUT request with a JSON body.
+	return request( "GET", url, "" )
 
-    Parameters:
-        url (String):
-            The full URL.
-        body (String):
-            The JSON-encoded request body.
+public function post( String url, String body ) -> HttpResponse:
 
-    Returns:
-        Response:
-            The server's response.
-    """
+	"""Send an HTTP POST request."""
 
-    return request( "PUT", url, body, "application/json" )
+	return request( "POST", url, body )
 
-protect function put( String host, I64 port, String path, String body ) -> Response:
+public function put( String url, String body ) -> HttpResponse:
 
-    """
-    Send an HTTP PUT request with a JSON body using host and port directly.
+	"""Send an HTTP PUT request."""
 
-    Parameters:
-        host (String):
-            IPv4 address as dotted-decimal string.
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path.
-        body (String):
-            The JSON-encoded request body.
+	return request( "PUT", url, body )
 
-    Returns:
-        Response:
-            The server's response.
-    """
+public function del( String url ) -> HttpResponse:
 
-    return request( "PUT", host, port, path, body, "application/json" )
+	"""Send an HTTP DELETE request."""
 
-public function del( String url ) -> Response:
+	return request( "DELETE", url, "" )
 
-    """
-    Send an HTTP DELETE request.
+public function head( String url ) -> HttpResponse:
 
-    Parameters:
-        url (String):
-            The full URL.
+	"""Send an HTTP HEAD request."""
 
-    Returns:
-        Response:
-            The server's response.
-    """
+	return request( "HEAD", url, "" )
 
-    return request( "DELETE", url, "", "" )
+public function options( String url ) -> HttpResponse:
 
-protect function del( String host, I64 port, String path ) -> Response:
+	"""Send an HTTP OPTIONS request."""
 
-    """
-    Send an HTTP DELETE request using host and port directly.
+	return request( "OPTIONS", url, "" )
 
-    Parameters:
-        host (String):
-            IPv4 address as dotted-decimal string.
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path.
-
-    Returns:
-        Response:
-            The server's response.
-    """
-
-    return request( "DELETE", host, port, path, "", "" )
-
-public function patch( String url, String body ) -> Response:
-
-    """
-    Send an HTTP PATCH request with a JSON body.
-
-    Parameters:
-        url (String):
-            The full URL.
-        body (String):
-            The JSON-encoded request body.
-
-    Returns:
-        Response:
-            The server's response.
-    """
-
-    return request( "PATCH", url, body, "application/json" )
-
-protect function patch( String host, I64 port, String path, String body ) -> Response:
-
-    """
-    Send an HTTP PATCH request with a JSON body using host and port directly.
-
-    Parameters:
-        host (String):
-            IPv4 address as dotted-decimal string.
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path.
-        body (String):
-            The JSON-encoded request body.
-
-    Returns:
-        Response:
-            The server's response.
-    """
-
-    return request( "PATCH", host, port, path, body, "application/json" )
-
-public function postForm( String url, String body ) -> Response:
-
-    """
-    Send an HTTP POST with URL-encoded form data.
-
-    Parameters:
-        url (String):
-            The full URL.
-        body (String):
-            The URL-encoded form data.
-
-    Returns:
-        Response:
-            The server's response.
-    """
-
-    return request( "POST", url, body, "application/x-www-form-urlencoded" )
-
-protect function postForm( String host, I64 port, String path, String body ) -> Response:
-
-    """
-    Send an HTTP POST with URL-encoded form data using host and port directly.
-
-    Parameters:
-        host (String):
-            IPv4 address as dotted-decimal string.
-        port (I64):
-            The target server port number.
-        path (String):
-            The request URI path.
-        body (String):
-            The URL-encoded form data.
-
-    Returns:
-        Response:
-            The server's response.
-
-    Complexity:
-        Time: O(n) where n is request + response size
-        Space: O(n)
-    """
-
-    return request( "POST", host, port, path, body, "application/x-www-form-urlencoded" )
-
-export {
-    del,
-    get,
-    patch,
-    post,
-    postForm,
-    put,
-    request
-}
+public function patch( String url, String body ) -> HttpResponse:
+
+	"""Send an HTTP PATCH request."""
+
+	return request( "PATCH", url, body )
