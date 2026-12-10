@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-11 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/crypto/cipher.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # AES block cipher with 128-bit and 256-bit key support, wrapping the
 # kernel AES context with a high-level encrypt/decrypt interface.
@@ -21,7 +22,11 @@
 
 package uranite.crypto.cipher
 
-from uranite.io.syscall import readByteAt, stringLen, stringToPtr
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    stringToPtr
+}
 from uranite.os.crypto.aes import AES_128, AES_256, AES_BLOCK_SIZE, AesContext
 
 public class AesCipher:
@@ -159,9 +164,5 @@ public class AesCipher:
         self.context.destroy()
 
 export {
-    AES_128,
-    AES_256,
-    AES_BLOCK_SIZE,
-    AesCipher,
-    AesContext
+	AesCipher
 }
