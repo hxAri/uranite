@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/compression/gzip.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Gzip compression and decompression per RFC 1952 (gzip) and RFC 1951
 # (DEFLATE). Implements:
@@ -29,7 +30,10 @@ package uranite.compression.gzip
 
 from uranite.encoding.binary import copyBytes
 from uranite.encoding.crc32 import crc32
-from uranite.io.syscall import readByteAt, writeByteAt
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc, dealloc
 
 const I64 GZIP_MAGIC_1 = 31
