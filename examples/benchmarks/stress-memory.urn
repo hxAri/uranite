@@ -2,11 +2,11 @@
 #
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-07-25 03:16
+# @update 2026-12-04 00:21
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/stress-memory.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Advanced stress test for raw memory allocation primitives.
 # Performs complex fragmentation patterns, deeply nested scoped allocations,
