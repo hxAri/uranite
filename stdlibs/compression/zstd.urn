@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/compression/zstd.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Zstandard decompression and simple compression (level 1) per RFC 8478.
 # Zstd frames consist of a magic number, frame header, and data blocks.
@@ -36,7 +37,10 @@
 package uranite.compression.zstd
 
 from uranite.encoding.binary import copyBytes
-from uranite.io.syscall import readByteAt, writeByteAt
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc, dealloc
 
 const I64 ZSTD_MAGIC = 4247762216
