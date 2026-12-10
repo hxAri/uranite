@@ -1,15 +1,45 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/droper.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Defines the Droper contract for explicit resource cleanup.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
 package uranite.memory.droper
 
 public interface Droper:
 
-    """
-    Interface for types that need explicit resource cleanup.
+	"""
+	Contract for types that own resources requiring explicit release.
 
-    Implementing types must provide a drop method that releases any
-    owned resources such as memory, file descriptors, locks, or
-    hardware registers. Called manually when an object's lifetime ends.
-    """
+	Implementations should release all owned resources when `drop` is called,
+	such as memory, file descriptors, handles, or locks.
+	"""
 
-    public function drop( self ) -> Void:
-		
-	    """Release all resources owned by this object."""
+	public function drop( self ) -> Void:
+
+		"""
+		Release all resources owned by this instance.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Droper
+}
