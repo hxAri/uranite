@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-07-29 17:30
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/char.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Char class, a single Unicode character (32-bit) with character classification and case conversion.
+# Defines the Char wrapper type for single character values.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,81 +21,84 @@
 
 package uranite.language.char
 
-final class Char:
-    
-    """
-    Single Unicode character (32-bit).
-    Provides character classification methods (alphabetic, digit, whitespace) and case conversion.
-    """
-    
-    protect Char value
-    
-    public function Char( self, Char value ) -> Void:
-        
-        """ Construct a new Char wrapping the given character value. """
-        
-        self.value = value
-    
-    public function getValue( self ) -> Char:
-        
-        """ Return the underlying character value. """
-        
-        return self.value
-    
-    public function toString( self ) -> String:
-        
-        """ Return this character as a single-character String. """
-        
-        return self.value as String
-    
-    public function isAlpha( self ) -> Boolean:
-        
-        """ Return True if this character is an alphabetic letter (a-z or A-Z). """
-        
-        return ( self.value >= 'a' and self.value <= 'z' ) or ( self.value >= 'A' and self.value <= 'Z' )
-    
-    public function isDigit( self ) -> Boolean:
-        
-        """ Return True if this character is a decimal digit (0-9). """
-        
-        return self.value >= '0' and self.value <= '9'
-    
-    public function isAlphanumeric( self ) -> Boolean:
-        
-        """ Return True if this character is either alphabetic or a digit. """
-        
-        return self.isAlpha() or self.isDigit()
-    
-    public function isWhitespace( self ) -> Boolean:
-        
-        """ Return True if this character is a whitespace character (space, tab, newline, or carriage return). """
-        
-        return self.value == ' ' or self.value == '\t' or self.value == '\n' or self.value == '\r'
-    
-    public function toUpper( self ) -> Char:
-        
-        """
-        Return a new Char converted to uppercase, or the same character if not a lowercase letter.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        if self.value >= 'a' and self.value <= 'z':
-            return new Char( ( self.value as I32 - 32 ) as Char )
-        return new Char( self.value )
-    
-    public function toLower( self ) -> Char:
-        
-        """
-        Return a new Char converted to lowercase, or the same character if not an uppercase letter.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        if self.value >= 'A' and self.value <= 'Z':
-            return new Char( ( self.value as I32 + 32 ) as Char )
-        return new Char( self.value )
+public final class Char:
+
+	"""
+	Wrapper for a single character value.
+
+	Char provides basic classification and ASCII case conversion helpers.
+	"""
+
+	protect Char value
+
+	public function Char( self, Char value ) -> Void:
+
+		"""
+		Create a Char wrapper.
+
+		Parameters:
+			value (Char):
+				The underlying character value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public native function getValue( self ) -> Char:
+
+		"""Return the underlying character value."""
+
+		return self.value
+
+	public native function toString( self ) -> String:
+
+		"""Return this character as a single-character string."""
+
+		return self.value as String
+
+	public native function isAlpha( self ) -> Boolean:
+
+		"""Check whether the character is an ASCII letter."""
+
+		return ( self.value >= 'a' and self.value <= 'z' ) or ( self.value >= 'A' and self.value <= 'Z' )
+
+	public native function isDigit( self ) -> Boolean:
+
+		"""Check whether the character is an ASCII digit."""
+
+		return self.value >= '0' and self.value <= '9'
+
+	public native function isAlphanumeric( self ) -> Boolean:
+
+		"""Check whether the character is ASCII alphanumeric."""
+
+		return self.isAlpha() or self.isDigit()
+
+	public native function isWhitespace( self ) -> Boolean:
+
+		"""Check whether the character is a common whitespace character."""
+
+		return self.value == ' ' or self.value == '\t' or self.value == '\n' or self.value == '\r'
+
+	public native function toUpper( self ) -> Char:
+
+		"""Return an uppercase ASCII equivalent when applicable."""
+
+		if self.value >= 'a' and self.value <= 'z':
+			return new Char( ( self.value as I32 - 32 ) as Char )
+		return new Char( self.value )
+
+	public native function toLower( self ) -> Char:
+
+		"""Return a lowercase ASCII equivalent when applicable."""
+
+		if self.value >= 'A' and self.value <= 'Z':
+			return new Char( ( self.value as I32 + 32 ) as Char )
+		return new Char( self.value )
+
+export {
+	Char
+}
