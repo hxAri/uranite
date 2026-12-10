@@ -1,79 +1,77 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-11 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/crypto/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all cryptographic primitives: AES cipher, secure random,
-# keystore, SHA-256, SHA-512, HMAC, PBKDF2, BigInt arithmetic, and RSA.
+# Crypto package uranite.crypto
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
 package uranite.crypto
 
 from uranite.crypto.bigint import {
-    BigInt,
-    bigintAdd,
-    bigintDivMod,
-    bigintFromBytes,
-    bigintFromI64,
-    bigintModExp,
-    bigintMultiply,
-    bigintSubtract,
-    bigintToBytes
+	BigInt,
+	bigintAdd,
+	bigintDivMod,
+	bigintFromBytes,
+	bigintFromI64,
+	bigintModExp,
+	bigintMultiply,
+	bigintSubtract,
+	bigintToBytes
 }
-from uranite.crypto.cipher import {
-    AES_128,
-    AES_256,
-    AES_BLOCK_SIZE,
-    AesCipher,
-    AesContext
-}
+from uranite.crypto.cipher import AesCipher
 from uranite.crypto.hmac import hmacSha256, hmacSha512
-from uranite.crypto.keystore import KeyState, KeyStore, KeyType, SecureKeyStore
+from uranite.crypto.keystore import SecureKeyStore
 from uranite.crypto.pbkdf2 import pbkdf2HmacSha256, pbkdf2HmacSha512
-from uranite.crypto.random import Csprng, SecureRandom
+from uranite.crypto.random import DevRandom, DevUrandom, SecureRandom, randomBytes, randomHexString
 from uranite.crypto.rsa import RsaPublicKey, rsaEncryptPkcs1v15, rsaPublicKeyFromDer, rsaRawEncrypt
 from uranite.crypto.sha256 import SHA256_BLOCK_SIZE, SHA256_DIGEST_SIZE, Sha256, sha256
 from uranite.crypto.sha512 import SHA512_BLOCK_SIZE, SHA512_DIGEST_SIZE, Sha512, sha512
 
 export {
-    AES_128,
-    AES_256,
-    AES_BLOCK_SIZE,
-    AesCipher,
-    AesContext,
-    BigInt,
-    Csprng,
-    KeyState,
-    KeyStore,
-    KeyType,
-    RsaPublicKey,
-    SHA256_BLOCK_SIZE,
-    SHA256_DIGEST_SIZE,
-    SHA512_BLOCK_SIZE,
-    SHA512_DIGEST_SIZE,
-    SecureKeyStore,
-    SecureRandom,
-    Sha256,
-    Sha512,
-    bigintAdd,
-    bigintDivMod,
-    bigintFromBytes,
-    bigintFromI64,
-    bigintModExp,
-    bigintMultiply,
-    bigintSubtract,
-    bigintToBytes,
-    hmacSha256,
-    hmacSha512,
-    pbkdf2HmacSha256,
-    pbkdf2HmacSha512,
-    rsaEncryptPkcs1v15,
-    rsaPublicKeyFromDer,
-    rsaRawEncrypt,
-    sha256,
-    sha512
+	AesCipher,
+	BigInt,
+	DevRandom,
+	DevUrandom,
+	RsaPublicKey,
+	SHA256_BLOCK_SIZE,
+	SHA256_DIGEST_SIZE,
+	SHA512_BLOCK_SIZE,
+	SHA512_DIGEST_SIZE,
+	SecureKeyStore,
+	SecureRandom,
+	Sha256,
+	Sha512,
+	bigintAdd,
+	bigintDivMod,
+	bigintFromBytes,
+	bigintFromI64,
+	bigintModExp,
+	bigintMultiply,
+	bigintSubtract,
+	bigintToBytes,
+	hmacSha256,
+	hmacSha512,
+	pbkdf2HmacSha256,
+	pbkdf2HmacSha512,
+	randomBytes,
+	randomHexString,
+	rsaEncryptPkcs1v15,
+	rsaPublicKeyFromDer,
+	rsaRawEncrypt,
+	sha256,
+	sha512
 }
