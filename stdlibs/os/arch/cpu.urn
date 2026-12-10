@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-07-11 00:00
-# @update 2026-07-11 00:00
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/arch/cpu.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Cross-platform CPU primitives for interrupt control and state inspection.
 # Uses arch blocks to provide identical semantics on x86-64 and aarch64.
@@ -24,265 +25,262 @@
 
 package uranite.os.arch.cpu
 
-public function disableInterrupts() -> Void:
 
+public class CPU:
+    
     """
-    Disable maskable interrupts on the current CPU core. On x86-64 this
-    clears the IF flag via cli. On aarch64 this sets the IRQ mask bit
-    in DAIF via msr daifset.
+    Cross-platform CPU primitives for interrupt control and state inspection.
+    Uses arch blocks to provide identical semantics on x86-64 and aarch64.
+    The interrupt flag convention is normalized: bit 9 (value 512) in the
+    returned flags indicates interrupts were enabled, matching x86 RFLAGS IF
+    semantics on all architectures.
     """
+    
+    public static function disableInterrupts() -> Void:
 
-    asm volatile:
-        x86-64 "cli"
-        aarch64 "msr daifset, #0x2"
+        """
+        Disable maskable interrupts on the current CPU core. On x86-64 this
+        clears the IF flag via cli. On aarch64 this sets the IRQ mask bit
+        in DAIF via msr daifset.
+        """
 
-public function enableInterrupts() -> Void:
+        asm volatile:
+            x86-64 "cli"
+            aarch64 "msr daifset, #0x2"
 
-    """
-    Enable maskable interrupts on the current CPU core. On x86-64 this
-    sets the IF flag via sti. On aarch64 this clears the IRQ mask bit
-    in DAIF via msr daifclr.
-    """
+    public static function enableInterrupts() -> Void:
 
-    asm volatile:
-        x86-64 "sti"
-        aarch64 "msr daifclr, #0x2"
+        """
+        Enable maskable interrupts on the current CPU core. On x86-64 this
+        sets the IF flag via sti. On aarch64 this clears the IRQ mask bit
+        in DAIF via msr daifclr.
+        """
 
-public function readRflags() -> I64:
+        asm volatile:
+            x86-64 "sti"
+            aarch64 "msr daifclr, #0x2"
 
-    """
-    Read the current interrupt enable state as a normalized flags value.
-    Bit 9 (value 512) is set if interrupts are currently enabled, matching
-    x86 RFLAGS IF flag semantics on all architectures.
+    public static function readRflags() -> I64:
 
-    On x86-64, directly reads RFLAGS via pushfq/pop.
-    On aarch64, reads DAIF register and normalizes: if IRQ mask (bit 7)
-    is clear (interrupts enabled), sets bit 9 in the result.
+        """
+        Read the current interrupt enable state as a normalized flags value.
+        Bit 9 (value 512) is set if interrupts are currently enabled, matching
+        x86 RFLAGS IF flag semantics on all architectures.
 
-    Returns:
-        I64:
-            Flags value where (result & 512) != 0 means interrupts enabled.
-    """
+        On x86-64, directly reads RFLAGS via pushfq/pop.
+        On aarch64, reads DAIF register and normalizes: if IRQ mask (bit 7)
+        is clear (interrupts enabled), sets bit 9 in the result.
 
-    I64 result = 0
-    asm volatile:
-        x86-64 "pushfq; pop $0" : output( "=r" result )
-        aarch64 "mrs $0, DAIF; mvn $0, $0; and $0, $0, #128; lsl $0, $0, #2" : output( "=r" result )
-    return result
+        Returns:
+            I64:
+                Flags value where (result & 512) != 0 means interrupts enabled.
+        """
 
-public function halt() -> Void:
+        I64 result = 0
+        asm volatile:
+            x86-64 "pushfq; pop $0" : output( "=r" result )
+            aarch64 "mrs $0, DAIF; mvn $0, $0; and $0, $0, #128; lsl $0, $0, #2" : output( "=r" result )
+        return result
 
-    """
-    Halt the CPU until the next interrupt arrives, reducing power
-    consumption while idle.
-    """
+    public static function halt() -> Void:
 
-    asm volatile:
-        x86-64 "hlt"
-        aarch64 "wfi"
+        """
+        Halt the CPU until the next interrupt arrives, reducing power
+        consumption while idle.
+        """
 
-public function readTsc() -> I64:
+        asm volatile:
+            x86-64 "hlt"
+            aarch64 "wfi"
 
-    """
-    Read the high-resolution monotonic counter. On x86-64 this reads the TSC
-    via rdtsc. On AArch64 this reads the generic timer counter CNTVCT_EL0.
+    public static function readTsc() -> I64:
 
-    Returns:
-        I64:
-            The current counter value.
+        """
+        Read the high-resolution monotonic counter. On x86-64 this reads the TSC
+        via rdtsc. On AArch64 this reads the generic timer counter CNTVCT_EL0.
 
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
+        Returns:
+            I64:
+                The current counter value.
 
-    I64 low = 0
-    I64 high = 0
-    I64 result = 0
-    asm volatile:
-        x86-64 "rdtsc" : output( "={eax}" low, "={edx}" high )
-        aarch64 "mrs $0, CNTVCT_EL0" : output( "=r" result )
-    asm volatile:
-        x86-64 "nop"
-        aarch64 "nop"
-    I64 tscValue = 0
-    asm volatile:
-        x86-64 "movq $1, $0" : output( "=r" tscValue ) : input( "r" low )
-        aarch64 "mov $0, $1" : output( "=r" tscValue ) : input( "r" result )
-    return tscValue
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
 
-public function readCr3() -> I64:
+        I64 low = 0
+        I64 high = 0
+        I64 result = 0
+        asm volatile:
+            x86-64 "rdtsc" : output( "={eax}" low, "={edx}" high )
+            aarch64 "mrs $0, CNTVCT_EL0" : output( "=r" result )
+        asm volatile:
+            x86-64 "nop"
+            aarch64 "nop"
+        I64 tscValue = 0
+        asm volatile:
+            x86-64 "movq $1, $0" : output( "=r" tscValue ) : input( "r" low )
+            aarch64 "mov $0, $1" : output( "=r" tscValue ) : input( "r" result )
+        return tscValue
 
-    """
-    Read the page table base register. On x86-64 this reads CR3 (PML4 base).
-    On AArch64 this reads TTBR0_EL1.
+    public static function readCr3() -> I64:
 
-    Returns:
-        I64:
-            The current page table base physical address.
-    """
+        """
+        Read the page table base register. On x86-64 this reads CR3 (PML4 base).
+        On AArch64 this reads TTBR0_EL1.
 
-    I64 result = 0
-    asm:
-        x86-64 "mov %cr3, $0" : output( "=r" result )
-        aarch64 "mrs $0, TTBR0_EL1" : output( "=r" result )
-    return result
+        Returns:
+            I64:
+                The current page table base physical address.
+        """
 
-public function writeCr3( I64 value ) -> Void:
+        I64 result = 0
+        asm:
+            x86-64 "mov %cr3, $0" : output( "=r" result )
+            aarch64 "mrs $0, TTBR0_EL1" : output( "=r" result )
+        return result
 
-    """
-    Write the page table base register to switch address spaces.
-    On x86-64 this writes CR3. On AArch64 this writes TTBR0_EL1.
+    public static function writeCr3( I64 value ) -> Void:
 
-    Parameters:
-        value (I64):
-            The physical address of the new page table root.
-    """
+        """
+        Write the page table base register to switch address spaces.
+        On x86-64 this writes CR3. On AArch64 this writes TTBR0_EL1.
 
-    asm volatile:
-        x86-64 "mov $0, %cr3" : : input( "r" value )
-        aarch64 "msr TTBR0_EL1, $0; isb" : : input( "r" value )
+        Parameters:
+            value (I64):
+                The physical address of the new page table root.
+        """
 
-public function invlpg( I64 virtualAddress ) -> Void:
+        asm volatile:
+            x86-64 "mov $0, %cr3" : : input( "r" value )
+            aarch64 "msr TTBR0_EL1, $0; isb" : : input( "r" value )
 
-    """
-    Invalidate a single TLB entry for the specified virtual address.
+    public static function invlpg( I64 virtualAddress ) -> Void:
 
-    Parameters:
-        virtualAddress (I64):
-            The virtual address whose TLB entry should be invalidated.
-    """
+        """
+        Invalidate a single TLB entry for the specified virtual address.
 
-    I64 pageAddress = virtualAddress >> 12
-    asm volatile:
-        x86-64 "invlpg ($0)" : : input( "r" virtualAddress ) : clobber( "memory" )
-        aarch64 "tlbi vae1is, $0; dsb sy; isb" : : input( "r" pageAddress ) : clobber( "memory" )
+        Parameters:
+            virtualAddress (I64):
+                The virtual address whose TLB entry should be invalidated.
+        """
 
-public function readCr0() -> I64:
+        I64 pageAddress = virtualAddress >> 12
+        asm volatile:
+            x86-64 "invlpg ($0)" : : input( "r" virtualAddress ) : clobber( "memory" )
+            aarch64 "tlbi vae1is, $0; dsb sy; isb" : : input( "r" pageAddress ) : clobber( "memory" )
 
-    """
-    Read the system control register. On x86-64 this reads CR0. On AArch64
-    this reads SCTLR_EL1.
+    public static function readCr0() -> I64:
 
-    Returns:
-        I64:
-            The system control register value.
-    """
+        """
+        Read the system control register. On x86-64 this reads CR0. On AArch64
+        this reads SCTLR_EL1.
 
-    I64 result = 0
-    asm:
-        x86-64 "mov %cr0, $0" : output( "=r" result )
-        aarch64 "mrs $0, SCTLR_EL1" : output( "=r" result )
-    return result
+        Returns:
+            I64:
+                The system control register value.
+        """
 
-public function writeCr0( I64 value ) -> Void:
+        I64 result = 0
+        asm:
+            x86-64 "mov %cr0, $0" : output( "=r" result )
+            aarch64 "mrs $0, SCTLR_EL1" : output( "=r" result )
+        return result
 
-    """
-    Write the system control register.
+    public static function writeCr0( I64 value ) -> Void:
 
-    Parameters:
-        value (I64):
-            The new control register value.
-    """
+        """
+        Write the system control register.
 
-    asm volatile:
-        x86-64 "mov $0, %cr0" : : input( "r" value )
-        aarch64 "msr SCTLR_EL1, $0; isb" : : input( "r" value )
+        Parameters:
+            value (I64):
+                The new control register value.
+        """
 
-public function readCr2() -> I64:
+        asm volatile:
+            x86-64 "mov $0, %cr0" : : input( "r" value )
+            aarch64 "msr SCTLR_EL1, $0; isb" : : input( "r" value )
 
-    """
-    Read the fault address register. On x86-64 this reads CR2 (page fault
-    linear address). On AArch64 this reads FAR_EL1.
+    public static function readCr2() -> I64:
 
-    Returns:
-        I64:
-            The faulting virtual address.
-    """
+        """
+        Read the fault address register. On x86-64 this reads CR2 (page fault
+        linear address). On AArch64 this reads FAR_EL1.
 
-    I64 result = 0
-    asm:
-        x86-64 "mov %cr2, $0" : output( "=r" result )
-        aarch64 "mrs $0, FAR_EL1" : output( "=r" result )
-    return result
+        Returns:
+            I64:
+                The faulting virtual address.
+        """
 
-public function readCr4() -> I64:
+        I64 result = 0
+        asm:
+            x86-64 "mov %cr2, $0" : output( "=r" result )
+            aarch64 "mrs $0, FAR_EL1" : output( "=r" result )
+        return result
 
-    """
-    Read the extended control register. On x86-64 this reads CR4. On AArch64
-    this reads TCR_EL1.
+    public static function readCr4() -> I64:
 
-    Returns:
-        I64:
-            The extended control register value.
-    """
+        """
+        Read the extended control register. On x86-64 this reads CR4. On AArch64
+        this reads TCR_EL1.
 
-    I64 result = 0
-    asm:
-        x86-64 "mov %cr4, $0" : output( "=r" result )
-        aarch64 "mrs $0, TCR_EL1" : output( "=r" result )
-    return result
+        Returns:
+            I64:
+                The extended control register value.
+        """
 
-public function writeCr4( I64 value ) -> Void:
+        I64 result = 0
+        asm:
+            x86-64 "mov %cr4, $0" : output( "=r" result )
+            aarch64 "mrs $0, TCR_EL1" : output( "=r" result )
+        return result
 
-    """
-    Write the extended control register.
+    public static function writeCr4( I64 value ) -> Void:
 
-    Parameters:
-        value (I64):
-            The new extended control register value.
-    """
+        """
+        Write the extended control register.
 
-    asm volatile:
-        x86-64 "mov $0, %cr4" : : input( "r" value )
-        aarch64 "msr TCR_EL1, $0; isb" : : input( "r" value )
+        Parameters:
+            value (I64):
+                The new extended control register value.
+        """
 
-public function readMsr( I64 msr ) -> I64:
+        asm volatile:
+            x86-64 "mov $0, %cr4" : : input( "r" value )
+            aarch64 "msr TCR_EL1, $0; isb" : : input( "r" value )
 
-    """
-    Read a model-specific/system register. On x86-64 this uses rdmsr. On
-    AArch64 this returns 0 (use dedicated register access functions instead).
+    public static function readMsr( I64 msr ) -> I64:
 
-    Parameters:
-        msr (I64):
-            The register index.
+        """
+        Read a model-specific/system register. On x86-64 this uses rdmsr. On
+        AArch64 this returns 0 (use dedicated register access functions instead).
 
-    Returns:
-        I64:
-            The register value (0 on AArch64).
-    """
+        Parameters:
+            msr (I64):
+                The register index.
 
-    return 0
+        Returns:
+            I64:
+                The register value (0 on AArch64).
+        """
 
-public function writeMsr( I64 msr, I64 value ) -> Void:
+        return 0
 
-    """
-    Write a model-specific/system register. On x86-64 this uses wrmsr. On
-    AArch64 this is a no-op (use dedicated register access functions instead).
+    public static function writeMsr( I64 msr, I64 value ) -> Void:
 
-    Parameters:
-        msr (I64):
-            The register index.
-        value (I64):
-            The value to write.
-    """
+        """
+        Write a model-specific/system register. On x86-64 this uses wrmsr. On
+        AArch64 this is a no-op (use dedicated register access functions instead).
 
-    return
+        Parameters:
+            msr (I64):
+                The register index.
+            value (I64):
+                The value to write.
+        """
+
+        return
 
 export {
-    disableInterrupts,
-    enableInterrupts,
-    halt,
-    invlpg,
-    readCr0,
-    readCr2,
-    readCr3,
-    readCr4,
-    readMsr,
-    readRflags,
-    readTsc,
-    writeCr0,
-    writeCr3,
-    writeCr4,
-    writeMsr
+    CPU
 }
