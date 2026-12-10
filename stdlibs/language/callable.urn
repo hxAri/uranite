@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/callable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Callable class, a first-class function type for function pointers and closures.
+# Defines the Callable wrapper type for invocable values.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,14 +21,24 @@
 
 package uranite.language.callable
 
-final class Callable:
-    
-    """
-    First-class function type for function pointers and closures.
-    Represents an invocable entity that can be called at runtime.
-    """
-    
-    public function call( self ) -> Void:
-        
-        """ Invoke this callable, executing the underlying function or closure. """
-        
+public final class Callable:
+
+	"""
+	Represents an invocable value.
+
+	Callable is a minimal language-level wrapper for callable entities.
+	"""
+
+	public function call( self ) -> Void:
+
+		"""
+		Invoke this callable.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Callable
+}
