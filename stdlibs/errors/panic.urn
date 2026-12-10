@@ -1,15 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-11 12:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/panic.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Unrecoverable error handler with diagnostic context capture. Wraps
-# the kernel PanicContext with a high-level interface for triggering
-# panics with reason codes and inspecting crash state.
+# Provides a high-level panic handler over kernel panic diagnostics.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -26,101 +25,145 @@ from uranite.os.debug.panic import PanicContext, PanicReason
 
 public class PanicHandler:
 
-    """
-    Unrecoverable error handler with diagnostic context capture. Wraps
-    the kernel PanicContext to capture register state, stack backtrace,
-    and faulting address before halting the CPU. Use for fatal conditions
-    where recovery is impossible.
-    """
+	"""
+	High-level interface for triggering and inspecting unrecoverable panics.
 
-    protect PanicContext context
+	The handler wraps a kernel `PanicContext`, capturing diagnostic state
+	before halting execution.
+	"""
 
-    public function PanicHandler( self, I64 maxStackFrames ) -> Void:
+	protect PanicContext context
 
-        """
-        Construct a panic handler with capacity for the given number of
-        stack backtrace frames.
+	public function PanicHandler( self, I64 maxStackFrames ) -> Void:
 
-        Parameters:
-            maxStackFrames (I64):
-                Maximum number of stack frames to capture on panic.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		"""
+		Create a panic handler with stack capture capacity.
 
-        self.context = new PanicContext( maxStackFrames )
+		Parameters:
+			maxStackFrames (I64):
+				Maximum number of stack frames to capture.
 
-    public function panic( self, I64 reason, I64 faultAddress ) -> Void:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """
-        Trigger an unrecoverable panic. Captures register state and stack
-        backtrace, then halts the CPU. Does not return.
+		self.context = new PanicContext( maxStackFrames )
 
-        Parameters:
-            reason (I64):
-                PanicReason backed value identifying the fault category.
-            faultAddress (I64):
-                Address associated with the fault (e.g., null pointer).
-        """
+	public function panic( self, I64 reason, I64 faultAddress ) -> Void:
 
-        self.context.panic( reason, faultAddress )
+		"""
+		Trigger an unrecoverable panic.
 
-    public function isPanicked( self ) -> Boolean:
+		Parameters:
+			reason (I64):
+				Panic reason code.
+			faultAddress (I64):
+				Fault-related address, or zero when not applicable.
 
-        """ Return whether a panic has been triggered. """
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        return self.context.isPanicked()
+		self.context.panic( reason, faultAddress )
 
-    public function getReason( self ) -> I64:
+	public function isPanicked( self ) -> Boolean:
 
-        """ Return the panic reason code. """
+		"""
+		Check whether a panic has been triggered.
 
-        return self.context.getReason()
+		Returns:
+			Boolean:
+				True when the panic context is in a panicked state.
 
-    public function getFaultAddress( self ) -> I64:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """ Return the faulting address from the panic. """
+		return self.context.isPanicked()
 
-        return self.context.getAddress()
+	public function getReason( self ) -> I64:
 
-    public function getFrameCount( self ) -> I64:
+		"""
+		Return the panic reason code.
 
-        """ Return the number of stack frames captured. """
+		Returns:
+			I64:
+				The recorded panic reason.
 
-        return self.context.getFrameCount()
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public function getFrame( self, I64 index ) -> I64:
+		return self.context.getReason()
 
-        """
-        Return stack frame address at the given backtrace index.
+	public function getFaultAddress( self ) -> I64:
 
-        Parameters:
-            index (I64):
-                Zero-based index into the captured stack frames.
+		"""
+		Return the fault address recorded by the panic.
 
-        Returns:
-            I64:
-                Frame address, or 0 if index is out of range.
-        """
+		Returns:
+			I64:
+				The recorded fault address.
 
-        return self.context.getFrame( index )
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public function destroy( self ) -> Void:
+		return self.context.getAddress()
 
-        """
-        Free all resources held by the panic context.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+	public function getFrameCount( self ) -> I64:
 
-        self.context.destroy()
+		"""
+		Return the number of captured stack frames.
+
+		Returns:
+			I64:
+				The captured frame count.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.context.getFrameCount()
+
+	public function getFrame( self, I64 index ) -> I64:
+
+		"""
+		Return a captured stack frame address.
+
+		Parameters:
+			index (I64):
+				Zero-based frame index.
+
+		Returns:
+			I64:
+				The frame address, or zero when out of range.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.context.getFrame( index )
+
+	public function destroy( self ) -> Void:
+
+		"""
+		Release resources owned by the panic context.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.context.destroy()
 
 export {
-    PanicContext,
-    PanicHandler,
-    PanicReason
+	PanicHandler
 }
