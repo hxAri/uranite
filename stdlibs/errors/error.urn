@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/error.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Error class, representing an unrecoverable error condition that applications should not catch.
+# Defines Error, the base type for unrecoverable throwable conditions.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,107 +22,218 @@
 package uranite.errors.error
 
 from uranite.errors.runtime import __uranite_release_traceback_of
-from uranite.errors.throwable import formatter, Throwable
-from uranite.errors.traceback.traceback import Traceback
+from uranite.errors.throwable import Throwable, formatThrowable
+from uranite.errors.traceback import Traceback
 
 public Readonly class Error implements Throwable:
 
-    """
-    Unrecoverable error that applications should not catch.
+	"""
+	Unrecoverable throwable condition.
 
-    Errors represent serious problems that a reasonable application should not
-    attempt to recover from, such as out-of-memory conditions or internal
-    compiler failures. They implement the Throwable interface for use with
-    the raise mechanism.
-    """
+	Errors represent serious failures that applications generally should not
+	catch. The type carries diagnostic metadata and an optional chained cause.
+	"""
 
-    protect I64 code
-    protect String file
-    protect I64 line
-    protect String message
-    protect ?Throwable previous
-    protect ?Traceback traceback = None
-    
-    public function Error( self, String message, I64 code, ?Throwable previous ) -> Void:
-        
-        """
-        Create a new error with a message, error code, and optional chained cause.
-        
-        Parameters:
-            message (String):
-                A human-readable description of the error condition.
-            code (I64):
-                A numeric error code identifying the type of error.
-            previous (?Throwable):
-                An optional previous throwable that caused this error, or None.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        self.code = code
-        self.file = ""
-        self.line = 0
-        self.message = message
-        self.previous = previous
-    
-    public function getCode( self ) -> I64:
-        return self.code
-    
-    public function getFile( self ) -> String:
-        return self.file
-    
-    public function getLine( self ) -> I64:
-        return self.line
-    
-    public function getMessage( self ) -> String:
-        return self.message
-    
-    public function getPrevious( self ) -> ?Throwable:
-        return self.previous
-    
-    public function getTraceback( self ) -> ?Traceback:
-        return self.traceback
+	private Int code
+	private String filename
+	private Int lineno
+	private String message
+	private ?Error previous
+	private ?Traceback traceback
 
-    public function drop( self ) -> Void:
+	public function Error( self, String message, I64 code, ?Error previous ) -> Void:
 
-        """
-        Release the heap-allocated traceback captured when this error was
-        raised, freeing the frame buffer, every captured frame record, and the
-        traceback container. Called automatically when the owning reference
-        leaves scope; calling it manually more than once releases shared
-        memory twice.
+		"""
+		Create an error with a message, code, and optional cause.
 
-        Complexity:
-            Time: O(f) where f is the number of captured stack frames.
-            Space: O(1)
-        """
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+			code (I64):
+				Numeric error code.
+			previous (?Error):
+				Optional chained cause.
 
-        __uranite_release_traceback_of( addressof self )
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public function toString( self ) -> String:
+		self.code = code
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = previous
+		self.traceback = None
 
-        """
-        Render this error and its complete causal chain.
+	public function Error( self, String message, I64 code ) -> Void:
 
-        The chain is presented from the oldest cause to this error. Each
-        throwable contributes one traceback and one final summary, separated
-        by a direct-cause explanation. The returned string is newly allocated.
-        
-        Returns:
-            String:
-                The complete human-readable exception chain.
-        
-        Complexity:
-            Time: O(n * s), where n is the chain length and s is the total rendered size.
-            Space: O(s + n) for the rendered strings and recursive call stack.
-        
-        Examples:
-            >>> puts( new Error( "Something wrong", 1, None ) )
-            >>> # Traceback (most recent call last):
-            >>> # Error: 1: Something wrong
-        """
-        
-        return formatter( self )
+		"""
+		Create an error with a message and code.
 
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+			code (I64):
+				Numeric error code.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.code = code
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = None
+		self.traceback = None
+
+	public function Error( self, String message ) -> Void:
+
+		"""
+		Create an error with a message and default code zero.
+
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.code = 0
+		self.filename = "<unknown>"
+		self.lineno = 0
+		self.message = message
+		self.previous = None
+		self.traceback = None
+
+	public function getCode( self ) -> Int:
+
+		"""
+		Return the numeric error code.
+
+		Returns:
+			Int:
+				The error code.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.code
+
+	public function getFile( self ) -> String:
+
+		"""
+		Return the source file associated with this error.
+
+		Returns:
+			String:
+				The source filename.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.filename
+
+	public function getLine( self ) -> Int:
+
+		"""
+		Return the source line associated with this error.
+
+		Returns:
+			Int:
+				The source line number.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.lineno
+
+	public function getMessage( self ) -> String:
+
+		"""
+		Return the human-readable error message.
+
+		Returns:
+			String:
+				The error message.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.message
+
+	public function getPrevious( self ) -> ?Throwable:
+
+		"""
+		Return the chained cause, if present.
+
+		Returns:
+			?Throwable:
+				The previous throwable, or None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.previous
+
+	public function getTraceback( self ) -> ?Traceback:
+
+		"""
+		Return the captured traceback, if present.
+
+		Returns:
+			?Traceback:
+				The traceback, or None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.traceback
+
+	public function toString( self ) -> String:
+
+		"""
+		Format this error as a diagnostic string.
+
+		Returns:
+			String:
+				The formatted error representation.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		return formatThrowable( self, "Error" )
+
+	public function drop( self ) -> Void:
+
+		"""
+		Release traceback resources attached to this error.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		__uranite_release_traceback_of( 0 )
+
+export {
+	Error
+}
