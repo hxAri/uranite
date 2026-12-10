@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/debug/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all debug types and functions from the panic, log, and perf submodules for convenient access.
+# OS debug package uranite.os.debug
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,40 +21,14 @@
 
 package uranite.os.debug
 
-from uranite.os.debug.log import {
-    EventLog,
-    logDebug,
-    logError,
-    logFatal,
-    logInfo,
-    logTrace,
-    logWarn
-}
-from uranite.os.debug.panic import {
-    PanicContext,
-    panicAssertFailed,
-    panicDoubleFault,
-    panicGeneral,
-    panicNullDeref,
-    panicOutOfMemory,
-    panicStackOverflow
-}
+from uranite.os.debug.log import EventLog, KernelLogLevel
+from uranite.os.debug.panic import PanicContext, PanicReason
 from uranite.os.debug.perf import PerfCounters
 
 export {
-    EventLog,
-    PanicContext,
-    PerfCounters,
-    logDebug,
-    logError,
-    logFatal,
-    logInfo,
-    logTrace,
-    logWarn,
-    panicAssertFailed,
-    panicDoubleFault,
-    panicGeneral,
-    panicNullDeref,
-    panicOutOfMemory,
-    panicStackOverflow
+	EventLog,
+	KernelLogLevel,
+	PanicContext,
+	PanicReason,
+	PerfCounters
 }
