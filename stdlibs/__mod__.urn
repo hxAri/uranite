@@ -1,14 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-07-29 17:30
+# @create 2026-12-03 00:00
+# @update 2026-12-05 11:53
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Root module of the Uranite standard library, serving as the entry point
-# that re-exports core subsystems including the Adelia graphics entity.
+# Root package uranite
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,8 +21,23 @@
 
 package uranite
 
+from uranite.errors import Error, Exception, Throwable, Warning
+from uranite.language import Boolean, Byte, Char, Object, String, Void
+from uranite.memory import Droper
+
 public final class Uranite;
 
 export {
-    Uranite
+	Boolean,
+	Byte,
+	Char,
+	Droper,
+	Error,
+	Exception,
+	Object,
+	String,
+	Throwable,
+	Uranite,
+	Void,
+	Warning
 }
