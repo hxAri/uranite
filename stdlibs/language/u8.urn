@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-07-29 17:30
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/u8.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the U8 class, an unsigned 8-bit integer type extending UInt.
+# Defines the U8 unsigned integer wrapper type.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,27 +23,30 @@ package uranite.language.u8
 
 from uranite.language.uint import UInt
 
-final class U8 extends UInt:
-    
-    """
-    Unsigned 8-bit integer (0 to 255).
-    Extends UInt and stores the value internally as U64 for uniform arithmetic.
-    """
-    
-    public function U8( self, U8 value ) -> Void:
-        
-        """ Construct a new U8 from the given 8-bit unsigned value, widening to U64 internally. """
-        
-        self.value = value as U64
-    
-    public function toU8( self ) -> U8:
-        
-        """ Return this value narrowed back to an unsigned 8-bit integer. """
-        
-        return self.value as U8
-    
-    public function toString( self ) -> String:
-        
-        """ Return the string representation of this U8's numeric value. """
-        
-        return self.value as String
+public final class U8 extends UInt:
+
+	"""
+	Unsigned U8 integer wrapper.
+	"""
+
+	public function U8( self, U8 value ) -> Void:
+
+		"""Create a U8 wrapper."""
+
+		self.value = value as U64
+
+	public function toU8( self ) -> U8:
+
+		"""Return the underlying U8 value."""
+
+		return self.value as U8
+
+	public native function toString( self ) -> String:
+
+		"""Return the string representation of this value."""
+
+		return self.value as String
+
+export {
+	U8
+}
