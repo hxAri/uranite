@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/float.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Float base class for all floating-point types, with arithmetic, comparison, and numeric utility methods.
+# Defines the Float base class for floating-point wrapper types.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,179 +21,135 @@
 
 package uranite.language.float
 
-class Float:
-    
-    """
-    Base class for all floating-point types (F32, F64).
-    Stores the value internally as F64 and provides arithmetic, comparison, and numeric utility methods.
-    """
-    
-    protect F64 value
-    
-    public function Float( self, F64 value ) -> Void:
-        
-        """ Construct a new Float wrapping the given F64 value. """
-        
-        self.value = value
-    
-    public function getValue( self ) -> F64:
-        
-        """ Return the underlying F64 value. """
-        
-        return self.value
-    
-    public function toString( self ) -> String:
-        
-        """ Return the string representation of this floating-point value. """
-        
-        return self.value as String
-    
-    public function abs( self ) -> Float:
-        
-        """
-        Return a new Float containing the absolute value.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        if self.value < 0.0:
-            return new Float( -self.value )
-        return new Float( self.value )
-    
-    public function negate( self ) -> Float:
-        
-        """
-        Return a new Float with the sign inverted.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( -self.value )
-    
-    public function add( self, Float other ) -> Float:
-        
-        """
-        Return a new Float containing the sum of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value + other.value )
-    
-    public function subtract( self, Float other ) -> Float:
-        
-        """
-        Return a new Float containing the difference of self minus other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value - other.value )
-    
-    public function multiply( self, Float other ) -> Float:
-        
-        """
-        Return a new Float containing the product of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value * other.value )
-    
-    public function divide( self, Float other ) -> Float:
-        
-        """
-        Return a new Float containing the quotient of self divided by other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value / other.value )
-    
-    public function equals( self, Float other ) -> Boolean:
-        
-        """ Return True if self and other have the same numeric value. """
-        
-        return self.value == other.value
-    
-    public function compareTo( self, Float other ) -> I32:
-        
-        """
-        Compare self to other, returning -1 if less, 0 if equal, or 1 if greater.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        if self.value < other.value:
-            return -1
-        if self.value > other.value:
-            return 1
-        return 0
-    
-    public function isNaN( self ) -> Boolean:
-        
-        """ Return True if this value is Not-a-Number, detected by self-inequality. """
-        
-        return self.value != self.value
-    
-    public function isInfinite( self ) -> Boolean:
-        
-        """ Return True if this value is positive or negative infinity. """
-        
-        return self.value == self.value and ( self.value - self.value ) != 0.0
-    
-    public function floor( self ) -> Float:
-        
-        """
-        Return a new Float rounded down to the nearest integer value.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value )
-    
-    public function ceil( self ) -> Float:
-        
-        """
-        Return a new Float rounded up to the nearest integer value.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value )
-    
-    public function round( self ) -> Float:
-        
-        """
-        Return a new Float rounded to the nearest integer value.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new Float( self.value )
-    
-    public function toInt( self ) -> I64:
-        
-        
-        """ Convert this floating-point value to a signed 64-bit integer by truncation. """
-        return self.value as I64
+public class Float:
+
+	"""
+	Base class for floating-point wrapper types.
+
+	The value is stored internally as `F64` to provide a uniform arithmetic
+	representation for subclasses.
+	"""
+
+	protect F64 value
+
+	public function Float( self, F64 value ) -> Void:
+
+		"""Create a Float wrapper from an F64 value."""
+
+		self.value = value
+
+	public native function getValue( self ) -> F64:
+
+		"""Return the underlying F64 value."""
+
+		return self.value
+
+	public native function toString( self ) -> String:
+
+		"""Return the string representation of this value."""
+
+		return self.value as String
+
+	public native function abs( self ) -> Float:
+
+		"""Return a Float containing the absolute value."""
+
+		if self.value < 0.0:
+			return new Float( -self.value )
+		return new Float( self.value )
+
+	public native function negate( self ) -> Float:
+
+		"""Return a Float with the sign inverted."""
+
+		return new Float( -self.value )
+
+	public native function add( self, Float other ) -> Float:
+
+		"""Return the sum of this value and another Float."""
+
+		return new Float( self.value + other.value )
+
+	public native function subtract( self, Float other ) -> Float:
+
+		"""Return the difference of this value and another Float."""
+
+		return new Float( self.value - other.value )
+
+	public native function multiply( self, Float other ) -> Float:
+
+		"""Return the product of this value and another Float."""
+
+		return new Float( self.value * other.value )
+
+	public native function divide( self, Float other ) -> Float:
+
+		"""Return the quotient of this value divided by another Float."""
+
+		return new Float( self.value / other.value )
+
+	public native function equals( self, Float other ) -> Boolean:
+
+		"""Check whether two Float values are numerically equal."""
+
+		return self.value == other.value
+
+	public native function compareTo( self, Float other ) -> I32:
+
+		"""Compare this value to another Float."""
+
+		if self.value < other.value:
+			return -1
+		if self.value > other.value:
+			return 1
+		return 0
+
+	public native function isNaN( self ) -> Boolean:
+
+		"""Check whether this value is NaN."""
+
+		return self.value != self.value
+
+	public native function isInfinite( self ) -> Boolean:
+
+		"""Check whether this value is infinite."""
+
+		return self.value == self.value and ( self.value - self.value ) != 0.0
+
+	public native function floor( self ) -> Float:
+
+		"""Return a Float rounded down to an integer value."""
+
+		I64 truncated = self.value as I64
+		F64 truncatedFloat = truncated as F64
+		if self.value < truncatedFloat:
+			return new Float( ( truncated - 1 ) as F64 )
+		return new Float( truncatedFloat )
+
+	public native function ceil( self ) -> Float:
+
+		"""Return a Float rounded up to an integer value."""
+
+		I64 truncated = self.value as I64
+		F64 truncatedFloat = truncated as F64
+		if self.value > truncatedFloat:
+			return new Float( ( truncated + 1 ) as F64 )
+		return new Float( truncatedFloat )
+
+	public native function round( self ) -> Float:
+
+		"""Return a Float rounded to the nearest integer value."""
+
+		if self.value >= 0.0:
+			return new Float( ( self.value + 0.5 ) as I64 as F64 )
+		return new Float( ( self.value - 0.5 ) as I64 as F64 )
+
+	public native function toInt( self ) -> I64:
+
+		"""Convert this floating-point value to an integer by truncation."""
+
+		return self.value as I64
+
+export {
+	Float
+}
