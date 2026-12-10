@@ -1,10 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-25 00:00
+# @create 2026-12-03 00:00
+# @update 2026-12-05 12:19
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/arch/aarch64/syscall.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # AArch64 (ARM64) Linux syscall layer: raw syscall0..6 invocation via the `svc`
 # instruction, generic-ABI syscall numbers, and operation wrappers. The AArch64
