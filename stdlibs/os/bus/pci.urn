@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/bus/pci.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # PCI Configuration Space access via x86 I/O ports and device enumeration. Provides functions for reading and writing PCI config registers, plus PciDevice and PciBus classes for device discovery across all 256 buses.
 #
@@ -21,7 +22,7 @@
 package uranite.os.bus.pci
 
 from uranite.memory.memory import Memory
-from uranite.os.arch.port import inl, outl
+from uranite.os.arch.x86-64.port import inl, outl
 
 public const I64 PCI_CONFIG_ADDRESS = 3320
 """
