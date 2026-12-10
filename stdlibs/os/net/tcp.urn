@@ -1,13 +1,16 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/net/tcp.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides TCP Layer 4 connection-oriented reliable transport protocol support, including segment header representation, connection state management, and a connection tracking table.
+# Provides TCP Layer 4 connection-oriented reliable transport protocol
+# support, including segment header representation, connection state
+# management, and a connection tracking table.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,6 +25,26 @@ package uranite.os.net.tcp
 
 from uranite.memory.memory import Memory
 from uranite.os.sync.spinlock import Spinlock
+
+from uranite.io.syscall import memoryToPtr, writeI32At
+from uranite.os.net.address import HostAddress, parseHostPort, parseIpv4
+from uranite.os.net.errors import SocketError
+from uranite.os.net.socket import {
+    buildSockaddrIn,
+    createTcpSocket,
+    htons,
+    ipToInt,
+    recvString,
+    sendString,
+    setReuseAddr,
+    setReusePort,
+    setTcpNoDelay,
+    socketAccept,
+    socketClose,
+    socketShutdown,
+    tcpConnect,
+    tcpListen
+}
 
 public const I64 TCP_FIN = 1
 """ TCP FIN flag bitmask. Sender finished sending data, wishes to close connection. """
@@ -339,12 +362,12 @@ public class TcpConnectionTable:
         and clearing all associated address, port, and sequence number fields. The slot is
         freed for reuse. Returns True if the connection was successfully closed, or False
         if the slot is out of bounds or already closed.
-        
+
         Complexity:
             Time: O(1)
             Space: O(1)
         """
-        
+
         if slot < 0 or slot >= self.capacity:
             return False
         if self.states.get( slot ) == 0:
@@ -410,15 +433,359 @@ public class TcpConnectionTable:
         self.ackNumbers.free()
         self.windows.free()
 
+public class TcpSocket:
+
+    """
+    Connected TCP socket for bidirectional stream communication.
+
+    Wraps a Linux TCP file descriptor with typed send/receive operations
+    and socket option methods. Tracks connection state to prevent
+    operations on closed sockets.
+    """
+
+    public I64 fileDescriptor
+    """ The underlying Linux socket file descriptor. """
+    public Boolean connected
+    """ Whether the socket is currently connected. """
+
+    public function TcpSocket( self ) -> Void:
+
+        """
+        Create an unconnected TCP socket.
+
+        Allocates a new AF_INET SOCK_STREAM socket via the socket syscall.
+        The socket must be connected via connect() before send/receive.
+
+        Raises:
+            SocketError:
+                If the socket cannot be created.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.fileDescriptor = createTcpSocket()
+        self.connected = False
+
+    public function TcpSocket( self, I64 existingFd ) -> Void:
+
+        """
+        Wrap an existing connected file descriptor as a TcpSocket.
+
+        Used internally by TcpListener.accept() to wrap accepted connections.
+
+        Parameters:
+            existingFd (I64):
+                An already-connected socket file descriptor.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.fileDescriptor = existingFd
+        self.connected = True
+
+    public function connect( self, String address ) -> Void:
+
+        """
+        Connect this socket to a remote endpoint specified as a "host:port"
+        string. The host portion is parsed as a dotted-decimal IPv4 address
+        and resolved internally.
+
+        Parameters:
+            address (String):
+                Endpoint in "host:port" format (e.g., "127.0.0.1:8080").
+
+        Raises:
+            SocketError:
+                If the socket is already connected, the address format is
+                invalid, or the connection cannot be established.
+
+        Complexity:
+            Time: O(1) (network latency notwithstanding)
+            Space: O(1)
+        """
+
+        if self.connected:
+            raise new SocketError( "socket already connected", 0, None )
+        HostAddress resolved = parseHostPort( address )
+        self.fileDescriptor = tcpConnect( resolved.ipAddress, resolved.port )
+        self.connected = True
+
+    public function connect( self, String host, I64 port ) -> Void:
+
+        """
+        Connect this socket to a remote host at the given address and port.
+        The host string is parsed as a dotted-decimal IPv4 address and
+        resolved internally.
+
+        Parameters:
+            host (String):
+                IPv4 address as dotted-decimal string (e.g., "127.0.0.1").
+            port (I64):
+                The TCP port number to connect to.
+
+        Raises:
+            SocketError:
+                If the socket is already connected, the host address is
+                invalid, or the connection cannot be established.
+
+        Complexity:
+            Time: O(1) (network latency notwithstanding)
+            Space: O(1)
+        """
+
+        if self.connected:
+            raise new SocketError( "socket already connected", 0, None )
+        I64 resolvedAddress = parseIpv4( host )
+        self.fileDescriptor = tcpConnect( resolvedAddress, port )
+        self.connected = True
+
+    protect function connectRaw( self, I64 ipAddress, I64 port ) -> Void:
+
+        """
+        Connect using a pre-resolved packed IPv4 address integer.
+        Internal use only — prefer connect(String, I64) for public API.
+
+        Parameters:
+            ipAddress (I64):
+                The IPv4 address as a packed 32-bit integer.
+            port (I64):
+                The TCP port number to connect to.
+
+        Raises:
+            SocketError:
+                If the socket is already connected or connection fails.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.connected:
+            raise new SocketError( "socket already connected", 0, None )
+        self.fileDescriptor = tcpConnect( ipAddress, port )
+        self.connected = True
+
+    public function send( self, String data ) -> I64:
+
+        """
+        Send a string over the connected socket.
+
+        Parameters:
+            data (String):
+                The data to send.
+
+        Returns:
+            I64:
+                The number of bytes actually sent.
+
+        Raises:
+            SocketError:
+                If the socket is not connected or the send fails.
+
+        Complexity:
+            Time: O(n) where n is the data length
+        """
+
+        if not self.connected:
+            raise new SocketError( "socket not connected", 0, None )
+        return sendString( self.fileDescriptor, data )
+
+    public function receive( self, I64 maxLength ) -> String:
+
+        """
+        Receive up to maxLength bytes from the connected socket.
+
+        Returns an empty string on EOF (remote side closed).
+
+        Parameters:
+            maxLength (I64):
+                Maximum number of bytes to receive.
+
+        Returns:
+            String:
+                The received data, or empty string on connection close.
+
+        Raises:
+            SocketError:
+                If the socket is not connected or the receive fails.
+
+        Complexity:
+            Time: O(n) where n is the received data length
+        """
+
+        if not self.connected:
+            raise new SocketError( "socket not connected", 0, None )
+        return recvString( self.fileDescriptor, maxLength )
+
+    public function setNoDelay( self ) -> Void:
+
+        """
+        Enable TCP_NODELAY to disable Nagle's algorithm.
+
+        This reduces latency for small messages at the cost of potentially
+        increased network overhead.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        setTcpNoDelay( self.fileDescriptor )
+
+    public function setAddressReuse( self ) -> Void:
+
+        """
+        Enable SO_REUSEADDR on this socket.
+
+        Allows rebinding to a recently-used address without waiting for
+        the TIME_WAIT period to expire.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        setReuseAddr( self.fileDescriptor )
+
+    public function close( self ) -> Void:
+
+        """
+        Close the socket and release the file descriptor.
+
+        After closing, no further send or receive operations are possible.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.connected:
+            socketClose( self.fileDescriptor )
+            self.connected = False
+
+    public function destroy( self ) -> Void:
+
+        """
+        Destructor that ensures the socket is closed.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.close()
+
+public class TcpListener:
+
+    """
+    TCP server socket that binds to a port and accepts incoming connections.
+
+    Wraps the bind-listen-accept sequence into a simple API. Each accepted
+    connection is returned as a connected TcpSocket instance.
+    """
+
+    public I64 fileDescriptor
+    """ The listening socket file descriptor. """
+    public Boolean listening
+    """ Whether the listener is actively bound and listening. """
+
+    public function TcpListener( self, I64 port, I64 backlog ) -> Void:
+
+        """
+        Create a TCP listener bound to the given port.
+
+        Binds to all interfaces (0.0.0.0) and begins listening with the
+        specified connection backlog size. Enables SO_REUSEADDR automatically.
+
+        Parameters:
+            port (I64):
+                The TCP port number to listen on.
+            backlog (I64):
+                Maximum number of pending connections in the queue.
+
+        Raises:
+            SocketError:
+                If binding or listening fails.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.fileDescriptor = tcpListen( port, backlog )
+        self.listening = True
+
+    public function accept( self ) -> TcpSocket:
+
+        """
+        Block until an incoming connection arrives, then return a connected socket.
+
+        Returns:
+            TcpSocket:
+                A new TcpSocket wrapping the accepted connection.
+
+        Raises:
+            SocketError:
+                If the listener is not active or the accept fails.
+
+        Complexity:
+            Time: O(1) (blocks until connection arrives)
+            Space: O(1)
+        """
+
+        if not self.listening:
+            raise new SocketError( "listener is not active", 0, None )
+        Memory<I64> addrBuffer = new Memory<I64>( 4 )
+        I64 addrPtr = memoryToPtr( addrBuffer )
+        Memory<I64> addrLenBuffer = new Memory<I64>( 1 )
+        I64 addrLenPtr = memoryToPtr( addrLenBuffer )
+        writeI32At( addrLenPtr, 0, 16 )
+        I64 clientFd = socketAccept( self.fileDescriptor, addrPtr, addrLenPtr )
+        addrBuffer.free()
+        addrLenBuffer.free()
+        return new TcpSocket( clientFd )
+
+    public function close( self ) -> Void:
+
+        """
+        Stop listening and close the server socket.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.listening:
+            socketClose( self.fileDescriptor )
+            self.listening = False
+
+    public function destroy( self ) -> Void:
+
+        """
+        Destructor that ensures the listener socket is closed.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.close()
+
 export {
-    TCP_ACK,
-    TCP_FIN,
-    TCP_HEADER_SIZE,
-    TCP_PSH,
-    TCP_RST,
-    TCP_SYN,
-    TCP_URG,
-    TcpConnectionTable,
+    TcpState,
     TcpHeader,
-    TcpState
+    TcpConnectionTable,
+    TcpSocket,
+    TcpListener,
+    TCP_FIN,
+    TCP_SYN,
+    TCP_RST,
+    TCP_PSH,
+    TCP_ACK,
+    TCP_URG,
+    TCP_HEADER_SIZE
 }
