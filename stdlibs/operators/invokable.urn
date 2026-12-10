@@ -1,0 +1,73 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-04 11:27
+# @update 2026-12-04 11:27
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/invokable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Invokable Operator for classes and objects in Uranite programming language.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.operators.invokable
+
+public interface Invokeable<T>:
+	
+	"""
+	Invokable interface for classes and objects in Uranite programming language.
+	Defines the invoke method that allows objects to be called like functions.
+	
+	Examples:
+		>>> final class MyClass implements Invokeable<String>:
+		>>>     protect function invoke( self ) -> String:
+		>>>         return "Hello, World!"
+		>>>
+		>>> MyClass object = new MyClass()
+		>>> String invoked = object()
+		>>> puts( invoked )  # Output: Hello, World!
+	"""
+	
+	protect function invoke( self ) -> T:
+		
+		"""
+		Invokes the object with no arguments and returns a value of type T.
+		
+		Returns:
+			T: The result of the invocation.
+		"""
+	
+	protect function invoke( self, Object args[] ) -> T:
+		
+		"""
+		Invokes the object with positional arguments and returns a value of type T.
+		
+		Parameters:
+			args (Object[]): An array of positional arguments to pass to the invocation.
+		
+		Returns:
+			T: The result of the invocation.
+		"""
+	
+	protect function invoke( self, Object args[], Object kwars{} ) -> T:
+		
+		"""
+		Invokes the object with positional and keyword arguments and returns a value of type T.
+		
+		Parameters:
+			args (Object[]): An array of positional arguments to pass to the invocation.
+			kwars (Object{}): A dictionary of keyword arguments to pass to the invocation.
+		
+		Returns:
+			T: The result of the invocation.
+		"""
+	
