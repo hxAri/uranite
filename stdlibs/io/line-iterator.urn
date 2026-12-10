@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-30 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/line-iterator.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Line-by-line file iterator. Memory-safe for large files — only one
 # chunk (4096 bytes) and current line in memory at any time.
@@ -22,7 +23,12 @@
 package uranite.io.line-iterator
 
 from uranite.io.buffered-reader import BufferedReader
-from uranite.io.syscall import O_RDONLY, stringLen, stringToPtr, sysOpen
+from uranite.io.syscall import {
+    O_RDONLY,
+    stringLen,
+    sysOpen
+}
+from uranite.os.arch.native.memory import stringToPtr
 from uranite.iterators.iterator import Iterator
 
 public class LineIterator implements Iterator<String>:
