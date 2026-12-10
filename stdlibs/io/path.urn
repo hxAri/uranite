@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-30 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/path.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Path manipulation utilities. Pure string operations for join, dirname,
 # basename, extension. Stat-based checks for exists, isFile, isDir.
@@ -24,17 +25,19 @@ package uranite.io.path
 from uranite.io.stat import FileStat, lstatPath, statPath
 from uranite.io.syscall import {
     F_OK,
-    memoryToPtr,
     raiseFromErrno,
-    readByteAt,
     stringLen,
+    sysAccess
+}
+from uranite.os.arch.native.memory import {
+    memoryToPtr,
+    readByteAt,
     stringToPtr,
-    sysAccess,
     writeByteAt
 }
 from uranite.memory.memory import Memory
 from uranite.os.arch.native.syscall import SYS_GETCWD, scReadlink
-from uranite.os.syscall.invoke import syscall2
+from uranite.os.syscall.invoke import invokeSyscall2
 from uranite.os.syscall.result import SyscallResult
 
 public function join( String basePath, String childPath ) -> String:
@@ -437,7 +440,7 @@ public function absolute( String path ) -> String:
     I64 cwdBufferWords = ( cwdBufferSize + 8 ) / 8
     Memory<I64> cwdBuffer = new Memory<I64>( cwdBufferWords )
     I64 cwdBufferAddress = memoryToPtr( cwdBuffer )
-    SyscallResult syscallResult = syscall2( SYS_GETCWD, cwdBufferAddress, cwdBufferSize )
+    SyscallResult syscallResult = invokeSyscall2( SYS_GETCWD, cwdBufferAddress, cwdBufferSize )
     if syscallResult.isError():
         cwdBuffer.free()
         raiseFromErrno( syscallResult.errorCode(), "getcwd failed" )
