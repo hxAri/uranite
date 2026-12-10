@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/equatable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Equatable interface for types that support equality comparison (== and !=).
+# Defines the Equatable operator contract for equality comparison.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,18 +21,51 @@
 
 package uranite.operators.equatable
 
-interface Equatable<T>:
-    
-    """
-    Interface for types that support equality comparison (== and !=).
-    Implementing types must define structural or semantic equality for their values.
-    """
-    
-    public function equals( self, T other ) -> Boolean:
-        
-        """ Return True if self is equal to the other value. """
-    
-    public function notEquals( self, T other ) -> Boolean:
-        
-        """ Return True if self is not equal to the other value. """
-    
+public interface Equatable<T>:
+
+	"""
+	Contract for types that support equality comparison.
+
+	Implementations define semantic equality between two values of the same
+	type, and provide the complementary inequality check.
+	"""
+
+	public function equals( self, T other ) -> Boolean:
+
+		"""
+		Determine whether this value is equal to another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			Boolean:
+				True when both values are considered equal.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function notEquals( self, T other ) -> Boolean:
+
+		"""
+		Determine whether this value differs from another value.
+
+		Parameters:
+			other (T):
+				The value to compare against.
+
+		Returns:
+			Boolean:
+				True when both values are considered different.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Equatable
+}
