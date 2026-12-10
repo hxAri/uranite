@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all error and exception handling types including Throwable, Error, Exception, Warning, and Traceback.
+# Errors package uranite.errors
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -24,29 +25,35 @@ from uranite.errors.error import Error
 from uranite.errors.exception import Exception
 from uranite.errors.interrupt import KeyboardInterruptError
 from uranite.errors.lookup import IndexError, KeyError, LookupError
-from uranite.errors.panic import PanicContext, PanicHandler, PanicReason
+from uranite.errors.os import OSError
+from uranite.errors.panic import PanicHandler
+from uranite.errors.runtime import __uranite_release_traceback_of
 from uranite.errors.state import CapacityError, NotImplementedError, StateError
-from uranite.errors.throwable import Throwable
-from uranite.errors.traceback.traceback import Traceback
+from uranite.errors.throwable import Throwable, formatter
+from uranite.errors.traceback import Frame, Traceback, TracebackIterator
 from uranite.errors.type import TypeError
 from uranite.errors.value import ValueError
 from uranite.errors.warning import Warning
 
 export {
-    CapacityError,
-    Error,
-    Exception,
-    IndexError,
-    KeyError,
-    LookupError,
-    NotImplementedError,
-    PanicContext,
-    PanicHandler,
-    PanicReason,
-    StateError,
-    Throwable,
-    Traceback,
-    TypeError,
-    ValueError,
-    Warning
+	CapacityError,
+	Error,
+	Exception,
+	Frame,
+	IndexError,
+	KeyError,
+	KeyboardInterruptError,
+	LookupError,
+	NotImplementedError,
+	OSError,
+	PanicHandler,
+	StateError,
+	Throwable,
+	Traceback,
+	TracebackIterator,
+	TypeError,
+	ValueError,
+	Warning,
+	__uranite_release_traceback_of,
+	formatter
 }
