@@ -91,10 +91,6 @@ function main() {
 					puts "${filename/${basepath}\//}: silently skipped because low priority"
 					continue
 				fi
-				if [[ "$filename" =~ [aA]delia ]]; then
-					puts "${filename/${basepath}\//}: silently skipped because low priority"
-					continue
-				fi
 				cd "$basepath" || continue
 				local binary="${filename%.urn}"
 				local totals=$((totals+1))
