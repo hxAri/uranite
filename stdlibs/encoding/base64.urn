@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/encoding/base64.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # RFC 4648 Base64 encoding and decoding. Provides functions to encode raw
 # binary data into Base64 ASCII strings and decode Base64 strings back to
@@ -24,11 +25,11 @@
 package uranite.encoding.base64
 
 from uranite.errors.error import Error
-from uranite.functions.builtin import ptrToString
-from uranite.io.syscall import {
+from uranite.os.arch.native.memory import ptrToString
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
     readByteAt,
     readI64At,
-    stringLen,
     stringToPtr,
     writeByteAt,
     writeI64At
