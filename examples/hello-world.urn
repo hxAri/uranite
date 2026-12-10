@@ -1,11 +1,12 @@
+
 # 
 # @author hxAri (hxari)
 # @create 2026-05-01 15:45
-# @update 2026-06-21 01:44
-# @github https://github.com/uranite-lang/uranite/blob/prod/examples/
+# @update 2026-12-05 12:09
+# @github https://github.com/uranite-lang/uranite/blob/prod/examples/hello-world.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 # 
 # The classic Hello World example demonstrating basic Uranite syntax.
 # 
