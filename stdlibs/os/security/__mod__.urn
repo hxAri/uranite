@@ -1,14 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/security/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all public symbols from the security submodules including capability
-# tokens, capability flags, handle entries, and per-process handle tables.
+# OS security package uranite.os.security
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -23,10 +23,16 @@ package uranite.os.security
 
 from uranite.os.security.capability import Capability, CapabilityFlag
 from uranite.os.security.handle import HandleEntry, HandleTable
+from uranite.os.security.identity import NOBODY_GID, NOBODY_UID, ProcessIdentity, ROOT_GID, ROOT_UID
 
 export {
-    Capability,
-    CapabilityFlag,
-    HandleEntry,
-    HandleTable
+	Capability,
+	CapabilityFlag,
+	HandleEntry,
+	HandleTable,
+	NOBODY_GID,
+	NOBODY_UID,
+	ProcessIdentity,
+	ROOT_GID,
+	ROOT_UID
 }
