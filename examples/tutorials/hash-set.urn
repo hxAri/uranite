@@ -2,10 +2,11 @@
 #
 # @author hxAri (hxari)
 # @create 2026-05-03 22:00
-# @github https://github.com/uranite-lang/uranite
+# @update 2026-12-05 12:12
+# @github https://github.com/uranite-lang/uranite/blob/prod/examples/tutorials/hash-set.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # HashSet<E> compilation and runtime test.
 #
