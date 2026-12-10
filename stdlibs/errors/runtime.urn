@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-08-24 00:00
-# @github https://github.com/uranite-lang/uranite
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/errors/runtime.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Declares extern bindings to the Uranite C exception runtime for
-# releasing heap memory captured alongside raised throwables.
+# Declares extern bindings to the C exception runtime for throwable cleanup.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,8 +22,20 @@
 package uranite.errors.runtime
 
 extern function __uranite_release_traceback_of( I64 throwableObjectAddress ) -> Void;
-""" Release the heap-allocated traceback attached to the throwable stored at the given object address, freeing the frame buffer, every captured frame record, and the traceback container itself. Has no effect when the throwable carries no traceback or when the address is zero. """
+
+"""
+Release the heap-allocated traceback attached to a throwable object.
+
+Parameters:
+	throwableObjectAddress (I64):
+		Raw address of the throwable object. A zero address or an object
+		without an attached traceback has no effect.
+
+Complexity:
+	Time: O(n)
+	Space: O(1)
+"""
 
 export {
-    __uranite_release_traceback_of
+	__uranite_release_traceback_of
 }
