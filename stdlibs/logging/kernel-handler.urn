@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-11 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/logging/kernel-handler.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Log handler that writes to the kernel event log ring buffer. Maps
 # high-level log operations to the kernel EventLog's numeric
@@ -193,7 +194,5 @@ public class KernelLogHandler:
         self.eventLog.destroy()
 
 export {
-    EventLog,
-    KernelLogHandler,
-    KernelLogLevel
+    KernelLogHandler
 }
