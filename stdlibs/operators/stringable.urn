@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/stringable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Stringable interface for types that can produce a human-readable string representation.
+# Defines the Stringable operator contract for string representation.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,13 +21,27 @@
 
 package uranite.operators.stringable
 
-interface Stringable:
-    
-    """
-    Interface for types that can produce a human-readable string representation.
-    Implementing types must define how to convert their value to a String.
-    """
-    
-    public function toString( self ) -> String:
-        
-        """ Return a human-readable string representation of this value. """
+public interface Stringable:
+
+	"""
+	Contract for types that can produce a human-readable string
+	representation.
+	"""
+
+	public function toString( self ) -> String:
+
+		"""
+		Produce a string representation of this value.
+
+		Returns:
+			String:
+				A human-readable representation of the value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+export {
+	Stringable
+}
