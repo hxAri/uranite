@@ -1,11 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/requests/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
+#
+# Requests package uranite.requests
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -18,39 +21,40 @@
 
 package uranite.requests
 
-from uranite.requests.errors import HTTPError, RequestConnectionError, RequestError, RequestTimeoutError
-from uranite.requests.headers import Headers, parseHeaders
 from uranite.requests.requests import {
     del,
     get,
+    head,
+    options,
     patch,
     post,
-    postForm,
     put,
     request
 }
-from uranite.requests.response import Response
+from uranite.requests.errors import {
+    ConnectionError,
+    HTTPError,
+    InvalidUrlError,
+    RequestError,
+    TimeoutError,
+    TooManyRedirectsError
+}
 from uranite.requests.session import Session
-from uranite.requests.url import InvalidURLError, ParsedURL, parseIPv4, parseURL
 
 export {
+    ConnectionError,
     HTTPError,
-    Headers,
-    InvalidURLError,
-    ParsedURL,
-    RequestConnectionError,
+    InvalidUrlError,
     RequestError,
-    RequestTimeoutError,
-    Response,
     Session,
+    TimeoutError,
+    TooManyRedirectsError,
     del,
     get,
-    parseHeaders,
-    parseIPv4,
-    parseURL,
+    head,
+    options,
     patch,
     post,
-    postForm,
     put,
     request
 }
