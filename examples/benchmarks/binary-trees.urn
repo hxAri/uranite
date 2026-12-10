@@ -2,11 +2,11 @@
 #
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-08-04 00:51
+# @update 2026-12-04 00:21
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/binary-trees.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Binary-trees benchmark using Arena<T> pool allocation.
 # Nodes are bump-allocated from a contiguous arena per tree,
@@ -23,6 +23,7 @@
 
 package uranite.examples.benchmarks.binary-trees
 
+from uranite.math import abs
 from uranite.functions.externs import clock
 from uranite.io.console import puts
 from uranite.language.int import Int
@@ -31,25 +32,23 @@ from uranite.memory.arena import Arena
 
 class Node:
     
-    public ?Node left
-    public ?Node right
     public I64 tag
     
+    public function Node( self, public ?Node left=None, public ?Node right=None ) -> Node:
+        self.tag = 0
+    
     public function check( self ) -> I64:
-        if self.left == None:
-            return 1
-        return 1 + self.left.check() + self.right.check()
+        if self.left is not None:
+            return 1 + self.left.check() + self.right.check()
+        return 1
 
 function bottomUpTree( Int depth, Arena<Node> pool ) -> Node:
-    Node n = pool.alloc()
+    Node node = pool.alloc()
     if depth > 0:
-        n.left = bottomUpTree( depth - 1, pool )
-        n.right = bottomUpTree( depth - 1, pool )
-    else:
-        n.left = None
-        n.right = None
-    n.tag = 0
-    return n
+        node.left = bottomUpTree( depth - 1, pool )
+        node.right = bottomUpTree( depth - 1, pool )
+    node.tag = 0
+    return node
 
 function treeSize( Int depth ) -> Int:
     if depth <= 0:
@@ -61,16 +60,16 @@ public function main() -> I32:
     Int maxDepth = 21
     Int minDepth = 4
     puts( "Uranite Binary Trees Benchmark (max depth {})".format( maxDepth) )
-    puts( "-   initializing stretch tree" )
+    puts( "  [-] Initializing stretch tree" )
     I64 start = clock()
     Int stretchDepth = maxDepth + 1
     Int stretchNodes = treeSize( stretchDepth )
     Arena<Node> stretchPool = new Arena<Node>( stretchNodes )
     Node stretchTree = bottomUpTree( stretchDepth, stretchPool )
-    puts( "    stretch tree of depth {}: \t\t\t check: {}".format( stretchDepth, stretchTree.check() ) )
+    puts( "      Stretch tree of depth {}: \t\t\t check: {}".format( stretchDepth, stretchTree.check() ) )
     stretchPool.freeAll()
     stretchPool.destroy()
-    puts( "-   initializing long lived tree" )
+    puts( "  [-] Initializing long lived tree" )
     Int longNodes = treeSize( maxDepth )
     Arena<Node> longPool = new Arena<Node>( longNodes )
     Node longLivedTree = bottomUpTree( maxDepth, longPool )
@@ -84,12 +83,12 @@ public function main() -> I32:
             totalCheck+= temp.check()
             pool.freeAll()
             pool.destroy()
-        puts( "    iterations: {}, trees of depth {}: \t check: {}".format( iterations, depth, totalCheck ) )
-    puts( "    long lived tree of depth {}: \t\t check: {}".format( maxDepth, longLivedTree.check() ) )
+        puts( "      Iterations trees: {}: depth: {}: \t check: {}".format( iterations, depth, totalCheck ) )
+    puts( "  Long lived tree of depth {}: \t\t check: {}".format( maxDepth, longLivedTree.check() ) )
     longPool.freeAll()
     longPool.destroy()
     I64 end = clock()
     Double elapsed = ( end - start ) / 1000000.0
-    puts( "-   execution finalized" )
-    puts( "Elapsed time: {} seconds".format( elapsed ) )
+    puts( "  Execution finalized" )
+    puts( "  Elapsed time: {} seconds".format( elapsed ) )
     return 0
