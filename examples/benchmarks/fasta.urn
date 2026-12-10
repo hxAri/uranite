@@ -2,11 +2,11 @@
 # 
 # @author hxAri (hxari)
 # @create 2026-05-04 10:45
-# @update 2026-08-04 01:05
+# @update 2026-12-04 00:21
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/fasta.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 # 
 # Extreme Fasta benchmark for testing I/O, RNG, and string manipulation.
 # 
