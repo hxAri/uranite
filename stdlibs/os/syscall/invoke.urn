@@ -1,17 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-25 00:00
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/syscall/invoke.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Architecture-neutral facade for raw syscall invocation. The actual instruction
-# sequence and register ABI live in the per-architecture syscall module, selected
-# automatically by the compiler's "native" arch token. This module simply
-# re-exports syscall0..6 so existing imports of uranite.os.syscall.invoke keep
-# working unchanged across x86-64, aarch64, and future targets.
+# Architecture-neutral syscall invocation wrappers.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -25,21 +22,204 @@
 package uranite.os.syscall.invoke
 
 from uranite.os.arch.native.syscall import {
-    syscall0,
-    syscall1,
-    syscall2,
-    syscall3,
-    syscall4,
-    syscall5,
-    syscall6
+	syscall0,
+	syscall1,
+	syscall2,
+	syscall3,
+	syscall4,
+	syscall5,
+	syscall6
 }
+from uranite.os.syscall.result import SyscallResult
+
+public function invokeSyscall0( I64 number ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with no arguments.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall0( number )
+
+public function invokeSyscall1( I64 number, I64 arg1 ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with one argument.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+		arg1 (I64):
+			First argument.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall1( number, arg1 )
+
+public function invokeSyscall2( I64 number, I64 arg1, I64 arg2 ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with two arguments.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+		arg1 (I64):
+			First argument.
+		arg2 (I64):
+			Second argument.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall2( number, arg1, arg2 )
+
+public function invokeSyscall3( I64 number, I64 arg1, I64 arg2, I64 arg3 ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with three arguments.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+		arg1 (I64):
+			First argument.
+		arg2 (I64):
+			Second argument.
+		arg3 (I64):
+			Third argument.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall3( number, arg1, arg2, arg3 )
+
+public function invokeSyscall4( I64 number, I64 arg1, I64 arg2, I64 arg3, I64 arg4 ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with four arguments.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+		arg1 (I64):
+			First argument.
+		arg2 (I64):
+			Second argument.
+		arg3 (I64):
+			Third argument.
+		arg4 (I64):
+			Fourth argument.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall4( number, arg1, arg2, arg3, arg4 )
+
+public function invokeSyscall5( I64 number, I64 arg1, I64 arg2, I64 arg3, I64 arg4, I64 arg5 ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with five arguments.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+		arg1 (I64):
+			First argument.
+		arg2 (I64):
+			Second argument.
+		arg3 (I64):
+			Third argument.
+		arg4 (I64):
+			Fourth argument.
+		arg5 (I64):
+			Fifth argument.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall5( number, arg1, arg2, arg3, arg4, arg5 )
+
+public function invokeSyscall6( I64 number, I64 arg1, I64 arg2, I64 arg3, I64 arg4, I64 arg5, I64 arg6 ) -> SyscallResult:
+
+	"""
+	Invoke a syscall with six arguments.
+
+	Parameters:
+		number (I64):
+			Syscall number.
+		arg1 (I64):
+			First argument.
+		arg2 (I64):
+			Second argument.
+		arg3 (I64):
+			Third argument.
+		arg4 (I64):
+			Fourth argument.
+		arg5 (I64):
+			Fifth argument.
+		arg6 (I64):
+			Sixth argument.
+
+	Returns:
+		SyscallResult:
+			Syscall result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return syscall6( number, arg1, arg2, arg3, arg4, arg5, arg6 )
 
 export {
-    syscall0,
-    syscall1,
-    syscall2,
-    syscall3,
-    syscall4,
-    syscall5,
-    syscall6
+	invokeSyscall0,
+	invokeSyscall1,
+	invokeSyscall2,
+	invokeSyscall3,
+	invokeSyscall4,
+	invokeSyscall5,
+	invokeSyscall6
 }
