@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/crypto/hmac.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # HMAC (Hash-based Message Authentication Code) per RFC 2104. Provides
 # HMAC-SHA-256 and HMAC-SHA-512 functions for Kafka SCRAM SASL authentication
@@ -24,8 +25,13 @@ package uranite.crypto.hmac
 
 from uranite.crypto.sha256 import SHA256_BLOCK_SIZE, SHA256_DIGEST_SIZE, Sha256
 from uranite.crypto.sha512 import SHA512_BLOCK_SIZE, SHA512_DIGEST_SIZE, Sha512
-from uranite.functions.builtin import ptrToString
-from uranite.io.syscall import readByteAt, stringLen, stringToPtr, writeByteAt
+from uranite.os.arch.native.memory import ptrToString
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    stringToPtr,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc, dealloc
 
 const I64 IPAD_BYTE = 54
