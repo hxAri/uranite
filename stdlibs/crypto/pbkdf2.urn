@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-06-20 06:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/crypto/pbkdf2.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # PBKDF2 (Password-Based Key Derivation Function 2) per RFC 2898. Derives
 # cryptographic keys from passwords using iterated HMAC. Used by Kafka
@@ -26,8 +27,13 @@ from uranite.crypto.hmac import hmacSha256, hmacSha512
 from uranite.crypto.sha256 import SHA256_DIGEST_SIZE
 from uranite.crypto.sha512 import SHA512_DIGEST_SIZE
 from uranite.encoding.binary import writeI32Be
-from uranite.functions.builtin import ptrToString
-from uranite.io.syscall import readByteAt, stringLen, stringToPtr, writeByteAt
+from uranite.os.arch.native.memory import ptrToString
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    stringToPtr,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc, dealloc
 
 public function pbkdf2HmacSha256( I64 passwordAddress, I64 passwordLength, I64 saltAddress, I64 saltLength, I64 iterations, I64 outputAddress, I64 outputLength ) -> Void:
