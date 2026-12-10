@@ -1,16 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/sync/spinlock.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Atomic spinlock primitives. Provides two classes: Spinlock for user-space
-# or kernel code that manages interrupts externally, and SpinlockIrq for
-# kernel-context use that automatically saves and restores interrupt state
-# around lock acquisition to prevent deadlock from interrupt handlers.
+# Atomic spinlock primitives for user-space and interrupt-safe kernel use.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -23,203 +21,187 @@
 
 package uranite.os.sync.spinlock
 
-from uranite.os.arch.cpu import disableInterrupts, enableInterrupts, readRflags
+from uranite.os.arch.cpu import CPU
 
 public class Spinlock:
 
-    """
-    Atomic spinlock using xchg instruction for mutual exclusion. Suitable
-    for user-space code or kernel code where interrupt management is handled
-    externally by the caller. Does not modify interrupt state. For kernel
-    contexts requiring automatic interrupt safety, use SpinlockIrq instead.
-    """
+	"""
+	Atomic spinlock for mutual exclusion.
 
-    protect I64 locked
+	`Spinlock` does not modify interrupt state. Use `SpinlockIrq` when
+	interrupt handlers may contend on the same lock.
+	"""
 
-    public function Spinlock( self ) -> Void:
+	protect I64 locked
 
-        """
-        Construct an unlocked spinlock with the locked flag initialized
-        to zero.
-        """
+	public function Spinlock( self ) -> Void:
 
-        self.locked = 0
+		"""
+		Create an unlocked spinlock.
 
-    public function lock( self ) -> Void:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """
-        Acquire the spinlock by spinning in a loop using atomic xchg
-        until the lock is acquired. The pause instruction hints the CPU
-        to reduce power consumption during the spin wait.
-        
-        Complexity:
-            Time: O(n)
-            Space: O(1)
-        """
+		self.locked = 0
 
-        I64 expected = 1
-        I64 old = 1
-        I64 lockAddr = addressof self.locked
-        while old != 0:
-            asm volatile:
-                x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
-                aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
-            if old != 0:
-                asm volatile:
-                    x86-64 "pause"
-                    aarch64 "yield"
+	public function lock( self ) -> Void:
 
-    public function unlock( self ) -> Void:
+		"""
+		Acquire the spinlock, spinning until it becomes available.
 
-        """
-        Release the spinlock by clearing the lock flag with a memory
-        barrier to ensure all writes performed while the lock was held
-        are visible before release.
-        """
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-        asm volatile "" : : : clobber( "memory" )
-        self.locked = 0
+		I64 expected = 1
+		I64 old = 1
+		I64 lockAddr = addressof self.locked
+		while old != 0:
+			asm volatile:
+				x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
+				aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
+			if old != 0:
+				asm volatile:
+					x86-64 "pause"
+					aarch64 "yield"
 
-    public function tryLock( self ) -> Boolean:
+	public function unlock( self ) -> Void:
 
-        """
-        Attempt to acquire the spinlock without spinning. Performs a
-        single atomic exchange and returns True if the lock was
-        successfully acquired, False if already held.
+		"""
+		Release the spinlock.
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        I64 expected = 1
-        I64 old = 0
-        I64 lockAddr = addressof self.locked
-        asm volatile:
-            x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
-            aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
-        if old != 0:
-            return False
-        return True
+		asm volatile "" : : : clobber( "memory" )
+		self.locked = 0
 
-    public function isLocked( self ) -> Boolean:
+	public function isLocked( self ) -> Boolean:
 
-        """ Return whether the spinlock is currently held. """
+		"""
+		Check whether the lock is currently held.
 
-        return self.locked != 0
+		Returns:
+			Boolean:
+				True when the lock is held.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.locked != 0
+
 
 public class SpinlockIrq:
 
-    """
-    Interrupt-safe spinlock for kernel-context use. Saves the processor
-    interrupt state (RFLAGS IF bit) and disables maskable interrupts before
-    acquiring the lock, then restores the previous interrupt state on
-    release. This prevents deadlock when an interrupt handler running on the
-    same CPU attempts to acquire a lock already held by the interrupted code
-    path. Each SpinlockIrq instance stores its own saved flags, so nested
-    locking across different instances is safe.
-    """
+	"""
+	Interrupt-safe spinlock for kernel-context use.
 
-    protect I64 locked
-    protect I64 savedFlags
+	This variant disables maskable interrupts before acquisition and restores
+	the previous interrupt state on release.
+	"""
 
-    public function SpinlockIrq( self ) -> Void:
+	protect I64 locked
+	protect I64 savedFlags
 
-        """
-        Construct an unlocked interrupt-safe spinlock with the locked flag
-        and saved RFLAGS both initialized to zero.
+	public function SpinlockIrq( self ) -> Void:
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+		"""
+		Create an unlocked interrupt-safe spinlock.
 
-        self.locked = 0
-        self.savedFlags = 0
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-    public function lock( self ) -> Void:
+		self.locked = 0
+		self.savedFlags = 0
 
-        """
-        Acquire the spinlock with interrupt protection. Reads the current
-        RFLAGS register to capture the interrupt enable state, disables
-        maskable interrupts via cli, then spins using atomic xchg until
-        the lock is acquired. The saved RFLAGS value is stored for
-        restoration when the lock is released.
+	public function lock( self ) -> Void:
 
-        Complexity:
-            Time: O(n)
-            Space: O(1)
-        """
+		"""
+		Acquire the lock while preserving interrupt state.
 
-        I64 flagsBeforeLock = readRflags()
-        disableInterrupts()
-        I64 expected = 1
-        I64 old = 1
-        I64 lockAddr = addressof self.locked
-        while old != 0:
-            asm volatile:
-                x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
-                aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
-            if old != 0:
-                asm volatile:
-                    x86-64 "pause"
-                    aarch64 "yield"
-        self.savedFlags = flagsBeforeLock
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
 
-    public function unlock( self ) -> Void:
+		I64 flagsBeforeLock = CPU.readRflags()
+		CPU.disableInterrupts()
+		I64 expected = 1
+		I64 old = 1
+		I64 lockAddr = addressof self.locked
+		while old != 0:
+			asm volatile:
+				x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
+				aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
+			if old != 0:
+				asm volatile:
+					x86-64 "pause"
+					aarch64 "yield"
+		self.savedFlags = flagsBeforeLock
 
-        """
-        Release the spinlock and restore the interrupt state that was active
-        before lock acquisition. A memory barrier ensures all writes performed
-        while the lock was held are visible before release. Interrupts are
-        re-enabled only if the IF flag (bit 9) was set in the saved RFLAGS
-        register, preserving the caller's original interrupt disposition.
-        """
+	public function unlock( self ) -> Void:
 
-        I64 flagsBeforeUnlock = self.savedFlags
-        asm volatile "" : : : clobber( "memory" )
-        self.locked = 0
-        I64 interruptFlagMask = 512
-        if ( flagsBeforeUnlock & interruptFlagMask ) != 0:
-            enableInterrupts()
+		"""
+		Release the lock and restore the saved interrupt state.
 
-    public function tryLock( self ) -> Boolean:
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        """
-        Attempt to acquire the interrupt-safe spinlock without spinning.
-        Saves RFLAGS and disables interrupts before the single atomic
-        exchange attempt. If the lock is already held, restores the previous
-        interrupt state before returning False. Returns True on successful
-        acquisition.
+		I64 flagsBeforeUnlock = self.savedFlags
+		asm volatile "" : : : clobber( "memory" )
+		self.locked = 0
+		I64 interruptFlagMask = 512
+		if ( flagsBeforeUnlock & interruptFlagMask ) != 0:
+			CPU.enableInterrupts()
 
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
+	public function tryLock( self ) -> Boolean:
 
-        I64 flagsBeforeLock = readRflags()
-        disableInterrupts()
-        I64 expected = 1
-        I64 old = 0
-        I64 lockAddr = addressof self.locked
-        asm volatile:
-            x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
-            aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
-        if old != 0:
-            I64 interruptFlagMask = 512
-            if ( flagsBeforeLock & interruptFlagMask ) != 0:
-                enableInterrupts()
-            return False
-        self.savedFlags = flagsBeforeLock
-        return True
+		"""
+		Try to acquire the lock without spinning.
 
-    public function isLocked( self ) -> Boolean:
+		Returns:
+			Boolean:
+				True when the lock was acquired.
 
-        """ Return whether the interrupt-safe spinlock is currently held. """
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
-        return self.locked != 0
+		I64 flagsBeforeLock = CPU.readRflags()
+		CPU.disableInterrupts()
+		I64 expected = 1
+		I64 old = 0
+		I64 lockAddr = addressof self.locked
+		asm volatile:
+			x86-64 "xchg $0, ($2)" : output( "=r" old ) : input( "0" expected, "r" lockAddr ) : clobber( "memory" )
+			aarch64 "1: ldaxr $0, [$2]; stlxr w16, $1, [$2]; cbnz w16, 1b" : output( "=&r" old ) : input( "r" expected, "r" lockAddr ) : clobber( "memory", "x16" )
+		if old != 0:
+			I64 interruptFlagMask = 512
+			if ( flagsBeforeLock & interruptFlagMask ) != 0:
+				CPU.enableInterrupts()
+			return False
+		self.savedFlags = flagsBeforeLock
+		return True
+
+	public function isLocked( self ) -> Boolean:
+
+		"""Check whether the lock is currently held."""
+
+		return self.locked != 0
 
 export {
-    Spinlock,
-    SpinlockIrq
+	Spinlock,
+	SpinlockIrq
 }
