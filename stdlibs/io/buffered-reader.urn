@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-30 12:00
-# @update 2026-06-21 01:44
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/io/buffered-reader.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Buffered reader wrapping a file descriptor. Reads in chunks for efficiency.
 # Provides single-byte read and readLine for line-oriented processing.
@@ -24,10 +25,12 @@ package uranite.io.buffered-reader
 
 from uranite.io.file import File
 from uranite.io.syscall import {
+    sysClose,
+    sysRead
+}
+from uranite.os.arch.native.memory import {
     memoryToPtr,
     readByteAt,
-    sysClose,
-    sysRead,
     writeByteAt
 }
 from uranite.memory.memory import Memory
