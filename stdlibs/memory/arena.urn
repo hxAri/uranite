@@ -1,14 +1,15 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/arena.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Arena generic class, a bulk bump-pointer pool allocator that
-# allocates a contiguous memory region upfront and sub-allocates via pointer bumping.
+# Provides the Arena intrinsic, a bump-pointer allocation region backed by
+# compiler-generated memory operations.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -25,65 +26,93 @@ from uranite.language.int import Int
 from uranite.language.void import Void
 
 public final native class Arena<T>:
-    
-    """
-    Bulk arena allocator that allocates a contiguous memory region upfront
-    and sub-allocates individual elements via pointer bumping. All allocations
-    can be freed in constant time by resetting the bump pointer.
-    """
-    
-    public native function Arena( self, Int capacity ) -> Void:
-        
-        """
-        Construct a new arena with the given capacity.
-        
-        Allocates a contiguous memory block of capacity * sizeof(T) bytes
-        and initializes the bump pointer to zero.
-        
-        Parameters:
-            capacity (Int):
-                The maximum number of elements the arena can hold.
-        """
-    
-    public native function alloc( self ) -> T:
-        
-        """
-        Bump-allocate one element from the arena.
-        
-        Advances the internal bump pointer by one slot and returns a pointer
-        to the newly allocated slot. Behavior is undefined if the arena is full.
-        
-        Returns:
-            T:
-                A pointer to the newly allocated element slot.
-        """
-    
-    public native function freeAll( self ) -> Void:
-        
-        """
-        Reset the bump pointer to zero, logically freeing all allocations.
-        
-        This operation runs in constant time regardless of the number of
-        allocated elements. The underlying memory block is retained for reuse.
-        """
-    
-    public native function destroy( self ) -> Void:
-        
-        """
-        Free the underlying memory block allocated by the arena.
-        
-        After calling destroy, the arena must not be used again. This releases
-        all memory back to the system.
-        """
-    
-    public native function count( self ) -> Int:
-        
-        """ Return the number of currently allocated element slots in the arena. """
-    
-    public native function capacity( self ) -> Int:
-        
-        """ Return the total capacity of the arena in number of element slots. """
+
+	"""
+	Contiguous bump-pointer arena for fast bulk allocation.
+
+	An arena preallocates storage for a fixed number of elements. Individual
+	allocations advance an internal cursor, and `freeAll` resets the arena in
+	constant time without releasing the backing block.
+	"""
+
+	public native function Arena( self, Int capacity ) -> Void:
+
+		"""
+		Create an arena with capacity for a fixed number of elements.
+
+		Parameters:
+			capacity (Int):
+				The maximum number of elements the arena can hold.
+
+		Complexity:
+			Time: O(1)
+			Space: O(n)
+		"""
+
+	public native function alloc( self ) -> T:
+
+		"""
+		Allocate the next element slot from the arena.
+
+		Returns:
+			T:
+				A reference to the allocated element slot.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function freeAll( self ) -> Void:
+
+		"""
+		Reset the arena cursor, logically releasing all allocations.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function destroy( self ) -> Void:
+
+		"""
+		Release the arena backing storage.
+
+		After this call, the arena must not be used.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function count( self ) -> Int:
+
+		"""
+		Return the number of elements currently allocated.
+
+		Returns:
+			Int:
+				The current allocation count.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public native function capacity( self ) -> Int:
+
+		"""
+		Return the maximum number of elements the arena can hold.
+
+		Returns:
+			Int:
+				The arena capacity.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
 export {
-    Arena
+	Arena
 }
