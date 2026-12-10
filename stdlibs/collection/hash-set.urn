@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-09 05:00
-# @update 2026-07-29 17:30
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/collection/hash-set.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Provides HashSet, a hash-based set using open addressing with linear probing
 # for storing unique elements, and its companion HashSetIterator for traversal.
