@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-06-05 18:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/string/builder.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # StringBuilder: mutable byte buffer with dynamic growth for efficient
 # string construction. Avoids O(n^2) repeated concatenation. Uses mmap
@@ -22,11 +23,19 @@
 
 package uranite.string.builder
 
-from uranite.convert.convert import floatToString, intToString
+from uranite.convert.convert import {
+	floatToString,
+	intToString
+}
 from uranite.errors.lookup import IndexError
 from uranite.errors.value import ValueError
-from uranite.functions.builtin import ptrToString
-from uranite.io.syscall import readByteAt, stringLen, stringToPtr, writeByteAt
+from uranite.os.arch.native.memory import ptrToString
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import {
+    readByteAt,
+    stringToPtr,
+    writeByteAt
+}
 from uranite.memory.allocator import alloc, dealloc, realloc
 
 const I64 INITIAL_CAPACITY = 64
