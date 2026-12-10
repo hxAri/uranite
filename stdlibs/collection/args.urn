@@ -1,11 +1,12 @@
+
 #
 # @author hxAri (hxari)
 # @create 2026-05-28 01:00
-# @update 2026-07-20 02:14
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/collection/args.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
 # Variadic parameter container. Wraps a Memory<T> buffer with a count.
 # Constructed by the compiler at call sites for Type name[] parameters.
