@@ -1,14 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/net/__mod__.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Re-exports all public symbols from the networking stack submodules including
-# Ethernet L2, IPv4 L3, TCP and UDP L4 transports, and the socket API.
+# OS networking package uranite.os.net
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -21,6 +21,27 @@
 
 package uranite.os.net
 
+from uranite.os.net.address import HostAddress, parseHostPort, parseIpv4, resolveHostname
+from uranite.os.net.dns import {
+    DNS_A_RECORD_RDLENGTH,
+    DNS_FLAGS_STANDARD_QUERY,
+    DNS_HEADER_SIZE,
+    DNS_LABEL_COMPRESSION_MASK,
+    DNS_MAX_RESPONSE_SIZE,
+    DNS_PORT,
+    DNS_QCLASS_IN,
+    DNS_QTYPE_A,
+    DNS_QUERY_ID,
+    DnsResolver
+}
+from uranite.os.net.errors import {
+    AddressInUseError,
+    ConnectionError,
+    ConnectionRefusedError,
+    ConnectionResetError,
+    SocketError,
+    TimeoutError
+}
 from uranite.os.net.ethernet import {
     ArpTable,
     ETHERTYPE_ARP,
@@ -29,6 +50,23 @@ from uranite.os.net.ethernet import {
     ETH_MIN_PAYLOAD,
     ETH_MTU,
     EthernetFrame
+}
+from uranite.os.net.http import {
+    HttpConnectionError,
+    HttpError,
+    HttpParseError,
+    HttpRequest,
+    HttpResponse,
+    HttpTimeoutError,
+    del,
+    get,
+    head,
+    options,
+    parseResponse,
+    patch,
+    post,
+    put,
+    sendRequest
 }
 from uranite.os.net.ipv4 import {
     Ipv4Header,
@@ -43,6 +81,7 @@ from uranite.os.net.ipv4 import {
     ipOctet3,
     isSameSubnet
 }
+from uranite.os.net.protocol import NetworkStack
 from uranite.os.net.socket import {
     AF_INET,
     AF_INET6,
@@ -68,19 +107,54 @@ from uranite.os.net.tcp import {
     TcpHeader,
     TcpState
 }
+from uranite.os.net.tls import {
+    CONTENT_TYPE_ALERT,
+    CONTENT_TYPE_APPLICATION_DATA,
+    CONTENT_TYPE_CHANGE_CIPHER_SPEC,
+    CONTENT_TYPE_HANDSHAKE,
+    TLS_VERSION_10,
+    TLS_VERSION_12,
+    TlsSocket
+}
 from uranite.os.net.udp import UDP_HEADER_SIZE, UdpBindTable, UdpHeader
 
 export {
     AF_INET,
     AF_INET6,
+    AddressInUseError,
     ArpTable,
+    CONTENT_TYPE_ALERT,
+    CONTENT_TYPE_APPLICATION_DATA,
+    CONTENT_TYPE_CHANGE_CIPHER_SPEC,
+    CONTENT_TYPE_HANDSHAKE,
+    ConnectionError,
+    ConnectionRefusedError,
+    ConnectionResetError,
+    DNS_A_RECORD_RDLENGTH,
+    DNS_FLAGS_STANDARD_QUERY,
+    DNS_HEADER_SIZE,
+    DNS_LABEL_COMPRESSION_MASK,
+    DNS_MAX_RESPONSE_SIZE,
+    DNS_PORT,
+    DNS_QCLASS_IN,
+    DNS_QTYPE_A,
+    DNS_QUERY_ID,
+    DnsResolver,
     ETHERTYPE_ARP,
     ETHERTYPE_IPV4,
     ETHERTYPE_IPV6,
     ETH_MIN_PAYLOAD,
     ETH_MTU,
     EthernetFrame,
+    HostAddress,
+    HttpConnectionError,
+    HttpError,
+    HttpParseError,
+    HttpRequest,
+    HttpResponse,
+    HttpTimeoutError,
     Ipv4Header,
+    NetworkStack,
     PROTO_ICMP,
     PROTO_TCP,
     PROTO_UDP,
@@ -93,6 +167,7 @@ export {
     SOCKET_RAW,
     SOCKET_STREAM,
     SOCKET_UNBOUND,
+    SocketError,
     SocketTable,
     TCP_ACK,
     TCP_FIN,
@@ -101,16 +176,32 @@ export {
     TCP_RST,
     TCP_SYN,
     TCP_URG,
+    TLS_VERSION_10,
+    TLS_VERSION_12,
     TcpConnectionTable,
     TcpHeader,
     TcpState,
+    TimeoutError,
+    TlsSocket,
     UDP_HEADER_SIZE,
     UdpBindTable,
     UdpHeader,
+    del,
+    get,
+    head,
     ipAddr,
     ipOctet0,
     ipOctet1,
     ipOctet2,
     ipOctet3,
-    isSameSubnet
+    isSameSubnet,
+    options,
+    parseHostPort,
+    parseIpv4,
+    parseResponse,
+    patch,
+    post,
+    put,
+    resolveHostname,
+    sendRequest
 }
