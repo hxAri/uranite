@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/indexable.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the Indexable interface for types that support bracket-style element access.
+# Defines the Indexable operator contract for keyed element access.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,32 +21,81 @@
 
 package uranite.operators.indexable
 
-from uranite.language.boolean import Boolean
-
 public interface Indexable<K, V>:
-    
-    """
-    Interface for types that support bracket-style element access (obj[key]).
-    Implementing types must define how to retrieve and store values by key.
-    """
-    
-    public function get( self, K key ) -> V:
-        
-        """ Retrieve the value associated with the given key. """
-    
-    public function set( self, K key, V value ) -> Void:
-        
-        """ Store the given value at the given key, replacing any existing value. """
-    
-    public function remove( self, K key ) -> Void:
-        
-        """ Delete the value associated with the given key. """
-    
-    public function contains( self, K key ) -> Boolean:
-        
-        """ Check whether the given key exists in this container. """
 
+	"""
+	Contract for types that support keyed element access.
+
+	Implementations define how values are read, written, removed, and tested
+	by key.
+	"""
+
+	public function get( self, K key ) -> V:
+
+		"""
+		Retrieve the value associated with a key.
+
+		Parameters:
+			key (K):
+				The key to look up.
+
+		Returns:
+			V:
+				The value associated with the key.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function set( self, K key, V value ) -> Void:
+
+		"""
+		Store a value under a key, replacing any existing association.
+
+		Parameters:
+			key (K):
+				The key to store under.
+			value (V):
+				The value to associate with the key.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function remove( self, K key ) -> Void:
+
+		"""
+		Remove the association for a key.
+
+		Parameters:
+			key (K):
+				The key whose association should be removed.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+	public function contains( self, K key ) -> Boolean:
+
+		"""
+		Check whether a key has an association in this container.
+
+		Parameters:
+			key (K):
+				The key to test.
+
+		Returns:
+			Boolean:
+				True when the key is present.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
 
 export {
-    Indexable
+	Indexable
 }
