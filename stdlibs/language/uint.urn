@@ -1,13 +1,14 @@
+
 #
 # @author hxAri (hxari)
-# @create 2026-05-09 05:00
-# @update 2026-06-21 01:44
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/language/uint.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite Licence under GNU General Public Licence v3
+# Uranite License under GNU General Public License v3
 #
-# Provides the UInt base class for all unsigned integer types, with arithmetic, comparison, and bitwise operations.
+# Defines the UInt base class for unsigned integer wrapper types.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -20,147 +21,98 @@
 
 package uranite.language.uint
 
-class UInt:
-    
-    """
-    Base class for all unsigned integer types (U8, U16, U32, U64).
-    Stores the value internally as U64 and provides arithmetic, comparison, and bitwise operations.
-    """
-    
-    protect U64 value
-    
-    public function UInt( self, U64 value ) -> Void:
-        
-        """ Construct a new UInt wrapping the given U64 value. """
-        
-        self.value = value
-    
-    public function getValue( self ) -> U64:
-        
-        """ Return the underlying U64 value. """
-        
-        return self.value
-    
-    public function toString( self ) -> String:
-        
-        """ Return the string representation of this unsigned integer value. """
-        
-        return self.value as String
-    
-    public function add( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt containing the sum of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value + other.value )
-    
-    public function subtract( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt containing the difference of self minus other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value - other.value )
-    
-    public function multiply( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt containing the product of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value * other.value )
-    
-    public function divide( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt containing the quotient of self divided by other using integer division.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value / other.value )
-    
-    public function modulo( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt containing the remainder of self divided by other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value % other.value )
-    
-    public function equals( self, UInt other ) -> Boolean:
-        
-        """ Return True if self and other have the same numeric value. """
-        
-        return self.value == other.value
-    
-    public function compareTo( self, UInt other ) -> I32:
-        
-        """
-        Compare self to other, returning -1 if less, 0 if equal, or 1 if greater.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        if self.value < other.value:
-            return -1
-        if self.value > other.value:
-            return 1
-        return 0
-    
-    public function bitwiseAnd( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt with the bitwise AND of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value & other.value )
-    
-    public function bitwiseOr( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt with the bitwise OR of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value | other.value )
-    
-    public function bitwiseXor( self, UInt other ) -> UInt:
-        
-        """
-        Return a new UInt with the bitwise XOR of self and other.
-        
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-        
-        return new UInt( self.value ^ other.value )
+public class UInt:
+
+	"""
+	Base class for unsigned integer wrapper types.
+
+	The value is stored internally as `U64` for uniform arithmetic.
+	"""
+
+	protect U64 value
+
+	public function UInt( self, U64 value ) -> Void:
+
+		"""Create a UInt wrapper from a U64 value."""
+
+		self.value = value
+
+	public native function getValue( self ) -> U64:
+
+		"""Return the underlying U64 value."""
+
+		return self.value
+
+	public native function toString( self ) -> String:
+
+		"""Return the string representation of this value."""
+
+		return self.value as String
+
+	public native function add( self, UInt other ) -> UInt:
+
+		"""Return the sum of this value and another UInt."""
+
+		return new UInt( self.value + other.value )
+
+	public native function subtract( self, UInt other ) -> UInt:
+
+		"""Return the difference of this value and another UInt."""
+
+		return new UInt( self.value - other.value )
+
+	public native function multiply( self, UInt other ) -> UInt:
+
+		"""Return the product of this value and another UInt."""
+
+		return new UInt( self.value * other.value )
+
+	public native function divide( self, UInt other ) -> UInt:
+
+		"""Return the integer quotient of this value divided by another UInt."""
+
+		return new UInt( self.value / other.value )
+
+	public native function modulo( self, UInt other ) -> UInt:
+
+		"""Return the remainder of this value divided by another UInt."""
+
+		return new UInt( self.value % other.value )
+
+	public native function equals( self, UInt other ) -> Boolean:
+
+		"""Check whether two UInt values are equal."""
+
+		return self.value == other.value
+
+	public native function compareTo( self, UInt other ) -> I32:
+
+		"""Compare this value to another UInt."""
+
+		if self.value < other.value:
+			return -1
+		if self.value > other.value:
+			return 1
+		return 0
+
+	public native function bitwiseAnd( self, UInt other ) -> UInt:
+
+		"""Return the bitwise AND of this value and another UInt."""
+
+		return new UInt( self.value & other.value )
+
+	public native function bitwiseOr( self, UInt other ) -> UInt:
+
+		"""Return the bitwise OR of this value and another UInt."""
+
+		return new UInt( self.value | other.value )
+
+	public native function bitwiseXor( self, UInt other ) -> UInt:
+
+		"""Return the bitwise XOR of this value and another UInt."""
+
+		return new UInt( self.value ^ other.value )
+
+export {
+	UInt
+}
