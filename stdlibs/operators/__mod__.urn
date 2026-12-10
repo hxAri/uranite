@@ -1,0 +1,48 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/operators/__mod__.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Operators package uranite.operators
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.operators
+
+from uranite.operators.addable import Addable
+from uranite.operators.comparable import Comparable
+from uranite.operators.dividable import Dividable
+from uranite.operators.equatable import Equatable
+from uranite.operators.hashable import Hashable
+from uranite.operators.indexable import Indexable
+from uranite.operators.modulable import Modulable
+from uranite.operators.multipliable import Multipliable
+from uranite.operators.negatable import Negatable
+from uranite.operators.stringable import Stringable
+from uranite.operators.subtractable import Subtractable
+
+export {
+	Addable,
+	Comparable,
+	Dividable,
+	Equatable,
+	Hashable,
+	Indexable,
+	Modulable,
+	Multipliable,
+	Negatable,
+	Stringable,
+	Subtractable
+}
