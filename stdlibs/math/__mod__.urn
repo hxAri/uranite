@@ -1,5 +1,25 @@
+
+#
+# @author hxAri (hxari)
+# @create -
+# @update 2026-12-05 12:14
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/math/__mod__.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
 package uranite.math
 
+from uranite.math.bigint import BIGINT_BASE, BIGINT_BASE_DIGITS, BigInt, fromI64, fromString
 from uranite.math.errors import ArithmeticError, OverflowError, UnderflowError, ZeroDivisionError
 from uranite.math.math import {
     E,
@@ -32,6 +52,7 @@ from uranite.math.math import {
     minF64,
     pow,
     powF64,
+    powI64,
     round,
     sign,
     signF64,
@@ -41,6 +62,9 @@ from uranite.math.math import {
 
 export {
     ArithmeticError,
+    BIGINT_BASE,
+    BIGINT_BASE_DIGITS,
+    BigInt,
     E,
     I64_MAX,
     I64_MIN,
@@ -63,6 +87,8 @@ export {
     fabs,
     floor,
     fmod,
+    fromI64,
+    fromString,
     gcd,
     lcm,
     ln,
@@ -74,6 +100,7 @@ export {
     minF64,
     pow,
     powF64,
+    powI64,
     round,
     sign,
     signF64,
