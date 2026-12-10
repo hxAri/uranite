@@ -1,0 +1,108 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Time and datetime error types.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.time.errors
+
+from uranite.errors.error import Error
+
+public class DateTimeError extends Error:
+
+	"""
+	Base error for date and time operations.
+	"""
+
+	public function DateTimeError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Construct a DateTimeError.
+
+		Parameters:
+			message (String):
+				Error message.
+			code (I64):
+				Error code.
+			cause (?Error):
+				Optional cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
+public class DateParseError extends DateTimeError:
+
+	"""
+	Raised when a date/time string cannot be parsed.
+	"""
+
+	public function DateParseError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Construct a DateParseError.
+
+		Parameters:
+			message (String):
+				Error message.
+			code (I64):
+				Error code.
+			cause (?Error):
+				Optional cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
+public class InvalidDateError extends DateTimeError:
+
+	"""
+	Raised when date components are invalid.
+	"""
+
+	public function InvalidDateError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Construct an InvalidDateError.
+
+		Parameters:
+			message (String):
+				Error message.
+			code (I64):
+				Error code.
+			cause (?Error):
+				Optional cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
+export {
+	DateParseError,
+	DateTimeError,
+	InvalidDateError
+}
