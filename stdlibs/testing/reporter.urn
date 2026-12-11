@@ -93,9 +93,9 @@ public class TreeReporter implements TestReporter:
 		else:
 			line.append( "     ✕ " )
 		line.append( result.name )
-		line.append( "  " )
+		line.append( "  (" )
 		line.appendI64( result.durationNanos )
-		line.append( "ns" )
+		line.append( "ns)" )
 		putsln( line.toString() )
 
 	public function onRunEnd( self, I64 totalTests, I64 passed, I64 failed, I64 skipped, I64 totalDurationNs ) -> Void:
@@ -115,9 +115,9 @@ public class TreeReporter implements TestReporter:
 		s1.append( " total" )
 		putsln( s1.toString() )
 		StringBuilder s2 = new StringBuilder()
-		s2.append( "Time      : " )
+		s2.append( "Time      : (" )
 		s2.appendI64( totalDurationNs )
-		s2.append( "ns" )
+		s2.append( "ns)" )
 		putsln( s2.toString() )
 
 public class CompactReporter implements TestReporter:
