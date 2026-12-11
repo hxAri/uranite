@@ -86,6 +86,7 @@ namespace uranite::ir::mir {
 		void generateCastType( const MIRInstruction& instruction );
 		void generateCallFunction( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition );
 		llvm::Value* emitCallOrInvoke( const MIRInstruction& instruction, llvm::Function* callee, std::vector<llvm::Value*>& arguments );
+		llvm::Value* emitIndirectCallOrInvoke( const MIRInstruction& instruction, llvm::FunctionType* calleeType, llvm::Value* calleePointer, std::vector<llvm::Value*>& arguments );
 		llvm::Value* reinterpretErasedPrimitiveResult( const MIRInstruction& instruction, llvm::Value* callResult );
 		void generateReturnValue( const MIRInstruction& instruction );
 		void generateBranchConditional( const MIRInstruction& instruction );
