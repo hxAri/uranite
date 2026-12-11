@@ -370,6 +370,7 @@ namespace uranite::ir::hir {
 			case HIRNodeKind::MoveTransfer: return "MoveTransfer";
 			case HIRNodeKind::AddressOf: return "AddressOf";
 			case HIRNodeKind::Lambda: return "Lambda";
+			case HIRNodeKind::MethodReference: return "MethodReference";
 			case HIRNodeKind::Await: return "Await";
 			case HIRNodeKind::Yield: return "Yield";
 			case HIRNodeKind::MatchExpression: return "MatchExpression";
