@@ -26,14 +26,14 @@ public class TestEntry:
 	"""
 
 	public String name
-	public Callable<Void, <>> fn
+	public Callable<Void, <>> functions
 
-	public function TestEntry( self, String name, Callable<Void, <>> fn ) -> Void:
+	public function TestEntry( self, String name, Callable<Void, <>> functions ) -> Void:
 
 		"""Create a test entry."""
 
 		self.name = name
-		self.fn = fn
+		self.functions = functions
 
 public class TestSuite:
 
@@ -51,11 +51,11 @@ public class TestSuite:
 		self.name = name
 		self.tests = new ArrayList<TestEntry>()
 
-	public function add( self, String name, Callable<Void, <>> fn ) -> Void:
+	public function add( self, String name, Callable<Void, <>> functions ) -> Void:
 
 		"""Register a test callable under the given name."""
 
-		self.tests.add( new TestEntry( name, fn ) )
+		self.tests.add( new TestEntry( name, functions ) )
 
 	public function size( self ) -> I64:
 
