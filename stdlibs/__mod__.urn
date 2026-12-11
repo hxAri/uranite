@@ -25,7 +25,13 @@ from uranite.errors import Error, Exception, Throwable, Warning
 from uranite.language import Boolean, Byte, Char, Object, String, Void
 from uranite.memory import Droper
 
-public final class Uranite;
+public final class Uranite:
+	
+	public const String codename = "ChainReaction"
+	public const String compiler = "2026.1"
+	public const String description = "Accelerated Execution Through Quantum Precision"
+	public const String target = "86-64x"
+	public const String version = "1.0.0"
 
 export {
 	Boolean,
