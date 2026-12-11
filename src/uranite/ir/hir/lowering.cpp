@@ -1643,6 +1643,20 @@ namespace uranite::ir::hir {
 			}
 			case ast::Node::Kind::MemberAccessExpression: {
 				ast::nodes::MemberAccessExpression& memberAccess = static_cast<ast::nodes::MemberAccessExpression&>( *expression );
+				if( memberAccess.isMethodReference ) {
+					HIRNodeSharedPointer receiverExpression = nullptr;
+					if( memberAccess.methodReferenceIsStatic == false ) {
+						receiverExpression = this->lowerExpression( memberAccess.object );
+					}
+					return std::make_shared<HIRMethodReference>(
+						std::move( receiverExpression ),
+						memberAccess.methodReferenceOwnerQualifiedName,
+						memberAccess.member,
+						memberAccess.methodReferenceIsStatic,
+						expression->semanticType,
+						expression->source
+					);
+				}
 				if( memberAccess.builtinMetadataValue.has_value() ) {
 					if( memberAccess.object->kind != ast::Node::Kind::SelfExpression &&
 						memberAccess.object->kind != ast::Node::Kind::ParentExpression &&
