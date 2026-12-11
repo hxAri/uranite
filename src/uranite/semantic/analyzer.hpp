@@ -474,6 +474,9 @@ namespace uranite::semantic {
 			
 			/** @brief The expected return type of the function currently being analyzed. */
 			TypeSharedPointer currentReturnType;
+
+			/** @brief Expected type hint used for target-typed expression resolution (e.g. method references). */
+			TypeSharedPointer expectedTypeHint;
 			
 			ScopeSharedPointer currentScope;
 			ScopeSharedPointer globalScope_;
