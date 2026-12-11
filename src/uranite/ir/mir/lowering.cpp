@@ -3550,6 +3550,190 @@ namespace uranite::ir::mir {
 				addressOf.calledFunctionQualifiedName = addressFunctionName;
 				return this->emitInstruction( addressOf );
 			}
+			case hir::HIRNodeKind::MethodReference: {
+				hir::HIRMethodReference& methodReference = static_cast<hir::HIRMethodReference&>( *hirExpression );
+				semantic::TypeSharedPointer ownerType = this->typeRegistry != nullptr ? this->typeRegistry->lookupType( methodReference.ownerQualifiedName ) : nullptr;
+				if( ownerType == nullptr && this->typeRegistry != nullptr ) {
+					std::string shortOwner = methodReference.ownerQualifiedName;
+					size_t dotPosition = shortOwner.rfind( '.' );
+					if( dotPosition != std::string::npos ) {
+						shortOwner = shortOwner.substr( dotPosition + 1 );
+					}
+					ownerType = this->typeRegistry->lookupType( shortOwner );
+				}
+				semantic::MethodInfo* methodInfo = nullptr;
+				semantic::ClassTypeSharedPointer ownerClassType = nullptr;
+				if( ownerType != nullptr && ownerType->kind == semantic::Type::Kind::Class ) {
+					ownerClassType = std::static_pointer_cast<semantic::ClassType>( ownerType );
+					methodInfo = ownerClassType->findMethod( methodReference.methodName );
+				}
+				if( methodInfo == nullptr || methodInfo->type == nullptr || methodInfo->type->kind != semantic::Type::Kind::Function ) {
+					MIRVariableIdentifier invalidVariable = this->currentFunction->allocateVariable(
+						"_mref.invalid", hirExpression->resolvedType, false
+					);
+					return invalidVariable;
+				}
+				semantic::FunctionTypeSharedPointer functionType = std::static_pointer_cast<semantic::FunctionType>( methodInfo->type );
+				std::string lambdaName = fmt::format( "_UR_mref_{}", this->lambdaCounter++ );
+				MIRVariableIdentifier receiverVariable = INVALID_VARIABLE_IDENTIFIER;
+				if( methodReference.isStaticReference == false && methodReference.receiverExpression != nullptr ) {
+					receiverVariable = this->lowerExpression( methodReference.receiverExpression );
+				}
+				bool hasCapture = ( methodReference.isStaticReference == false );
+				std::string wrapperName = hasCapture ? fmt::format( "{}.wrap", lambdaName ) : lambdaName;
+				std::shared_ptr<MIRFunctionDefinition> savedFunction = this->currentFunction;
+				std::shared_ptr<MIRBasicBlock> savedBlock = this->currentBlock;
+				std::unordered_map<std::string, MIRVariableIdentifier> savedVariableNameMap = this->variableNameMap;
+				std::string savedClassName = this->currentClassName;
+				std::string savedParentClassName = this->currentParentClassName;
+				MIRInstructionIdentifier savedNextInstruction = this->nextInstructionIdentifier;
+				std::shared_ptr<MIRFunctionDefinition> thunkFunction = std::make_shared<MIRFunctionDefinition>();
+				thunkFunction->functionName = lambdaName;
+				thunkFunction->returnTypeDescriptor = functionType->returnType;
+				thunkFunction->sourceLocation = methodReference.sourceLocation;
+				this->currentFunction = thunkFunction;
+				this->nextInstructionIdentifier = 0;
+				this->variableNameMap.clear();
+				this->currentClassName = "";
+				this->currentParentClassName = "";
+				std::shared_ptr<MIRBasicBlock> thunkEntry = thunkFunction->createBasicBlock( "entry" );
+				this->switchToBlock( thunkEntry );
+				thunkFunction->entryBlockIdentifier = thunkEntry->blockIdentifier;
+				std::vector<MIRVariableIdentifier> explicitParamVars;
+				for( size_t parameterIndex = 0; parameterIndex < functionType->parameterTypes.size(); parameterIndex++ ) {
+					std::string parameterName = fmt::format( "__arg{}", parameterIndex );
+					MIRVariableIdentifier parameterVariable = thunkFunction->allocateVariable(
+						parameterName, functionType->parameterTypes[parameterIndex], false
+					);
+					thunkFunction->variableDescriptorTable[parameterVariable].isParameterVariable = true;
+					thunkFunction->parameterVariableIdentifiers.push_back( parameterVariable );
+					explicitParamVars.push_back( parameterVariable );
+				}
+				if( hasCapture ) {
+					semantic::TypeSharedPointer receiverType = ( methodReference.receiverExpression != nullptr ) ? methodReference.receiverExpression->resolvedType : nullptr;
+					MIRVariableIdentifier captureParam = thunkFunction->allocateVariable( "__recv", receiverType, false );
+					thunkFunction->variableDescriptorTable[captureParam].isParameterVariable = true;
+					thunkFunction->parameterVariableIdentifiers.push_back( captureParam );
+					this->variableNameMap["__recv"] = captureParam;
+					MIRInstruction callInstruction( MIRInstructionKind::CallFunction );
+					callInstruction.calledFunctionQualifiedName = fmt::format( "{}.{}", methodReference.ownerQualifiedName, methodReference.methodName );
+					callInstruction.sourceOperands.push_back( captureParam );
+					for( MIRVariableIdentifier paramVar : explicitParamVars ) {
+						callInstruction.sourceOperands.push_back( paramVar );
+					}
+					callInstruction.operandType = functionType->returnType;
+					if( functionType->returnType != nullptr && functionType->returnType->kind != semantic::Type::Kind::Void ) {
+						MIRVariableIdentifier resultVariable = thunkFunction->allocateVariable( "_mref.result", functionType->returnType, false );
+						callInstruction.destinationVariable = resultVariable;
+						this->emitInstruction( callInstruction );
+						MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+						returnInstruction.sourceOperands.push_back( resultVariable );
+						this->emitTerminator( returnInstruction );
+					}
+					else {
+						this->emitInstruction( callInstruction );
+						MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+						this->emitTerminator( returnInstruction );
+					}
+				}
+				else {
+					MIRInstruction callInstruction( MIRInstructionKind::CallFunction );
+					callInstruction.calledFunctionQualifiedName = fmt::format( "{}.{}", methodReference.ownerQualifiedName, methodReference.methodName );
+					for( MIRVariableIdentifier paramVar : explicitParamVars ) {
+						callInstruction.sourceOperands.push_back( paramVar );
+					}
+					callInstruction.operandType = functionType->returnType;
+					if( functionType->returnType != nullptr && functionType->returnType->kind != semantic::Type::Kind::Void ) {
+						MIRVariableIdentifier resultVariable = thunkFunction->allocateVariable( "_mref.result", functionType->returnType, false );
+						callInstruction.destinationVariable = resultVariable;
+						this->emitInstruction( callInstruction );
+						MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+						returnInstruction.sourceOperands.push_back( resultVariable );
+						this->emitTerminator( returnInstruction );
+					}
+					else {
+						this->emitInstruction( callInstruction );
+						MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+						this->emitTerminator( returnInstruction );
+					}
+				}
+				this->currentModule->functionDefinitions.push_back( thunkFunction );
+				if( hasCapture ) {
+					std::shared_ptr<MIRFunctionDefinition> wrapperFunction = std::make_shared<MIRFunctionDefinition>();
+					wrapperFunction->functionName = wrapperName;
+					wrapperFunction->returnTypeDescriptor = functionType->returnType;
+					wrapperFunction->sourceLocation = methodReference.sourceLocation;
+					this->currentFunction = wrapperFunction;
+					this->nextInstructionIdentifier = 0;
+					this->variableNameMap.clear();
+					std::shared_ptr<MIRBasicBlock> wrapperEntry = wrapperFunction->createBasicBlock( "entry" );
+					this->switchToBlock( wrapperEntry );
+					wrapperFunction->entryBlockIdentifier = wrapperEntry->blockIdentifier;
+					std::vector<MIRVariableIdentifier> wrapperParams;
+					for( size_t parameterIndex = 0; parameterIndex < functionType->parameterTypes.size(); parameterIndex++ ) {
+						std::string parameterName = fmt::format( "__arg{}", parameterIndex );
+						MIRVariableIdentifier parameterVariable = wrapperFunction->allocateVariable(
+							parameterName, functionType->parameterTypes[parameterIndex], false
+						);
+						wrapperFunction->variableDescriptorTable[parameterVariable].isParameterVariable = true;
+						wrapperFunction->parameterVariableIdentifiers.push_back( parameterVariable );
+						wrapperParams.push_back( parameterVariable );
+					}
+					MIRInstruction callInner( MIRInstructionKind::CallFunction );
+					callInner.calledFunctionQualifiedName = lambdaName;
+					for( MIRVariableIdentifier paramVar : wrapperParams ) {
+						callInner.sourceOperands.push_back( paramVar );
+					}
+					std::string globalName = fmt::format( "{}.cap.__recv", lambdaName );
+					MIRVariableIdentifier loadedCapture = wrapperFunction->allocateVariable(
+						"__recv", ( methodReference.receiverExpression != nullptr ? methodReference.receiverExpression->resolvedType : nullptr ), false
+					);
+					MIRInstruction loadGlobal( MIRInstructionKind::LoadVariable );
+					loadGlobal.destinationVariable = loadedCapture;
+					loadGlobal.calledFunctionQualifiedName = fmt::format( "@{}", globalName );
+					this->emitInstruction( loadGlobal );
+					callInner.sourceOperands.push_back( loadedCapture );
+					MIRVariableIdentifier callResult = wrapperFunction->allocateVariable(
+						"_mref.result", functionType->returnType, false
+					);
+					callInner.destinationVariable = callResult;
+					callInner.operandType = functionType->returnType;
+					this->emitInstruction( callInner );
+					MIRInstruction wrapperReturn( MIRInstructionKind::ReturnValue );
+					if( functionType->returnType != nullptr && functionType->returnType->kind != semantic::Type::Kind::Void ) {
+						wrapperReturn.sourceOperands.push_back( callResult );
+					}
+					this->emitTerminator( wrapperReturn );
+					this->currentModule->functionDefinitions.push_back( wrapperFunction );
+				}
+				this->currentFunction = savedFunction;
+				this->currentBlock = savedBlock;
+				this->variableNameMap = savedVariableNameMap;
+				this->currentClassName = savedClassName;
+				this->currentParentClassName = savedParentClassName;
+				this->nextInstructionIdentifier = savedNextInstruction;
+				if( hasCapture && receiverVariable != INVALID_VARIABLE_IDENTIFIER ) {
+					std::string globalName = fmt::format( "{}.cap.__recv", lambdaName );
+					MIRGlobalVariable globalVar;
+					globalVar.variableName = globalName;
+					if( methodReference.receiverExpression != nullptr ) {
+						globalVar.variableType = methodReference.receiverExpression->resolvedType;
+					}
+					this->currentModule->globalVariables[globalName] = globalVar;
+					MIRInstruction storeCapture( MIRInstructionKind::StoreVariable );
+					storeCapture.sourceOperands.push_back( receiverVariable );
+					storeCapture.calledFunctionQualifiedName = fmt::format( "@{}", globalName );
+					this->emitInstruction( storeCapture );
+				}
+				std::string addressFunctionName = hasCapture ? wrapperName : lambdaName;
+				MIRVariableIdentifier resultVariable = this->currentFunction->allocateVariable(
+					"_mref_ptr", hirExpression->resolvedType, false
+				);
+				MIRInstruction addressOf( MIRInstructionKind::AddressOf );
+				addressOf.destinationVariable = resultVariable;
+				addressOf.calledFunctionQualifiedName = addressFunctionName;
+				return this->emitInstruction( addressOf );
+			}
 			case hir::HIRNodeKind::Yield: {
 				hir::HIRYield& yieldNode = static_cast<hir::HIRYield&>( *hirExpression );
 				MIRInstruction yieldInstruction( MIRInstructionKind::Yield );
