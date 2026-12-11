@@ -1630,6 +1630,15 @@ namespace uranite::ast {
 			
 			/** @brief Compile-time metadata value for builtin metadata fields, if this access resolves to one. */
 			std::optional<std::string> builtinMetadataValue;
+
+			/** @brief Whether this member access resolves to a first-class method reference. */
+			bool isMethodReference = false;
+
+			/** @brief Whether the referenced method is static. */
+			bool methodReferenceIsStatic = false;
+
+			/** @brief Qualified owner name of the referenced method. */
+			std::string methodReferenceOwnerQualifiedName;
 			
 			/**
 			 * @brief Constructs a MemberAccessExpression.
