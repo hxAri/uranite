@@ -1,8 +1,7 @@
-
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-04 00:20
+# @update 2026-12-11 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/timezone.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -24,58 +23,221 @@ package uranite.time.timezone
 from uranite.convert.convert import intToString
 from uranite.time.datetime import DateTime, fromTimestamp
 
-public const I64 UTC_OFFSET = 0
-""" UTC offset in seconds. """
-public const I64 GMT_OFFSET = 0
-""" GMT offset in seconds. """
-public const I64 EST_OFFSET = -18000
-""" US Eastern Standard Time offset. """
-public const I64 EDT_OFFSET = -14400
-""" US Eastern Daylight Time offset. """
-public const I64 CST_OFFSET = -21600
-""" US Central Standard Time offset. """
-public const I64 CDT_OFFSET = -18000
-""" US Central Daylight Time offset. """
-public const I64 MST_OFFSET = -25200
-""" US Mountain Standard Time offset. """
-public const I64 MDT_OFFSET = -21600
-""" US Mountain Daylight Time offset. """
-public const I64 PST_OFFSET = -28800
-""" US Pacific Standard Time offset. """
-public const I64 PDT_OFFSET = -25200
-""" US Pacific Daylight Time offset. """
-public const I64 AKST_OFFSET = -32400
-""" Alaska Standard Time offset. """
-public const I64 AKDT_OFFSET = -28800
-""" Alaska Daylight Time offset. """
-public const I64 HST_OFFSET = -36000
-""" Hawaii Standard Time offset. """
-public const I64 CET_OFFSET = 3600
-""" Central European Time offset. """
-public const I64 CEST_OFFSET = 7200
-""" Central European Summer Time offset. """
-public const I64 EET_OFFSET = 7200
-""" Eastern European Time offset. """
-public const I64 EEST_OFFSET = 10800
-""" Eastern European Summer Time offset. """
-public const I64 IST_OFFSET = 19800
-""" India Standard Time offset. """
-public const I64 CST_CHINA_OFFSET = 28800
-""" China Standard Time offset. """
-public const I64 JST_OFFSET = 32400
-""" Japan Standard Time offset. """
-public const I64 KST_OFFSET = 32400
-""" Korea Standard Time offset. """
-public const I64 AEST_OFFSET = 36000
-""" Australian Eastern Standard Time offset. """
-public const I64 AEDT_OFFSET = 39600
-""" Australian Eastern Daylight Time offset. """
-public const I64 NZST_OFFSET = 43200
-""" New Zealand Standard Time offset. """
-public const I64 NZDT_OFFSET = 46800
-""" New Zealand Daylight Time offset. """
-public const I64 WIB_OFFSET = 25200
-""" Western Indonesia Time offset. """
+public enum Offset:
+
+	"""
+	Named fixed UTC offsets.
+
+	Use `seconds()` to read the UTC offset in seconds, `timezone()` to
+	build a Timezone, or pass the variant directly to the Timezone
+	constructor.
+	"""
+
+	unit UTC
+	""" Coordinated Universal Time. """
+
+	unit GMT
+	""" Greenwich Mean Time. """
+
+	unit EST
+	""" US Eastern Standard Time. """
+
+	unit EDT
+	""" US Eastern Daylight Time. """
+
+	unit CST
+	""" US Central Standard Time. """
+
+	unit CDT
+	""" US Central Daylight Time. """
+
+	unit MST
+	""" US Mountain Standard Time. """
+
+	unit MDT
+	""" US Mountain Daylight Time. """
+
+	unit PST
+	""" US Pacific Standard Time. """
+
+	unit PDT
+	""" US Pacific Daylight Time. """
+
+	unit AKST
+	""" Alaska Standard Time. """
+
+	unit AKDT
+	""" Alaska Daylight Time. """
+
+	unit HST
+	""" Hawaii Standard Time. """
+
+	unit CET
+	""" Central European Time. """
+
+	unit CEST
+	""" Central European Summer Time. """
+
+	unit EET
+	""" Eastern European Time. """
+
+	unit EEST
+	""" Eastern European Summer Time. """
+
+	unit IST
+	""" India Standard Time. """
+
+	unit CST_CHINA
+	""" China Standard Time. """
+
+	unit JST
+	""" Japan Standard Time. """
+
+	unit KST
+	""" Korea Standard Time. """
+
+	unit AEST
+	""" Australian Eastern Standard Time. """
+
+	unit AEDT
+	""" Australian Eastern Daylight Time. """
+
+	unit NZST
+	""" New Zealand Standard Time. """
+
+	unit NZDT
+	""" New Zealand Daylight Time. """
+
+	unit WIB
+	""" Western Indonesia Time. """
+
+	public function seconds( self ) -> I64:
+
+		"""
+		Return the UTC offset in seconds.
+
+		Returns:
+			I64:
+				The offset represented by this variant, in seconds.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		switch self:
+			case Offset.UTC:
+				return 0
+			case Offset.GMT:
+				return 0
+			case Offset.EST:
+				return -18000
+			case Offset.EDT:
+				return -14400
+			case Offset.CST:
+				return -21600
+			case Offset.CDT:
+				return -18000
+			case Offset.MST:
+				return -25200
+			case Offset.MDT:
+				return -21600
+			case Offset.PST:
+				return -28800
+			case Offset.PDT:
+				return -25200
+			case Offset.AKST:
+				return -32400
+			case Offset.AKDT:
+				return -28800
+			case Offset.HST:
+				return -36000
+			case Offset.CET:
+				return 3600
+			case Offset.CEST:
+				return 7200
+			case Offset.EET:
+				return 7200
+			case Offset.EEST:
+				return 10800
+			case Offset.IST:
+				return 19800
+			case Offset.CST_CHINA:
+				return 28800
+			case Offset.JST:
+				return 32400
+			case Offset.KST:
+				return 32400
+			case Offset.AEST:
+				return 36000
+			case Offset.AEDT:
+				return 39600
+			case Offset.NZST:
+				return 43200
+			case Offset.NZDT:
+				return 46800
+			case Offset.WIB:
+				return 25200
+		return 0
+
+	public function abbreviation( self ) -> String:
+
+		"""
+		Return the common timezone abbreviation for this offset.
+
+		Returns:
+			String:
+				Timezone abbreviation.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+		
+		return match self in \
+			Offset.UTC => "UTC", \
+			Offset.GMT => "GMT", \
+			Offset.EST => "EST", \
+			Offset.EDT => "EDT", \
+			Offset.CST => "CST", \
+			Offset.CDT => "CDT", \
+			Offset.MST => "MST", \
+			Offset.MDT => "MDT", \
+			Offset.PST => "PST", \
+			Offset.PDT => "PDT", \
+			Offset.AKST => "AKST", \
+			Offset.AKDT => "AKDT", \
+			Offset.HST => "HST", \
+			Offset.CET => "CET", \
+			Offset.CEST => "CEST", \
+			Offset.EET => "EET", \
+			Offset.EEST => "EEST", \
+			Offset.IST => "IST", \
+			Offset.CST_CHINA => "CST", \
+			Offset.JST => "JST", \
+			Offset.KST => "KST", \
+			Offset.AEST => "AEST", \
+			Offset.AEDT => "AEDT", \
+			Offset.NZST => "NZST", \
+			Offset.NZDT => "NZDT", \
+			Offset.WIB => "WIB", \
+			* => "UTC"
+
+	public function timezone( self ) -> Timezone:
+
+		"""
+		Create a Timezone value from this offset.
+
+		Returns:
+			Timezone:
+				A Timezone whose name and offset come from this variant.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new Timezone( self.abbreviation(), self.seconds() )
 
 public class Timezone:
 
@@ -107,6 +269,24 @@ public class Timezone:
 
 		self.name = name
 		self.offset = offset
+
+	public function Timezone( self, Offset offset ) -> Void:
+
+		"""
+		Construct a timezone from an Offset variant.
+
+		Parameters:
+			offset (Offset):
+				The named offset to use for the timezone's abbreviation and
+				UTC offset value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.name = offset.abbreviation()
+		self.offset = offset.seconds()
 
 	public function abbreviation( self ) -> String:
 
@@ -303,7 +483,7 @@ public function utcTimezone() -> Timezone:
 			UTC timezone.
 	"""
 
-	return new Timezone( "UTC", UTC_OFFSET )
+	return Offset.UTC.timezone()
 
 public function gmtTimezone() -> Timezone:
 
@@ -315,7 +495,7 @@ public function gmtTimezone() -> Timezone:
 			GMT timezone.
 	"""
 
-	return new Timezone( "GMT", GMT_OFFSET )
+	return Offset.GMT.timezone()
 
 public function estTimezone() -> Timezone:
 
@@ -327,7 +507,7 @@ public function estTimezone() -> Timezone:
 			EST timezone.
 	"""
 
-	return new Timezone( "EST", EST_OFFSET )
+	return Offset.EST.timezone()
 
 public function edtTimezone() -> Timezone:
 
@@ -339,7 +519,7 @@ public function edtTimezone() -> Timezone:
 			EDT timezone.
 	"""
 
-	return new Timezone( "EDT", EDT_OFFSET )
+	return Offset.EDT.timezone()
 
 public function cstTimezone() -> Timezone:
 
@@ -351,7 +531,7 @@ public function cstTimezone() -> Timezone:
 			CST timezone.
 	"""
 
-	return new Timezone( "CST", CST_OFFSET )
+	return Offset.CST.timezone()
 
 public function cdtTimezone() -> Timezone:
 
@@ -363,7 +543,7 @@ public function cdtTimezone() -> Timezone:
 			CDT timezone.
 	"""
 
-	return new Timezone( "CDT", CDT_OFFSET )
+	return Offset.CDT.timezone()
 
 public function mstTimezone() -> Timezone:
 
@@ -375,7 +555,7 @@ public function mstTimezone() -> Timezone:
 			MST timezone.
 	"""
 
-	return new Timezone( "MST", MST_OFFSET )
+	return Offset.MST.timezone()
 
 public function mdtTimezone() -> Timezone:
 
@@ -387,7 +567,7 @@ public function mdtTimezone() -> Timezone:
 			MDT timezone.
 	"""
 
-	return new Timezone( "MDT", MDT_OFFSET )
+	return Offset.MDT.timezone()
 
 public function pstTimezone() -> Timezone:
 
@@ -399,7 +579,7 @@ public function pstTimezone() -> Timezone:
 			PST timezone.
 	"""
 
-	return new Timezone( "PST", PST_OFFSET )
+	return Offset.PST.timezone()
 
 public function pdtTimezone() -> Timezone:
 
@@ -411,7 +591,7 @@ public function pdtTimezone() -> Timezone:
 			PDT timezone.
 	"""
 
-	return new Timezone( "PDT", PDT_OFFSET )
+	return Offset.PDT.timezone()
 
 public function cetTimezone() -> Timezone:
 
@@ -423,7 +603,7 @@ public function cetTimezone() -> Timezone:
 			CET timezone.
 	"""
 
-	return new Timezone( "CET", CET_OFFSET )
+	return Offset.CET.timezone()
 
 public function cestTimezone() -> Timezone:
 
@@ -435,7 +615,7 @@ public function cestTimezone() -> Timezone:
 			CEST timezone.
 	"""
 
-	return new Timezone( "CEST", CEST_OFFSET )
+	return Offset.CEST.timezone()
 
 public function eetTimezone() -> Timezone:
 
@@ -447,7 +627,7 @@ public function eetTimezone() -> Timezone:
 			EET timezone.
 	"""
 
-	return new Timezone( "EET", EET_OFFSET )
+	return Offset.EET.timezone()
 
 public function eestTimezone() -> Timezone:
 
@@ -459,7 +639,7 @@ public function eestTimezone() -> Timezone:
 			EEST timezone.
 	"""
 
-	return new Timezone( "EEST", EEST_OFFSET )
+	return Offset.EEST.timezone()
 
 public function istTimezone() -> Timezone:
 
@@ -471,7 +651,7 @@ public function istTimezone() -> Timezone:
 			IST timezone.
 	"""
 
-	return new Timezone( "IST", IST_OFFSET )
+	return Offset.IST.timezone()
 
 public function jstTimezone() -> Timezone:
 
@@ -483,7 +663,7 @@ public function jstTimezone() -> Timezone:
 			JST timezone.
 	"""
 
-	return new Timezone( "JST", JST_OFFSET )
+	return Offset.JST.timezone()
 
 public function kstTimezone() -> Timezone:
 
@@ -495,7 +675,7 @@ public function kstTimezone() -> Timezone:
 			KST timezone.
 	"""
 
-	return new Timezone( "KST", KST_OFFSET )
+	return Offset.KST.timezone()
 
 public function aestTimezone() -> Timezone:
 
@@ -507,7 +687,7 @@ public function aestTimezone() -> Timezone:
 			AEST timezone.
 	"""
 
-	return new Timezone( "AEST", AEST_OFFSET )
+	return Offset.AEST.timezone()
 
 public function nzstTimezone() -> Timezone:
 
@@ -519,7 +699,7 @@ public function nzstTimezone() -> Timezone:
 			NZST timezone.
 	"""
 
-	return new Timezone( "NZST", NZST_OFFSET )
+	return Offset.NZST.timezone()
 
 public function wibTimezone() -> Timezone:
 
@@ -531,7 +711,7 @@ public function wibTimezone() -> Timezone:
 			WIB timezone.
 	"""
 
-	return new Timezone( "WIB", WIB_OFFSET )
+	return Offset.WIB.timezone()
 
 public function lookupTimezone( String name ) -> Timezone:
 
@@ -552,75 +732,50 @@ public function lookupTimezone( String name ) -> Timezone:
 	"""
 
 	if name == "UTC":
-		return utcTimezone()
+		return Offset.UTC.timezone()
 	if name == "GMT":
-		return gmtTimezone()
+		return Offset.GMT.timezone()
 	if name == "EST":
-		return estTimezone()
+		return Offset.EST.timezone()
 	if name == "EDT":
-		return edtTimezone()
+		return Offset.EDT.timezone()
 	if name == "CST":
-		return cstTimezone()
+		return Offset.CST.timezone()
 	if name == "CDT":
-		return cdtTimezone()
+		return Offset.CDT.timezone()
 	if name == "MST":
-		return mstTimezone()
+		return Offset.MST.timezone()
 	if name == "MDT":
-		return mdtTimezone()
+		return Offset.MDT.timezone()
 	if name == "PST":
-		return pstTimezone()
+		return Offset.PST.timezone()
 	if name == "PDT":
-		return pdtTimezone()
+		return Offset.PDT.timezone()
 	if name == "CET":
-		return cetTimezone()
+		return Offset.CET.timezone()
 	if name == "CEST":
-		return cestTimezone()
+		return Offset.CEST.timezone()
 	if name == "EET":
-		return eetTimezone()
+		return Offset.EET.timezone()
 	if name == "EEST":
-		return eestTimezone()
+		return Offset.EEST.timezone()
 	if name == "IST":
-		return istTimezone()
+		return Offset.IST.timezone()
 	if name == "JST":
-		return jstTimezone()
+		return Offset.JST.timezone()
 	if name == "KST":
-		return kstTimezone()
+		return Offset.KST.timezone()
 	if name == "AEST":
-		return aestTimezone()
+		return Offset.AEST.timezone()
 	if name == "NZST":
-		return nzstTimezone()
+		return Offset.NZST.timezone()
 	if name == "WIB":
-		return wibTimezone()
-	return utcTimezone()
+		return Offset.WIB.timezone()
+	return Offset.UTC.timezone()
 
 export {
-	AEDT_OFFSET,
-	AEST_OFFSET,
-	AKDT_OFFSET,
-	AKST_OFFSET,
-	CDT_OFFSET,
-	CEST_OFFSET,
-	CET_OFFSET,
-	CST_CHINA_OFFSET,
-	CST_OFFSET,
-	EDT_OFFSET,
-	EEST_OFFSET,
-	EET_OFFSET,
-	EST_OFFSET,
-	GMT_OFFSET,
-	HST_OFFSET,
-	IST_OFFSET,
-	JST_OFFSET,
-	KST_OFFSET,
-	MDT_OFFSET,
-	MST_OFFSET,
-	NZDT_OFFSET,
-	NZST_OFFSET,
-	PDT_OFFSET,
-	PST_OFFSET,
+	Offset,
 	Timezone,
-	UTC_OFFSET,
-	WIB_OFFSET,
 	aestTimezone,
 	cdtTimezone,
 	cestTimezone,
