@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-09 18:16
+# @update 2026-12-11 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/testing/runner.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -23,6 +23,9 @@
 package uranite.testing.runner
 
 from uranite.convert.convert import intToString
+from uranite.errors.error import Error
+from uranite.language.callable import Callable
+from uranite.testing.errors import AssertionError, TestSetupError
 from uranite.testing.reporter import TestReporter, TreeReporter
 from uranite.testing.result import TestResult, TestStatus
 from uranite.testing.test-suite import TestEntry, TestSuite
@@ -132,8 +135,18 @@ public class TestRunner:
     public function runSuite( self, TestSuite suite, TestReporter reporter ) -> Void:
 
         """
-        Run all tests in a suite, timing and reporting each via the
-        given reporter.
+        Run every test registered in `suite`, timing each one and reporting
+        the outcome through `reporter`. Assertion failures are recorded as
+        TestStatus.Fail, setup failures and unexpected runtime errors as
+        TestStatus.Error, and passing tests as TestStatus.Pass. Run-level
+        hooks (onRunStart/onRunEnd) are driven by the caller so a single
+        reporter can span multiple suites.
+
+        Parameters:
+            suite (TestSuite):
+                The suite whose registered callables are executed.
+            reporter (TestReporter):
+                Reporter notified with suite and per-test lifecycle hooks.
         """
 
         reporter.onSuiteStart( suite.name )
@@ -143,18 +156,27 @@ public class TestRunner:
             I64 start = nowMonotonic()
             TestStatus status = TestStatus.Pass
             String message = ""
+            Callable<Void, <>> testFunction = entry.functions
             try:
-                entry.fn.call()
-            except:
+                testFunction()
+            except AssertionError as assertionFailure:
                 status = TestStatus.Fail
-                message = "exception"
+                message = assertionFailure.getMessage()
+            except TestSetupError as setupFailure:
+                status = TestStatus.Error
+                message = setupFailure.getMessage()
+            except Error as unexpectedFailure:
+                status = TestStatus.Error
+                message = unexpectedFailure.getMessage()
             I64 end = nowMonotonic()
             I64 duration = end - start
             TestResult result = new TestResult( entry.name, status, message, duration )
             if status == TestStatus.Pass:
                 self.passed = self.passed + 1
-            else:
+            elif status == TestStatus.Fail:
                 self.failed = self.failed + 1
+            else:
+                self.errors = self.errors + 1
             self.total = self.total + 1
             reporter.onTestEnd( result )
             i = i + 1
