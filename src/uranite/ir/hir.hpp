@@ -90,6 +90,7 @@ namespace uranite::ir::hir {
 		MoveTransfer,
 		AddressOf,
 		Lambda,
+		MethodReference,
 		Await,
 		Yield,
 		MatchExpression,
@@ -871,6 +872,42 @@ namespace uranite::ir::hir {
 			semantic::TypeSharedPointer resolvedType,
 			const lookup::SourceSharedPointer& sourceLocation
 		) : HIRNode( HIRNodeKind::Lambda, std::move( resolvedType ), sourceLocation ) {
+		}
+	
+	};
+
+	/**
+	 * @brief First-class method reference expression.
+	 *
+	 * Represents taking a method as a Callable value (static or bound instance).
+	 * The receiver is evaluated once at construction time for bound instance refs.
+	 */
+	struct HIRMethodReference : HIRNode {
+		
+		/** @brief Receiver object for bound instance method references; null for static refs. */
+		HIRNodeSharedPointer receiverExpression;
+		
+		/** @brief Qualified owner type name. */
+		std::string ownerQualifiedName;
+		
+		/** @brief Method name. */
+		std::string methodName;
+		
+		/** @brief True when referencing a static method. */
+		bool isStaticReference = false;
+		
+		HIRMethodReference(
+			HIRNodeSharedPointer receiverExpression,
+			std::string ownerQualifiedName,
+			std::string methodName,
+			bool isStaticReference,
+			semantic::TypeSharedPointer resolvedType,
+			const lookup::SourceSharedPointer& sourceLocation
+		) : HIRNode( HIRNodeKind::MethodReference, std::move( resolvedType ), sourceLocation ),
+			receiverExpression( std::move( receiverExpression ) ),
+			ownerQualifiedName( std::move( ownerQualifiedName ) ),
+			methodName( std::move( methodName ) ),
+			isStaticReference( isStaticReference ) {
 		}
 	
 	};
