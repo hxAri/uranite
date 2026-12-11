@@ -521,6 +521,16 @@ namespace uranite::ir::hir {
 				}
 				break;
 			}
+			case HIRNodeKind::MethodReference: {
+				HIRMethodReference& methodReference = static_cast<HIRMethodReference&>( *expression );
+				if( methodReference.isStaticReference == false && methodReference.receiverExpression != nullptr ) {
+					this->validateExpression( methodReference.receiverExpression );
+				}
+				if( methodReference.methodName.empty() ) {
+					this->addError( "method reference has empty method name", methodReference.sourceLocation );
+				}
+				break;
+			}
 			case HIRNodeKind::Reference:
 			case HIRNodeKind::Dereference:
 			case HIRNodeKind::MoveTransfer:
