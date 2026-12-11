@@ -7103,7 +7103,7 @@ namespace uranite::ir::mir {
 						calleePointer, llvm::PointerType::getUnqual( this->llvmContext ), "fn.ptr"
 					);
 				}
-				llvm::Value* callResult = this->irBuilder.CreateCall( indirectCallType, calleePointer, arguments );
+				llvm::Value* callResult = this->emitIndirectCallOrInvoke( instruction, indirectCallType, calleePointer, arguments );
 				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
 					this->setVariableValue( instruction.destinationVariable, callResult );
 				}
@@ -11642,6 +11642,36 @@ namespace uranite::ir::mir {
 		}
 		llvm::Value* directResult = this->irBuilder.CreateCall( callee, arguments );
 		return this->reinterpretErasedPrimitiveResult( instruction, directResult );
+	}
+	
+	llvm::Value* MIRCodegen::emitIndirectCallOrInvoke( const MIRInstruction& instruction, llvm::FunctionType* calleeType, llvm::Value* calleePointer, std::vector<llvm::Value*>& arguments ) {
+		if( instruction.instructionKind == MIRInstructionKind::InvokeFunction &&
+			this->blockMap.count( instruction.trueBranchTarget ) > 0 &&
+			this->blockMap.count( instruction.landingPadTarget ) > 0 ) {
+			llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
+			if( enclosingFunction->hasPersonalityFn() == false ) {
+				enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
+			}
+			llvm::BasicBlock* normalDestination = this->blockMap[instruction.trueBranchTarget];
+			llvm::BasicBlock* unwindDestination = this->blockMap[instruction.landingPadTarget];
+			llvm::Value* currentSerial = this->irBuilder.CreateCall( this->getOrCreateGetFrameDepth() );
+			llvm::AllocaInst* serialSlot = this->getOrCreateTrySerialSlot( enclosingFunction, unwindDestination );
+			this->irBuilder.CreateStore( currentSerial, serialSlot );
+			llvm::InvokeInst* invokeResult = this->irBuilder.CreateInvoke( calleeType, calleePointer, normalDestination, unwindDestination, arguments );
+			this->irBuilder.SetInsertPoint( normalDestination );
+			return invokeResult;
+		}
+		if( this->asyncWrapperCatchBlock != nullptr ) {
+			llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
+			if( enclosingFunction->hasPersonalityFn() == false ) {
+				enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
+			}
+			llvm::BasicBlock* continuationBlock = llvm::BasicBlock::Create( this->llvmContext, "async.cont", enclosingFunction );
+			llvm::InvokeInst* invokeResult = this->irBuilder.CreateInvoke( calleeType, calleePointer, continuationBlock, this->asyncWrapperCatchBlock, arguments );
+			this->irBuilder.SetInsertPoint( continuationBlock );
+			return invokeResult;
+		}
+		return this->irBuilder.CreateCall( calleeType, calleePointer, arguments );
 	}
 	
 	llvm::Value* MIRCodegen::reinterpretErasedPrimitiveResult( const MIRInstruction& instruction, llvm::Value* callResult ) {
