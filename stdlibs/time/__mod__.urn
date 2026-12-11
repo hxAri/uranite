@@ -74,8 +74,8 @@ from uranite.time.timer import {
 	sleepSeconds
 }
 from uranite.time.timezone import {
+	Offset,
 	Timezone,
-	UTC_OFFSET,
 	fromHoursMinutesOffset,
 	fromHoursOffset,
 	fromOffset,
@@ -102,7 +102,7 @@ export {
 	SECONDS_PER_MINUTE,
 	Timer,
 	Timezone,
-	UTC_OFFSET,
+	Offset,
 	currentTimeMillis,
 	currentTimeNanos,
 	date,
