@@ -425,6 +425,39 @@ TEST_F( MethodReferenceTest, EnumBoundMethodReference ) {
 	EXPECT_NE( result.output.find( "signal" ), std::string::npos );
 }
 
+TEST_F( MethodReferenceTest, CallableInvocationInInitializerAndReceiverPosition ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.language.string import String\n"
+		"public function main() -> I32:\n"
+		"    String padded = \"  padded  \"\n"
+		"    Callable<String, <>> trim = padded.trim\n"
+		"    String trimmed = trim()\n"
+		"    puts( trimmed )\n"
+		"    puts( trim().length().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "padded" ), std::string::npos );
+	EXPECT_NE( result.output.find( "6" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, TemporaryReceiverBoundMethodReference ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.language.string import String\n"
+		"public function main() -> I32:\n"
+		"    Callable<String, <>> trim = \"  foo  \".trim\n"
+		"    String trimmed = trim()\n"
+		"    puts( trimmed )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "foo" ), std::string::npos );
+}
+
 TEST_F( MethodReferenceTest, VariadicMethodReferenceSignatureAccepted ) {
 	CompileResult result = this->compileAndRun(
 		"package test\n"
