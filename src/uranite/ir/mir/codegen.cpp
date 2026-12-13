@@ -1154,8 +1154,6 @@ namespace uranite::ir::mir {
 				}
 			}
 			if( llvmFunction != nullptr && llvmFunction->isDeclaration() == false ) {
-				
-				// Check if param types match; if not, this is an overload - create new function
 				bool typesMatch = ( llvmFunction->arg_size() == functionDefinition.parameterVariableIdentifiers.size() );
 				if( typesMatch ) {
 					for( unsigned pi = 0; pi < functionDefinition.parameterVariableIdentifiers.size(); pi++ ) {
@@ -9498,7 +9496,6 @@ namespace uranite::ir::mir {
 				}
 			}
 			else if( rawLLVMType->isStructTy() && rawLLVMType == unionLLVMType ) {
-				// Already a union box value (legacy); store its fields into a heap box.
 				llvm::DataLayout dataLayout( this->llvmModule.get() );
 				uint64_t unionSize = dataLayout.getTypeAllocSize( unionLLVMType );
 				llvm::Value* boxPointer = this->irBuilder.CreateCall(
