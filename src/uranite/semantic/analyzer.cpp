@@ -2159,17 +2159,45 @@ namespace uranite::semantic {
 				}
 				std::vector<TypeSharedPointer> methodParameterTypes;
 				std::vector<std::string> methodParameterNames;
+				std::vector<std::string> methodKeywordOnlyNames;
+				std::vector<TypeSharedPointer> methodKeywordOnlyTypes;
 				size_t methodRequiredParamCount = 0;
+				int methodVariadicIndex = -1;
+				int methodKeywordIndex = -1;
+				bool methodSeenVariadic = false;
+				TypeSharedPointer methodVariadicElementType = nullptr;
+				TypeSharedPointer methodKeywordValueType = nullptr;
 				for( ast::nodes::FunctionParameterSharedPointer& parameter : functionMethod.parameters ) {
 					if( parameter->isSelf ) {
 						continue;
 					}
 					TypeSharedPointer parameterType = this->resolveType( parameter->type );
-					methodParameterTypes.push_back( parameterType ? parameterType : this->typeRegistry.getError() );
-					methodParameterNames.push_back( parameter->name );
-					if( parameter->defaultValue == nullptr && parameter->isVariadic == false && parameter->isKeyword == false ) {
-						methodRequiredParamCount++;
+					if( parameter->isVariadic ) {
+						methodSeenVariadic = true;
+						TypeSharedPointer elementType = parameterType;
+						if( parameterType && parameterType->kind == Type::Kind::Array ) {
+							elementType = std::static_pointer_cast<ArrayType>( parameterType )->elementType;
+						}
+						methodVariadicElementType = elementType ? elementType : this->typeRegistry.getError();
+						methodVariadicIndex = static_cast<int>( methodParameterTypes.size() );
+						methodParameterTypes.push_back( this->monomorphizeGenericType( qualname::classes::args::Name, { methodVariadicElementType }, parameter->source ) );
 					}
+					else if( parameter->isKeyword ) {
+						methodKeywordValueType = parameterType ? parameterType : this->typeRegistry.getError();
+						methodKeywordIndex = static_cast<int>( methodParameterTypes.size() );
+						methodParameterTypes.push_back( this->monomorphizeGenericType( qualname::classes::kwargs::Name, { methodKeywordValueType }, parameter->source ) );
+					}
+					else {
+						methodParameterTypes.push_back( parameterType ? parameterType : this->typeRegistry.getError() );
+						if( methodSeenVariadic && parameter->defaultValue ) {
+							methodKeywordOnlyNames.push_back( parameter->name );
+							methodKeywordOnlyTypes.push_back( parameterType ? parameterType : this->typeRegistry.getError() );
+						}
+						if( parameter->defaultValue == nullptr ) {
+							methodRequiredParamCount++;
+						}
+					}
+					methodParameterNames.push_back( parameter->name );
 				}
 				TypeSharedPointer methodReturnType = functionMethod.returnType ? this->resolveType( functionMethod.returnType ) : this->typeRegistry.getVoid();
 				TypeSharedPointer methodFunctionType = this->typeRegistry.makeFunction( methodParameterTypes, methodReturnType );
@@ -2177,6 +2205,12 @@ namespace uranite::semantic {
 				methodFuncTypeCast->parameterNames = std::move( methodParameterNames );
 				methodFuncTypeCast->requiredParameterCount = methodRequiredParamCount;
 				methodFuncTypeCast->genericParameterNames = std::move( reresMethodGenericNames );
+				methodFuncTypeCast->variadicParameterIndex = methodVariadicIndex;
+				methodFuncTypeCast->keywordParameterIndex = methodKeywordIndex;
+				methodFuncTypeCast->variadicElementType = methodVariadicElementType;
+				methodFuncTypeCast->keywordValueType = methodKeywordValueType;
+				methodFuncTypeCast->keywordOnlyParamNames = std::move( methodKeywordOnlyNames );
+				methodFuncTypeCast->keywordOnlyParamTypes = std::move( methodKeywordOnlyTypes );
 				for( const std::string& genericName : methodFuncTypeCast->genericParameterNames ) {
 					this->typeRegistry.unregisterType( genericName );
 				}
@@ -4028,9 +4062,11 @@ namespace uranite::semantic {
 			if( methodIterator != enumType->methods.end() && methodIterator->isProperty ) {
 				return this->typeRegistry.getError();
 			}
-			std::string noEnumMemberErrorMessage = fmt::format( "no variant or property \"{}\" in enum \"{}\"", expression.member, objectType->toString() );
-			this->diagnostic.error( expression.source, noEnumMemberErrorMessage );
-			return this->typeRegistry.getError();
+			if( methodIterator == enumType->methods.end() ) {
+				std::string noEnumMemberErrorMessage = fmt::format( "no variant or property \"{}\" in enum \"{}\"", expression.member, objectType->toString() );
+				this->diagnostic.error( expression.source, noEnumMemberErrorMessage );
+				return this->typeRegistry.getError();
+			}
 		}
 		if( objectType->kind == Type::Kind::Interface ) {
 			InterfaceTypeSharedPointer interfaceType = std::static_pointer_cast<InterfaceType>( objectType );
@@ -4097,7 +4133,11 @@ namespace uranite::semantic {
 			else if( expression.object != nullptr && expression.object->kind == ast::Node::Kind::IdentifierExpression ) {
 				std::string identifierName = static_cast<ast::nodes::IdentifierExpression&>( *expression.object ).name;
 				TypeSharedPointer namedType = this->typeRegistry.lookupType( identifierName );
-				if( namedType != nullptr && namedType->kind == Type::Kind::Class ) {
+				if( namedType != nullptr &&
+					( namedType->kind == Type::Kind::Class ||
+						namedType->kind == Type::Kind::Struct ||
+						namedType->kind == Type::Kind::Enum ||
+						namedType->kind == Type::Kind::Interface ) ) {
 					methodOwnerType = namedType;
 					isTypeReceiver = true;
 				}
@@ -4113,91 +4153,121 @@ namespace uranite::semantic {
 					baseWalker = ( baseWalker->baseClass != nullptr && baseWalker->baseClass->kind == Type::Kind::Class )
 						? std::static_pointer_cast<ClassType>( baseWalker->baseClass ) : nullptr;
 				}
-				if( methodCandidates.empty() == false ) {
-					auto makeCallableType = [&]( MethodInfo* methodInformation ) -> TypeSharedPointer {
-						FunctionTypeSharedPointer functionType = std::dynamic_pointer_cast<FunctionType>( methodInformation->type );
-						if( functionType == nullptr ) {
-							return this->typeRegistry.getError();
-						}
-						std::vector<TypeSharedPointer> parameterTypes = functionType->parameterTypes;
-						if( methodInformation->isStatic == false ) {
-							// Bound instance method: strip implicit self
-						}
-						TypeSharedPointer callableType = this->typeRegistry.makeCallable( functionType->returnType, parameterTypes );
-						return callableType;
-					};
-					std::vector<MethodInfo*> filtered;
-					for( MethodInfo* candidate : methodCandidates ) {
-						if( candidate->isProperty ) {
-							continue;
-						}
-						if( isTypeReceiver == true && candidate->isStatic == false ) {
-							continue;
-						}
-						filtered.push_back( candidate );
+			}
+			else if( methodOwnerType->kind == Type::Kind::Struct ) {
+				methodCandidates = std::static_pointer_cast<StructType>( methodOwnerType )->findAllMethods( expression.member );
+			}
+			else if( methodOwnerType->kind == Type::Kind::Enum ) {
+				methodCandidates = std::static_pointer_cast<EnumType>( methodOwnerType )->findAllMethods( expression.member );
+			}
+			else if( methodOwnerType->kind == Type::Kind::Interface ) {
+				std::vector<InterfaceType*> interfacesToCheck;
+				interfacesToCheck.push_back( std::static_pointer_cast<InterfaceType>( methodOwnerType ).get() );
+				std::vector<InterfaceType*> checkedInterfaces;
+				while( interfacesToCheck.empty() == false ) {
+					InterfaceType* currentInterface = interfacesToCheck.back();
+					interfacesToCheck.pop_back();
+					if( std::find( checkedInterfaces.begin(), checkedInterfaces.end(), currentInterface ) != checkedInterfaces.end() ) {
+						continue;
 					}
-					if( filtered.empty() && isTypeReceiver == true ) {
-						std::string staticError = fmt::format( "cannot access non-static method \"{}\" on type \"{}\" without an instance", expression.member, methodOwnerType->toString() );
-						this->diagnostic.error( expression.source, staticError );
+					checkedInterfaces.push_back( currentInterface );
+					std::vector<MethodInfo*> interfaceMethods = currentInterface->findAllMethods( expression.member );
+					methodCandidates.insert( methodCandidates.end(), interfaceMethods.begin(), interfaceMethods.end() );
+					for( TypeSharedPointer& parentInterfaceType : currentInterface->parentInterfaces ) {
+						if( parentInterfaceType != nullptr && parentInterfaceType->kind == Type::Kind::Interface ) {
+							interfacesToCheck.push_back( std::static_pointer_cast<InterfaceType>( parentInterfaceType ).get() );
+						}
+					}
+				}
+			}
+			if( methodCandidates.empty() == false ) {
+				std::function<TypeSharedPointer( MethodInfo* )> makeCallableType = [&]( MethodInfo* methodInformation ) -> TypeSharedPointer {
+					FunctionTypeSharedPointer functionType = std::dynamic_pointer_cast<FunctionType>( methodInformation->type );
+					if( functionType == nullptr ) {
 						return this->typeRegistry.getError();
 					}
-					if( filtered.size() == 1 ) {
-						MethodInfo* selected = filtered[0];
-						expression.isMethodReference = true;
-						expression.methodReferenceIsStatic = selected->isStatic;
-						expression.methodReferenceOwnerQualifiedName = methodOwnerType->qualified.empty() == false ? methodOwnerType->qualified : methodOwnerType->name;
-						if( isTypeReceiver == false ) {
-							expression.methodReferenceIsStatic = selected->isStatic;
-						}
-						return makeCallableType( selected );
+					std::vector<TypeSharedPointer> parameterTypes = functionType->parameterTypes;
+					return this->typeRegistry.makeCallable( functionType->returnType, parameterTypes );
+				};
+				std::vector<MethodInfo*> filtered;
+				for( MethodInfo* candidate : methodCandidates ) {
+					if( candidate->isProperty ) {
+						continue;
 					}
-					if( filtered.size() > 1 ) {
-						// Try target-typed disambiguation
-						if( this->expectedTypeHint != nullptr && this->expectedTypeHint->kind == Type::Kind::Callable ) {
-							CallableTypeSharedPointer expectedCallable = std::static_pointer_cast<CallableType>( this->expectedTypeHint );
-							MethodInfo* matched = nullptr;
-							int matchCount = 0;
-							for( MethodInfo* candidate : filtered ) {
-								TypeSharedPointer candidateType = makeCallableType( candidate );
-								if( candidateType->kind != Type::Kind::Callable ) {
-									continue;
-								}
-								CallableTypeSharedPointer candidateCallable = std::static_pointer_cast<CallableType>( candidateType );
-								if( candidateCallable->parameterTypes.size() != expectedCallable->parameterTypes.size() ) {
-									continue;
-								}
-								bool paramsMatch = true;
-								for( size_t paramIndex = 0; paramIndex < candidateCallable->parameterTypes.size(); paramIndex++ ) {
-									TypeSharedPointer expectedParam = expectedCallable->parameterTypes[paramIndex];
-									TypeSharedPointer actualParam = candidateCallable->parameterTypes[paramIndex];
-									if( expectedParam != nullptr && actualParam != nullptr &&
-										expectedParam->toString() != actualParam->toString() ) {
-										paramsMatch = false;
-										break;
-									}
-								}
-								if( paramsMatch == false ) {
-									continue;
-								}
-								if( expectedCallable->returnType != nullptr && candidateCallable->returnType != nullptr &&
-									expectedCallable->returnType->toString() != candidateCallable->returnType->toString() ) {
-									// allow void/compatible loose match
-								}
-								matched = candidate;
-								matchCount++;
-							}
-							if( matchCount == 1 && matched != nullptr ) {
-								expression.isMethodReference = true;
-								expression.methodReferenceIsStatic = matched->isStatic;
-								expression.methodReferenceOwnerQualifiedName = methodOwnerType->qualified.empty() == false ? methodOwnerType->qualified : methodOwnerType->name;
-								return makeCallableType( matched );
-							}
+					if( isTypeReceiver == true && candidate->isStatic == false ) {
+						continue;
+					}
+					filtered.push_back( candidate );
+				}
+				if( filtered.empty() && isTypeReceiver == true ) {
+					std::string staticError = fmt::format( "cannot access non-static method \"{}\" on type \"{}\" without an instance", expression.member, methodOwnerType->toString() );
+					this->diagnostic.error( expression.source, staticError );
+					return this->typeRegistry.getError();
+				}
+				CallableTypeSharedPointer expectedCallable = nullptr;
+				if( this->expectedTypeHint != nullptr && this->expectedTypeHint->kind == Type::Kind::Callable ) {
+					expectedCallable = std::static_pointer_cast<CallableType>( this->expectedTypeHint );
+				}
+				auto commitSelection = [&]( MethodInfo* selected ) -> TypeSharedPointer {
+					expression.isMethodReference = true;
+					expression.methodReferenceIsStatic = selected->isStatic;
+					expression.methodReferenceOwnerQualifiedName = methodOwnerType->qualified.empty() == false ? methodOwnerType->qualified : methodOwnerType->name;
+					expression.resolvedMemberSymbol = std::make_shared<Symbol>(
+						selected->name,
+						Symbol::Kind::Function,
+						expression.memberSource ? expression.memberSource : expression.source,
+						selected->type
+					);
+					return makeCallableType( selected );
+				};
+				if( filtered.size() == 1 ) {
+					MethodInfo* selected = filtered[0];
+					TypeSharedPointer selectedType = makeCallableType( selected );
+					if( expectedCallable != nullptr && selectedType->kind == Type::Kind::Callable ) {
+						if( this->typeRegistry.isAssignable( expectedCallable, selectedType ) == false ) {
+							std::string signatureMismatchError = fmt::format(
+								"method reference \"{}\" on type \"{}\" has signature \"{}\", which does not match expected \"{}\"",
+								expression.member, methodOwnerType->toString(), selectedType->toString(), expectedCallable->toString()
+							);
+							this->diagnostic.error( expression.source, signatureMismatchError );
+							return this->typeRegistry.getError();
 						}
-						std::string ambiguousError = fmt::format( "ambiguous method reference \"{}\" on type \"{}\"", expression.member, methodOwnerType->toString() );
-						this->diagnostic.error( expression.source, ambiguousError );
+					}
+					return commitSelection( selected );
+				}
+				if( expectedCallable != nullptr ) {
+					MethodInfo* matched = nullptr;
+					int matchCount = 0;
+					for( MethodInfo* candidate : filtered ) {
+						TypeSharedPointer candidateType = makeCallableType( candidate );
+						if( candidateType->kind != Type::Kind::Callable ) {
+							continue;
+						}
+						CallableTypeSharedPointer candidateCallable = std::static_pointer_cast<CallableType>( candidateType );
+						if( candidateCallable->parameterTypes.size() != expectedCallable->parameterTypes.size() ) {
+							continue;
+						}
+						if( this->typeRegistry.isAssignable( expectedCallable, candidateType ) == false ) {
+							continue;
+						}
+						matched = candidate;
+						matchCount++;
+					}
+					if( matchCount == 1 && matched != nullptr ) {
+						return commitSelection( matched );
+					}
+					if( matchCount == 0 ) {
+						std::string noOverloadError = fmt::format(
+							"no overload of method \"{}\" on type \"{}\" matches expected \"{}\"",
+							expression.member, methodOwnerType->toString(), expectedCallable->toString()
+						);
+						this->diagnostic.error( expression.source, noOverloadError );
 						return this->typeRegistry.getError();
 					}
 				}
+				std::string ambiguousError = fmt::format( "ambiguous method reference \"{}\" on type \"{}\"", expression.member, methodOwnerType->toString() );
+				this->diagnostic.error( expression.source, ambiguousError );
+				return this->typeRegistry.getError();
 			}
 		}
 		std::string noMemberErrorMessage = fmt::format( "no member \"{}\" in type \"{}\"", expression.member, objectType->toString() );
