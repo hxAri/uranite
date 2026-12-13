@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-04 00:20
+# @update 2026-12-14 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/datetime.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -33,6 +33,7 @@ from uranite.os.syscall.result import SyscallResult
 from uranite.string.builder import StringBuilder
 from uranite.time.duration import Duration, SECONDS_PER_DAY
 from uranite.time.errors import DateTimeError, InvalidDateError
+from uranite.time.timezone import Timezone, utcTimezone
 
 public const I64 CLOCK_REALTIME = 0
 """ Wall-clock clock identifier. """
@@ -240,7 +241,11 @@ public function padFour( I64 value ) -> String:
 public class DateTime:
 
 	"""
-	Calendar date and time with nanosecond precision and UTC offset.
+	Calendar date and time with nanosecond precision, bound to a timezone.
+
+	The calendar fields always hold the local wall-clock reading for the
+	timezone stored alongside them. The timezone supplies the UTC offset used
+	to convert between the local reading and the absolute instant.
 	"""
 
 	public I64 year
@@ -250,9 +255,9 @@ public class DateTime:
 	public I64 minute
 	public I64 second
 	public I64 nanosecond
-	public I64 utcOffset
+	public Timezone timezone
 
-	public function DateTime( self, I64 year, I64 month, I64 day, I64 hour, I64 minute, I64 second, I64 nanosecond, I64 utcOffset ) -> Void:
+	public function DateTime( self, I64 year, I64 month, I64 day, I64 hour, I64 minute, I64 second, I64 nanosecond, Timezone timezone ) -> Void:
 
 		"""
 		Construct a DateTime.
@@ -272,8 +277,8 @@ public class DateTime:
 				Second 0-59.
 			nanosecond (I64):
 				Nanosecond 0-999999999.
-			utcOffset (I64):
-				UTC offset in seconds.
+			timezone (Timezone):
+				Timezone whose UTC offset interprets the calendar fields.
 
 		Complexity:
 			Time: O(1)
@@ -287,7 +292,36 @@ public class DateTime:
 		self.minute = minute
 		self.second = second
 		self.nanosecond = nanosecond
-		self.utcOffset = utcOffset
+		self.timezone = timezone
+
+	public function setTimezone( self, Timezone timezone ) -> Void:
+
+		"""
+		Reinterpret this datetime in another timezone.
+
+		The represented instant is preserved: every calendar field is recomputed
+		as the local wall-clock reading of that instant in the supplied timezone.
+		The stored timezone is replaced as well.
+
+		Parameters:
+			timezone (Timezone):
+				Timezone to reinterpret this datetime in.
+
+		Complexity:
+			Time: O(1) average / O(y) in year loop.
+			Space: O(1)
+		"""
+
+		I64 timestamp = self.toTimestamp()
+		DateTime converted = fromTimestamp( timestamp, self.nanosecond, timezone )
+		self.year = converted.year
+		self.month = converted.month
+		self.day = converted.day
+		self.hour = converted.hour
+		self.minute = converted.minute
+		self.second = converted.second
+		self.nanosecond = converted.nanosecond
+		self.timezone = timezone
 
 	public function toTimestamp( self ) -> I64:
 
@@ -320,7 +354,7 @@ public class DateTime:
 		total = total + self.hour * 3600
 		total = total + self.minute * 60
 		total = total + self.second
-		total = total - self.utcOffset
+		total = total - self.timezone.offset
 		return total
 
 	public function dayOfWeek( self ) -> I64:
@@ -337,7 +371,7 @@ public class DateTime:
 			Space: O(1)
 		"""
 
-		I64 ts = self.toTimestamp() + self.utcOffset
+		I64 ts = self.toTimestamp() + self.timezone.offset
 		I64 days = ts / SECONDS_PER_DAY
 		I64 dow = ( days + 4 ) % 7
 		if dow < 0:
@@ -391,7 +425,7 @@ public class DateTime:
 		if nanos < 0:
 			ts = ts - 1
 			nanos = nanos + 1000000000
-		return fromTimestamp( ts, nanos, self.utcOffset )
+		return fromTimestamp( ts, nanos, self.timezone )
 
 	public function subtractDuration( self, Duration duration ) -> DateTime:
 
@@ -532,32 +566,27 @@ public class DateTime:
 			if index + 4 <= length and pattern.substring( index, index + 4 ) == "YYYY":
 				builder.append( padFour( self.year ) )
 				index = index + 4
+			elif index + 2 <= length and pattern.substring( index, index + 2 ) == "MM":
+				builder.append( padTwo( self.month ) )
+				index = index + 2
+			elif index + 2 <= length and pattern.substring( index, index + 2 ) == "DD":
+				builder.append( padTwo( self.day ) )
+				index = index + 2
+			elif index + 2 <= length and pattern.substring( index, index + 2 ) == "HH":
+				builder.append( padTwo( self.hour ) )
+				index = index + 2
+			elif index + 2 <= length and pattern.substring( index, index + 2 ) == "mm":
+				builder.append( padTwo( self.minute ) )
+				index = index + 2
+			elif index + 2 <= length and pattern.substring( index, index + 2 ) == "ss":
+				builder.append( padTwo( self.second ) )
+				index = index + 2
 			else:
-				if index + 2 <= length and pattern.substring( index, index + 2 ) == "MM":
-					builder.append( padTwo( self.month ) )
-					index = index + 2
-				else:
-					if index + 2 <= length and pattern.substring( index, index + 2 ) == "DD":
-						builder.append( padTwo( self.day ) )
-						index = index + 2
-					else:
-						if index + 2 <= length and pattern.substring( index, index + 2 ) == "HH":
-							builder.append( padTwo( self.hour ) )
-							index = index + 2
-						else:
-							if index + 2 <= length and pattern.substring( index, index + 2 ) == "mm":
-								builder.append( padTwo( self.minute ) )
-								index = index + 2
-							else:
-								if index + 2 <= length and pattern.substring( index, index + 2 ) == "ss":
-									builder.append( padTwo( self.second ) )
-									index = index + 2
-								else:
-									builder.append( pattern.substring( index, index + 1 ) )
-									index = index + 1
+				builder.append( pattern.substring( index, index + 1 ) )
+				index = index + 1
 		return builder.toString()
 
-public function fromTimestamp( I64 timestamp, I64 nanos, I64 utcOffset ) -> DateTime:
+public function fromTimestamp( I64 timestamp, I64 nanos, Timezone timezone ) -> DateTime:
 
 	"""
 	Create a DateTime from Unix timestamp seconds.
@@ -567,8 +596,8 @@ public function fromTimestamp( I64 timestamp, I64 nanos, I64 utcOffset ) -> Date
 			Seconds since Unix epoch.
 		nanos (I64):
 			Nanosecond component.
-		utcOffset (I64):
-			UTC offset in seconds.
+		timezone (Timezone):
+			Timezone used to derive the local calendar fields.
 
 	Returns:
 		DateTime:
@@ -579,7 +608,7 @@ public function fromTimestamp( I64 timestamp, I64 nanos, I64 utcOffset ) -> Date
 		Space: O(1)
 	"""
 
-	I64 local = timestamp + utcOffset
+	I64 local = timestamp + timezone.offset
 	I64 days = local / SECONDS_PER_DAY
 	I64 secondsOfDay = local % SECONDS_PER_DAY
 	if secondsOfDay < 0:
@@ -600,7 +629,7 @@ public function fromTimestamp( I64 timestamp, I64 nanos, I64 utcOffset ) -> Date
 	I64 hour = secondsOfDay / 3600
 	I64 minute = ( secondsOfDay % 3600 ) / 60
 	I64 second = secondsOfDay % 60
-	return new DateTime( year, month, day, hour, minute, second, nanos, utcOffset )
+	return new DateTime( year, month, day, hour, minute, second, nanos, timezone )
 
 public function now() -> DateTime:
 
@@ -621,7 +650,7 @@ public function now() -> DateTime:
 	"""
 
 	Memory<I64> timespec = clockGettime( CLOCK_REALTIME )
-	return fromTimestamp( timespec.get( 0 ), timespec.get( 1 ), 0 )
+	return fromTimestamp( timespec.get( 0 ), timespec.get( 1 ), utcTimezone() )
 
 public function nowMonotonic() -> I64:
 
@@ -683,7 +712,7 @@ public function utc( I64 year, I64 month, I64 day, I64 hour, I64 minute, I64 sec
 		raise new InvalidDateError( "Invalid day", 2, None )
 	if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
 		raise new InvalidDateError( "Invalid time component", 3, None )
-	return new DateTime( year, month, day, hour, minute, second, 0, 0 )
+	return new DateTime( year, month, day, hour, minute, second, 0, utcTimezone() )
 
 public function date( I64 year, I64 month, I64 day ) -> DateTime:
 
