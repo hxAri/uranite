@@ -1119,6 +1119,46 @@ namespace uranite::semantic {
 			this->name = fmt::format( "Callable<{},<{}>>", this->returnType->toString(), parameters );
 		}
 		
+		/**
+		 * @brief Compares this callable signature with another type.
+		 *
+		 * Callables are structural rather than nominal: every CallableType
+		 * shares the base qualified name "Callable", so the inherited
+		 * qualified-name comparison would treat incompatible signatures as
+		 * identical. This override compares parameter and return types
+		 * element by element instead.
+		 *
+		 * @param other The type to compare against.
+		 * @return True when both are callables with identical parameter and
+		 *         return types, false otherwise.
+		 */
+		bool equals( const std::shared_ptr<Type>& other ) const override {
+			if( other == nullptr || other->kind != Type::Kind::Callable ) {
+				return false;
+			}
+			const CallableType& otherCallable = static_cast<const CallableType&>( *other );
+			if( this->parameterTypes.size() != otherCallable.parameterTypes.size() ) {
+				return false;
+			}
+			for( size_t parameterIndex = 0; parameterIndex < this->parameterTypes.size(); parameterIndex++ ) {
+				const TypeSharedPointer& thisParameter = this->parameterTypes[parameterIndex];
+				const TypeSharedPointer& otherParameter = otherCallable.parameterTypes[parameterIndex];
+				if( thisParameter == nullptr || otherParameter == nullptr ) {
+					if( thisParameter != otherParameter ) {
+						return false;
+					}
+					continue;
+				}
+				if( thisParameter->equals( otherParameter ) == false ) {
+					return false;
+				}
+			}
+			if( this->returnType == nullptr || otherCallable.returnType == nullptr ) {
+				return this->returnType == otherCallable.returnType;
+			}
+			return this->returnType->equals( otherCallable.returnType );
+		}
+		
 	};
 	
 	using CallableTypeSharedPointer = std::shared_ptr<CallableType>;
