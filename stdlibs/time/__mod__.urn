@@ -66,7 +66,8 @@ from uranite.time.duration import {
 from uranite.time.errors import {
 	DateParseError,
 	DateTimeError,
-	InvalidDateError
+	InvalidDateError,
+	TimezoneError
 }
 from uranite.time.timer import {
 	Timer,
@@ -102,6 +103,7 @@ export {
 	SECONDS_PER_MINUTE,
 	Timer,
 	Timezone,
+	TimezoneError,
 	Offset,
 	currentTimeMillis,
 	currentTimeNanos,
