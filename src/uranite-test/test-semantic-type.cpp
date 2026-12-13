@@ -76,3 +76,25 @@ TEST_F( SemanticTypeTest, TypeTuple ) {
 	EXPECT_NE( tuple, nullptr );
 	EXPECT_EQ( tuple->kind, uranite::semantic::Type::Kind::Tuple );
 }
+
+TEST_F( SemanticTypeTest, FunctionTypeEqualsDistinguishesSignatures ) {
+	uranite::semantic::FunctionTypeSharedPointer first = std::dynamic_pointer_cast<uranite::semantic::FunctionType>(
+		this->registry->makeFunction( { this->registry->getInteger64() }, this->registry->getVoid() )
+	);
+	uranite::semantic::FunctionTypeSharedPointer same = std::dynamic_pointer_cast<uranite::semantic::FunctionType>(
+		this->registry->makeFunction( { this->registry->getInteger64() }, this->registry->getVoid() )
+	);
+	uranite::semantic::FunctionTypeSharedPointer differentParameter = std::dynamic_pointer_cast<uranite::semantic::FunctionType>(
+		this->registry->makeFunction( { this->registry->getString() }, this->registry->getVoid() )
+	);
+	uranite::semantic::FunctionTypeSharedPointer differentReturn = std::dynamic_pointer_cast<uranite::semantic::FunctionType>(
+		this->registry->makeFunction( { this->registry->getInteger64() }, this->registry->getInteger32() )
+	);
+	ASSERT_NE( first, nullptr );
+	ASSERT_NE( same, nullptr );
+	ASSERT_NE( differentParameter, nullptr );
+	ASSERT_NE( differentReturn, nullptr );
+	EXPECT_TRUE( first->equals( same ) );
+	EXPECT_FALSE( first->equals( differentParameter ) );
+	EXPECT_FALSE( first->equals( differentReturn ) );
+}
