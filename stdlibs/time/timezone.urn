@@ -1,7 +1,7 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-11 00:00
+# @update 2026-12-14 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/timezone.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -21,7 +21,7 @@
 package uranite.time.timezone
 
 from uranite.convert.convert import intToString
-from uranite.time.datetime import DateTime, fromTimestamp
+from uranite.time.errors import TimezoneError
 
 public enum Offset:
 
@@ -262,11 +262,18 @@ public class Timezone:
 			offset (I64):
 				UTC offset in seconds.
 
+		Raises:
+			TimezoneError:
+				When the abbreviation is blank, the offset is not a whole
+				number of minutes, or the offset falls outside the supported
+				range of UTC-12:00 through UTC+14:00.
+
 		Complexity:
-			Time: O(1)
-			Space: O(1)
+			Time: O(n) over the abbreviation length.
+			Space: O(n) over the abbreviation length.
 		"""
 
+		validateTimezone( name, offset )
 		self.name = name
 		self.offset = offset
 
@@ -374,26 +381,34 @@ public class Timezone:
 			return "-" + hourText + ":" + minuteText
 		return "+" + hourText + ":" + minuteText
 
-	public function convertFrom( self, DateTime dateTime ) -> DateTime:
+function validateTimezone( String name, I64 offset ) -> Void:
 
-		"""
-		Convert a DateTime to this timezone.
+	"""
+	Validate a timezone abbreviation and UTC offset.
 
-		Parameters:
-			dateTime (DateTime):
-				Source datetime.
+	Parameters:
+		name (String):
+			Timezone abbreviation.
+		offset (I64):
+			UTC offset in seconds.
 
-		Returns:
-			DateTime:
-				Converted datetime.
+	Raises:
+		TimezoneError:
+			When the abbreviation is blank, the offset is not a whole
+			number of minutes, or the offset falls outside the supported
+			range of UTC-12:00 through UTC+14:00.
 
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
+	Complexity:
+		Time: O(n) over the abbreviation length.
+		Space: O(n) over the abbreviation length.
+	"""
 
-		I64 timestamp = dateTime.toTimestamp()
-		return fromTimestamp( timestamp, dateTime.nanosecond, self.offset )
+	if name.trim().length() == 0:
+		raise new TimezoneError( "timezone abbreviation must not be blank", 1, None )
+	if offset % 60 != 0:
+		raise new TimezoneError( "timezone offset must be a whole number of minutes", 2, None )
+	if offset < -43200 or offset > 50400:
+		raise new TimezoneError( "timezone offset must be between UTC-12:00 and UTC+14:00", 3, None )
 
 public function fromOffset( String name, I64 offsetSeconds ) -> Timezone:
 
@@ -724,7 +739,11 @@ public function lookupTimezone( String name ) -> Timezone:
 
 	Returns:
 		Timezone:
-			Matching timezone, or UTC when unknown.
+			Matching timezone.
+
+	Raises:
+		TimezoneError:
+			When the abbreviation is not recognized.
 
 	Complexity:
 		Time: O(1)
@@ -771,11 +790,12 @@ public function lookupTimezone( String name ) -> Timezone:
 		return Offset.NZST.timezone()
 	if name == "WIB":
 		return Offset.WIB.timezone()
-	return Offset.UTC.timezone()
+	raise new TimezoneError( "unknown timezone abbreviation \"" + name + "\"", 4, None )
 
 export {
 	Offset,
 	Timezone,
+	TimezoneError,
 	aestTimezone,
 	cdtTimezone,
 	cestTimezone,
