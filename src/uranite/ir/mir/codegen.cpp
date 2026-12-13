@@ -6559,8 +6559,19 @@ namespace uranite::ir::mir {
 				return;
 			}
 		}
+		MIRVariableIdentifier localCallableVariable = INVALID_VARIABLE_IDENTIFIER;
+		for( const std::pair<const MIRVariableIdentifier, MIRVariableDescriptor>& callableEntry : functionDefinition.variableDescriptorTable ) {
+			if( callableEntry.second.variableName != calledName || callableEntry.second.variableType == nullptr ) {
+				continue;
+			}
+			if( callableEntry.second.variableType->kind == semantic::Type::Kind::Callable ||
+				callableEntry.second.variableType->kind == semantic::Type::Kind::Function ) {
+				localCallableVariable = callableEntry.first;
+				break;
+			}
+		}
 		llvm::Function* callee = nullptr;
-		if( this->functionResolutionMap.count( calledName ) > 0 ) {
+		if( localCallableVariable == INVALID_VARIABLE_IDENTIFIER && this->functionResolutionMap.count( calledName ) > 0 ) {
 			callee = this->functionResolutionMap[calledName];
 		}
 		{
@@ -7037,11 +7048,17 @@ namespace uranite::ir::mir {
 		if( callee == nullptr ) {
 			llvm::Value* calleePointer = nullptr;
 			semantic::TypeSharedPointer calleeVariableType;
-			for( std::pair<const MIRVariableIdentifier, MIRVariableDescriptor>& descriptorEntry : functionDefinition.variableDescriptorTable ) {
-				if( descriptorEntry.second.variableName == calledName ) {
-					calleePointer = this->loadVariableValue( descriptorEntry.first );
-					calleeVariableType = descriptorEntry.second.variableType;
-					break;
+			if( localCallableVariable != INVALID_VARIABLE_IDENTIFIER ) {
+				calleePointer = this->loadVariableValue( localCallableVariable );
+				calleeVariableType = functionDefinition.variableDescriptorTable[localCallableVariable].variableType;
+			}
+			else {
+				for( std::pair<const MIRVariableIdentifier, MIRVariableDescriptor>& descriptorEntry : functionDefinition.variableDescriptorTable ) {
+					if( descriptorEntry.second.variableName == calledName ) {
+						calleePointer = this->loadVariableValue( descriptorEntry.first );
+						calleeVariableType = descriptorEntry.second.variableType;
+						break;
+					}
 				}
 			}
 			if( calleePointer != nullptr ) {
