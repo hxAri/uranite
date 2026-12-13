@@ -1648,11 +1648,16 @@ namespace uranite::ir::hir {
 					if( memberAccess.methodReferenceIsStatic == false ) {
 						receiverExpression = this->lowerExpression( memberAccess.object );
 					}
+					semantic::TypeSharedPointer methodSignature = nullptr;
+					if( memberAccess.resolvedMemberSymbol != nullptr ) {
+						methodSignature = memberAccess.resolvedMemberSymbol->typeref;
+					}
 					return std::make_shared<HIRMethodReference>(
 						std::move( receiverExpression ),
 						memberAccess.methodReferenceOwnerQualifiedName,
 						memberAccess.member,
 						memberAccess.methodReferenceIsStatic,
+						std::move( methodSignature ),
 						expression->semanticType,
 						expression->source
 					);
