@@ -3562,10 +3562,47 @@ namespace uranite::ir::mir {
 					ownerType = this->typeRegistry->lookupType( shortOwner );
 				}
 				semantic::MethodInfo* methodInfo = nullptr;
-				semantic::ClassTypeSharedPointer ownerClassType = nullptr;
-				if( ownerType != nullptr && ownerType->kind == semantic::Type::Kind::Class ) {
-					ownerClassType = std::static_pointer_cast<semantic::ClassType>( ownerType );
-					methodInfo = ownerClassType->findMethod( methodReference.methodName );
+				if( ownerType != nullptr ) {
+					std::vector<semantic::MethodInfo*> methodCandidates;
+					if( ownerType->kind == semantic::Type::Kind::Class ) {
+						semantic::ClassTypeSharedPointer classWalker = std::static_pointer_cast<semantic::ClassType>( ownerType );
+						while( classWalker != nullptr && methodCandidates.empty() ) {
+							methodCandidates = classWalker->findAllMethods( methodReference.methodName );
+							classWalker = ( classWalker->baseClass != nullptr && classWalker->baseClass->kind == semantic::Type::Kind::Class )
+								? std::static_pointer_cast<semantic::ClassType>( classWalker->baseClass ) : nullptr;
+						}
+					}
+					else if( ownerType->kind == semantic::Type::Kind::Struct ) {
+						methodCandidates = std::static_pointer_cast<semantic::StructType>( ownerType )->findAllMethods( methodReference.methodName );
+					}
+					else if( ownerType->kind == semantic::Type::Kind::Enum ) {
+						methodCandidates = std::static_pointer_cast<semantic::EnumType>( ownerType )->findAllMethods( methodReference.methodName );
+					}
+					else if( ownerType->kind == semantic::Type::Kind::Interface ) {
+						semantic::InterfaceTypeSharedPointer ownerInterface = std::static_pointer_cast<semantic::InterfaceType>( ownerType );
+						std::vector<semantic::InterfaceType*> interfacesToCheck;
+						interfacesToCheck.push_back( ownerInterface.get() );
+						while( interfacesToCheck.empty() == false ) {
+							semantic::InterfaceType* currentInterface = interfacesToCheck.back();
+							interfacesToCheck.pop_back();
+							std::vector<semantic::MethodInfo*> interfaceMethods = currentInterface->findAllMethods( methodReference.methodName );
+							methodCandidates.insert( methodCandidates.end(), interfaceMethods.begin(), interfaceMethods.end() );
+							for( semantic::TypeSharedPointer& parentInterface : currentInterface->parentInterfaces ) {
+								if( parentInterface != nullptr && parentInterface->kind == semantic::Type::Kind::Interface ) {
+									interfacesToCheck.push_back( std::static_pointer_cast<semantic::InterfaceType>( parentInterface ).get() );
+								}
+							}
+						}
+					}
+					for( semantic::MethodInfo* candidate : methodCandidates ) {
+						if( methodReference.methodSignature != nullptr && candidate->type == methodReference.methodSignature ) {
+							methodInfo = candidate;
+							break;
+						}
+					}
+					if( methodInfo == nullptr && methodCandidates.empty() == false ) {
+						methodInfo = methodCandidates[0];
+					}
 				}
 				if( methodInfo == nullptr || methodInfo->type == nullptr || methodInfo->type->kind != semantic::Type::Kind::Function ) {
 					MIRVariableIdentifier invalidVariable = this->currentFunction->allocateVariable(
