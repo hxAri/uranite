@@ -101,8 +101,35 @@ public class InvalidDateError extends DateTimeError:
 
 		parent( message, code, cause )
 
+public class TimezoneError extends DateTimeError:
+
+	"""
+	Raised when a timezone abbreviation or UTC offset is invalid.
+	"""
+
+	public function TimezoneError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Construct a TimezoneError.
+
+		Parameters:
+			message (String):
+				Error message.
+			code (I64):
+				Error code.
+			cause (?Error):
+				Optional cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
 export {
 	DateParseError,
 	DateTimeError,
-	InvalidDateError
+	InvalidDateError,
+	TimezoneError
 }
