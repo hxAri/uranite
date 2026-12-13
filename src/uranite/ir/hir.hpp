@@ -896,18 +896,23 @@ namespace uranite::ir::hir {
 		/** @brief True when referencing a static method. */
 		bool isStaticReference = false;
 		
+		/** @brief Semantic signature of the selected overload; null when unresolved. */
+		semantic::TypeSharedPointer methodSignature;
+		
 		HIRMethodReference(
 			HIRNodeSharedPointer receiverExpression,
 			std::string ownerQualifiedName,
 			std::string methodName,
 			bool isStaticReference,
+			semantic::TypeSharedPointer methodSignature,
 			semantic::TypeSharedPointer resolvedType,
 			const lookup::SourceSharedPointer& sourceLocation
 		) : HIRNode( HIRNodeKind::MethodReference, std::move( resolvedType ), sourceLocation ),
 			receiverExpression( std::move( receiverExpression ) ),
 			ownerQualifiedName( std::move( ownerQualifiedName ) ),
 			methodName( std::move( methodName ) ),
-			isStaticReference( isStaticReference ) {
+			isStaticReference( isStaticReference ),
+			methodSignature( std::move( methodSignature ) ) {
 		}
 	
 	};
