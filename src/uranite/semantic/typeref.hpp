@@ -409,6 +409,50 @@ namespace uranite::semantic {
 			}
 			return fmt::format( "function( {} ) -> {}", result, this->returnType->toString() );
 		}
+		
+		/**
+		 * @brief Compares this function signature with another type.
+		 *
+		 * Function types carry no qualified identity, so the inherited
+		 * comparison would treat every signature as identical. This override
+		 * compares parameter types, variadic/keyword flags, and the return
+		 * type element by element.
+		 *
+		 * @param other The type to compare against.
+		 * @return True when both are functions with identical signatures,
+		 *         false otherwise.
+		 */
+		bool equals( const std::shared_ptr<Type>& other ) const override {
+			if( other == nullptr || other->kind != Type::Kind::Function ) {
+				return false;
+			}
+			const FunctionType& otherFunction = static_cast<const FunctionType&>( *other );
+			if( this->isVariadic != otherFunction.isVariadic ||
+				this->variadicParameterIndex != otherFunction.variadicParameterIndex ||
+				this->keywordParameterIndex != otherFunction.keywordParameterIndex ) {
+				return false;
+			}
+			if( this->parameterTypes.size() != otherFunction.parameterTypes.size() ) {
+				return false;
+			}
+			for( size_t parameterIndex = 0; parameterIndex < this->parameterTypes.size(); parameterIndex++ ) {
+				const TypeSharedPointer& thisParameter = this->parameterTypes[parameterIndex];
+				const TypeSharedPointer& otherParameter = otherFunction.parameterTypes[parameterIndex];
+				if( thisParameter == nullptr || otherParameter == nullptr ) {
+					if( thisParameter != otherParameter ) {
+						return false;
+					}
+					continue;
+				}
+				if( thisParameter->equals( otherParameter ) == false ) {
+					return false;
+				}
+			}
+			if( this->returnType == nullptr || otherFunction.returnType == nullptr ) {
+				return this->returnType == otherFunction.returnType;
+			}
+			return this->returnType->equals( otherFunction.returnType );
+		}
 	
 	};
 	
