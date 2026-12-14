@@ -54,11 +54,11 @@ namespace uranite::doc {
 		this->categories_.push_back( securityCryptoCategory );
 		TableOfContentsCategory utilityCategory;
 		utilityCategory.categoryName = "Utility";
-		utilityCategory.matchingPrefixes = { "convert", "datetime", "time", "string", "regexp", "logging", "math", "testing" };
+		utilityCategory.matchingPrefixes = { "convert", "time", "string", "regexp", "logging", "math", "testing" };
 		this->categories_.push_back( utilityCategory );
 		TableOfContentsCategory applicationCategory;
 		applicationCategory.categoryName = "Application";
-		applicationCategory.matchingPrefixes = { "cli", "adelia", "process", "subprocess", "ipc", "ffi" };
+		applicationCategory.matchingPrefixes = { "cli", "framework", "process", "subprocess", "ipc", "ffi" };
 		this->categories_.push_back( applicationCategory );
 		this->collectModulesFromTree( site.rootPackage );
 	}
