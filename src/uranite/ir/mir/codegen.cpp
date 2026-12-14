@@ -21,6 +21,7 @@
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Target/TargetOptions.h>
 
+#include "uranite/common/enum-value.hpp"
 #include "uranite/ir/mir/codegen.hpp"
 #include "uranite/semantic/qualnames.hpp"
 
@@ -8769,16 +8770,18 @@ namespace uranite::ir::mir {
 								const semantic::EnumVariantInfo& variant = enumType->variants[variantIndex];
 								llvm::Value* backedVal = nullptr;
 								int64_t compareValue = variant.discriminant;
+								int64_t backedInteger = 0;
 								for( const ast::nodes::EnumVariantSharedPointer& astVariant : enumType->astDeclaration->variants ) {
 									if( astVariant->name == variant.name && astVariant->backedValue != nullptr ) {
 										if( astVariant->backedValue->kind == ast::Node::Kind::FloatLiteral ) {
 											ast::nodes::FloatLiteralExpression& floatLit = static_cast<ast::nodes::FloatLiteralExpression&>( *astVariant->backedValue );
 											backedVal = llvm::ConstantFP::get( llvm::Type::getDoubleTy( this->llvmContext ), floatLit.value );
 										}
-										else if( astVariant->backedValue->kind == ast::Node::Kind::IntegerLiteral ) {
-											ast::nodes::IntegerLiteralExpression& intLit = static_cast<ast::nodes::IntegerLiteralExpression&>( *astVariant->backedValue );
-											backedVal = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), intLit.value, true );
-											compareValue = intLit.value;
+										else if( common::evaluateEnumBackedValue( astVariant->backedValue, backedInteger ) ) {
+											compareValue = backedInteger;
+											llvm::Type* backedLLVMType = basePointer->getType()->isIntegerTy()
+												? basePointer->getType() : llvm::Type::getInt64Ty( this->llvmContext );
+											backedVal = llvm::ConstantInt::get( backedLLVMType, backedInteger, true );
 										}
 										else if( astVariant->backedValue->kind == ast::Node::Kind::StringLiteral ) {
 											ast::nodes::StringLiteralExpression& strLit = static_cast<ast::nodes::StringLiteralExpression&>( *astVariant->backedValue );
@@ -8790,10 +8793,12 @@ namespace uranite::ir::mir {
 								if( backedVal == nullptr ) {
 									continue;
 								}
-								llvm::Value* isMatch = this->irBuilder.CreateICmpEQ(
-									basePointer,
-									llvm::ConstantInt::get( basePointer->getType(), compareValue ),
-									fmt::format( "cmp.{}", variant.name ) );
+								llvm::Value* isMatch = basePointer->getType()->isIntegerTy()
+									? this->irBuilder.CreateICmpEQ(
+										basePointer,
+										llvm::ConstantInt::get( basePointer->getType(), compareValue, true ),
+										fmt::format( "cmp.{}", variant.name ) )
+									: static_cast<llvm::Value*>( llvm::ConstantInt::getFalse( this->llvmContext ) );
 								if( result == nullptr ) {
 									result = backedVal;
 								}
@@ -8820,20 +8825,22 @@ namespace uranite::ir::mir {
 								variant.name, fmt::format( "enum.{}", variant.name ) );
 							int64_t compareValue = variant.discriminant;
 							if( hasBackedName && enumType->astDeclaration != nullptr ) {
+								int64_t backedInteger = 0;
 								for( const ast::nodes::EnumVariantSharedPointer& astVariant : enumType->astDeclaration->variants ) {
 									if( astVariant->name == variant.name && astVariant->backedValue != nullptr ) {
-										if( astVariant->backedValue->kind == ast::Node::Kind::IntegerLiteral ) {
-											ast::nodes::IntegerLiteralExpression& intLit = static_cast<ast::nodes::IntegerLiteralExpression&>( *astVariant->backedValue );
-											compareValue = intLit.value;
+										if( common::evaluateEnumBackedValue( astVariant->backedValue, backedInteger ) ) {
+											compareValue = backedInteger;
 										}
 										break;
 									}
 								}
 							}
-							llvm::Value* isMatch = this->irBuilder.CreateICmpEQ(
-								basePointer,
-								llvm::ConstantInt::get( basePointer->getType(), compareValue ),
-								fmt::format( "cmp.{}", variant.name ) );
+							llvm::Value* isMatch = basePointer->getType()->isIntegerTy()
+								? this->irBuilder.CreateICmpEQ(
+									basePointer,
+									llvm::ConstantInt::get( basePointer->getType(), compareValue, true ),
+									fmt::format( "cmp.{}", variant.name ) )
+								: static_cast<llvm::Value*>( llvm::ConstantInt::getFalse( this->llvmContext ) );
 							result = this->irBuilder.CreateSelect( isMatch, variantName, result,
 								fmt::format( "sel.{}", variant.name ) );
 						}
@@ -10374,6 +10381,58 @@ namespace uranite::ir::mir {
 					}
 				}
 			}
+			// A subclass without its own matching constructor chains to the
+			// nearest base-class constructor: the instance layout begins with
+			// the inherited fields, so calling the base constructor with the
+			// derived self pointer initializes them at the correct offsets.
+			bool constructorNeedsBase = (
+				constructorFunction == nullptr ||
+				constructorFunction->arg_size() != instruction.sourceOperands.size() + 1
+			);
+			if( constructorNeedsBase &&
+				constructSemanticType != nullptr &&
+				constructSemanticType->kind == semantic::Type::Kind::Class ) {
+				semantic::TypeSharedPointer baseWalker = std::static_pointer_cast<semantic::ClassType>( constructSemanticType )->baseClass;
+				while( baseWalker != nullptr && baseWalker->kind == semantic::Type::Kind::Class ) {
+					semantic::ClassTypeSharedPointer baseClassType = std::static_pointer_cast<semantic::ClassType>( baseWalker );
+					std::string baseShortName = baseClassType->name;
+					size_t baseGenericBracket = baseShortName.find( '<' );
+					if( baseGenericBracket != std::string::npos ) {
+						baseShortName = baseShortName.substr( 0, baseGenericBracket );
+					}
+					std::string baseQualifiedName = baseClassType->qualified.empty() == false ? baseClassType->qualified : baseClassType->name;
+					size_t baseQualifiedBracket = baseQualifiedName.find( '<' );
+					if( baseQualifiedBracket != std::string::npos ) {
+						baseQualifiedName = baseQualifiedName.substr( 0, baseQualifiedBracket );
+					}
+					std::string baseConstructorName = fmt::format( "{}.{}", baseQualifiedName, baseShortName );
+					llvm::Function* baseConstructor = nullptr;
+					if( this->functionResolutionMap.count( baseConstructorName ) > 0 ) {
+						baseConstructor = this->functionResolutionMap[baseConstructorName];
+					}
+					else {
+						baseConstructor = this->llvmModule->getFunction( baseConstructorName );
+					}
+					if( baseConstructor != nullptr && baseConstructor->arg_size() != instruction.sourceOperands.size() + 1 ) {
+						std::string baseArityName = fmt::format( "{}#{}", baseConstructorName, instruction.sourceOperands.size() + 1 );
+						if( this->functionResolutionMap.count( baseArityName ) > 0 ) {
+							baseConstructor = this->functionResolutionMap[baseArityName];
+						}
+						else {
+							llvm::Function* baseArityFunction = this->llvmModule->getFunction( baseArityName );
+							if( baseArityFunction != nullptr ) {
+								baseConstructor = baseArityFunction;
+							}
+						}
+					}
+					if( baseConstructor != nullptr && baseConstructor->arg_size() == instruction.sourceOperands.size() + 1 ) {
+						constructorFunction = baseConstructor;
+						constructorName = baseConstructorName;
+						break;
+					}
+					baseWalker = baseClassType->baseClass;
+				}
+			}
 			if( constructorFunction != nullptr &&
 				constructorFunction->arg_size() >= instruction.sourceOperands.size() + 1 ) {
 				bool argsCompatible = true;
@@ -10465,7 +10524,25 @@ namespace uranite::ir::mir {
 						llvm::Type* expectedType = constructorFunction->getArg( argIndex )->getType();
 						constructorArgs.push_back( llvm::Constant::getNullValue( expectedType ) );
 					}
-					this->irBuilder.CreateCall( constructorFunction, constructorArgs );
+					if( instruction.landingPadTarget != INVALID_BLOCK_IDENTIFIER &&
+						this->blockMap.count( instruction.landingPadTarget ) > 0 ) {
+						llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
+						if( enclosingFunction->hasPersonalityFn() == false ) {
+							enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
+						}
+						llvm::BasicBlock* normalDestination = llvm::BasicBlock::Create(
+							this->llvmContext, "construct.cont", enclosingFunction
+						);
+						llvm::BasicBlock* unwindDestination = this->blockMap[instruction.landingPadTarget];
+						llvm::Value* currentSerial = this->irBuilder.CreateCall( this->getOrCreateGetFrameDepth() );
+						llvm::AllocaInst* serialSlot = this->getOrCreateTrySerialSlot( enclosingFunction, unwindDestination );
+						this->irBuilder.CreateStore( currentSerial, serialSlot );
+						this->irBuilder.CreateInvoke( constructorFunction, normalDestination, unwindDestination, constructorArgs );
+						this->irBuilder.SetInsertPoint( normalDestination );
+					}
+					else {
+						this->irBuilder.CreateCall( constructorFunction, constructorArgs );
+					}
 				}
 			}
 			if( constructorFunction == nullptr ) {
@@ -10633,8 +10710,13 @@ namespace uranite::ir::mir {
 			}
 			case semantic::Type::Kind::Interface:
 				return llvm::PointerType::getUnqual( this->llvmContext );
-			case semantic::Type::Kind::Enum:
+			case semantic::Type::Kind::Enum: {
+				semantic::EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<semantic::EnumType>( semanticType );
+				if( enumType != nullptr && enumType->backedType != nullptr ) {
+					return this->toLLVMType( enumType->backedType );
+				}
 				return llvm::Type::getInt32Ty( this->llvmContext );
+			}
 			case semantic::Type::Kind::Struct: {
 				llvm::StructType* structType = llvm::StructType::getTypeByName( this->llvmContext, semanticType->name );
 				if( structType != nullptr ) {
