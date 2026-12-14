@@ -20,6 +20,7 @@
 #ifndef _URANITE_SEMANTIC_TYPE_HPP_
 #define _URANITE_SEMANTIC_TYPE_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -815,7 +816,7 @@ namespace uranite::semantic {
 		/** 
 		 * @brief The unique integer value used to distinguish this variant at runtime.
 		 */
-		int discriminant = 0;
+		int64_t discriminant = 0;
 		
 		/** 
 		 * @brief The list of member functions or methods defined specifically for this variant.
