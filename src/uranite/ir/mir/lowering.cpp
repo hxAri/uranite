@@ -215,12 +215,24 @@ namespace uranite::ir::mir {
 			if( enumDefinition == nullptr ) {
 				continue;
 			}
+			semantic::EnumTypeSharedPointer enumConstantType = nullptr;
+			if( this->typeRegistry != nullptr ) {
+				semantic::TypeSharedPointer enumLookup = this->typeRegistry->lookupType( enumDefinition->enumName );
+				if( enumLookup != nullptr && enumLookup->kind == semantic::Type::Kind::Enum ) {
+					enumConstantType = std::static_pointer_cast<semantic::EnumType>( enumLookup );
+				}
+			}
 			for( size_t variantIndex = 0; variantIndex < enumDefinition->variantDescriptors.size(); variantIndex++ ) {
 				hir::HIREnumVariantDescriptor& variant = enumDefinition->variantDescriptors[variantIndex];
 				std::string constantKey = fmt::format( "{}.{}", enumDefinition->enumName, variant.variantName );
 				MIRModuleConstant moduleConstant;
 				moduleConstant.kind = MIRModuleConstant::Integer;
-				if( variant.backedValueExpression != nullptr &&
+				semantic::EnumVariantInfo* semanticVariant = enumConstantType != nullptr
+					? enumConstantType->findVariant( variant.variantName ) : nullptr;
+				if( semanticVariant != nullptr ) {
+					moduleConstant.integerValue = semanticVariant->discriminant;
+				}
+				else if( variant.backedValueExpression != nullptr &&
 					variant.backedValueExpression->nodeKind == hir::HIRNodeKind::IntegerLiteral ) {
 					hir::HIRIntegerLiteral& intLit = static_cast<hir::HIRIntegerLiteral&>( *variant.backedValueExpression );
 					moduleConstant.integerValue = intLit.integerValue;
@@ -956,11 +968,26 @@ namespace uranite::ir::mir {
 	void MIRLowering::lowerEnumMethodDefinitions( hir::HIREnumDefinition& hirEnum ) {
 		std::string enumQualifiedName = hirEnum.enumQualifiedName.empty() == false
 			? hirEnum.enumQualifiedName : hirEnum.enumName;
+		semantic::EnumTypeSharedPointer enumDispatchType = nullptr;
+		if( this->typeRegistry != nullptr ) {
+			semantic::TypeSharedPointer enumLookup = this->typeRegistry->lookupType( enumQualifiedName );
+			if( enumLookup == nullptr ) {
+				enumLookup = this->typeRegistry->lookupType( hirEnum.enumName );
+			}
+			if( enumLookup != nullptr && enumLookup->kind == semantic::Type::Kind::Enum ) {
+				enumDispatchType = std::static_pointer_cast<semantic::EnumType>( enumLookup );
+			}
+		}
 		std::unordered_map<std::string, std::vector<std::pair<int64_t, std::shared_ptr<hir::HIRFunctionDefinition>>>> variantOverrides;
 		for( size_t variantIndex = 0; variantIndex < hirEnum.variantDescriptors.size(); variantIndex++ ) {
 			hir::HIREnumVariantDescriptor& variant = hirEnum.variantDescriptors[variantIndex];
 			int64_t discriminant = static_cast<int64_t>( variantIndex );
-			if( variant.backedValueExpression != nullptr &&
+			semantic::EnumVariantInfo* semanticVariant = enumDispatchType != nullptr
+				? enumDispatchType->findVariant( variant.variantName ) : nullptr;
+			if( semanticVariant != nullptr ) {
+				discriminant = semanticVariant->discriminant;
+			}
+			else if( variant.backedValueExpression != nullptr &&
 				variant.backedValueExpression->nodeKind == hir::HIRNodeKind::IntegerLiteral ) {
 				hir::HIRIntegerLiteral& intLit = static_cast<hir::HIRIntegerLiteral&>( *variant.backedValueExpression );
 				discriminant = intLit.integerValue;
@@ -984,14 +1011,8 @@ namespace uranite::ir::mir {
 			std::string ownerName = baseMethod->ownerClassName.empty() == false ? baseMethod->ownerClassName : enumQualifiedName;
 			std::unordered_map<std::string, std::vector<std::pair<int64_t, std::shared_ptr<hir::HIRFunctionDefinition>>>>::iterator overrideIt = variantOverrides.find( methodName );
 			if( overrideIt == variantOverrides.end() || overrideIt->second.empty() ) {
-				semantic::TypeSharedPointer enumBackingType = hirEnum.backedType;
-				if( enumBackingType == nullptr ) {
-					enumBackingType = std::make_shared<semantic::IntegerType>( 32, true );
-				}
-				if( baseMethod->parameterDescriptors.empty() == false &&
-					baseMethod->parameterDescriptors[0].isSelfParameter ) {
-					baseMethod->parameterDescriptors[0].parameterType = enumBackingType;
-				}
+				// Keep self typed as the Enum so codegen retains Enum identity
+				// while using the backing integer ABI.
 				this->lowerFunctionDefinition( *baseMethod );
 				continue;
 			}
@@ -1010,7 +1031,9 @@ namespace uranite::ir::mir {
 			if( enumBackingType == nullptr ) {
 				enumBackingType = std::make_shared<semantic::IntegerType>( 32, true );
 			}
-			MIRVariableIdentifier selfParam = this->currentFunction->allocateVariable( semantic::qualname::identifier::Self, enumBackingType, false );
+			semantic::TypeSharedPointer enumSelfType = enumDispatchType != nullptr
+				? std::static_pointer_cast<semantic::Type>( enumDispatchType ) : enumBackingType;
+			MIRVariableIdentifier selfParam = this->currentFunction->allocateVariable( semantic::qualname::identifier::Self, enumSelfType, false );
 			dispatchFunction->parameterVariableIdentifiers.push_back( selfParam );
 			for( size_t paramIdx = 1; paramIdx < baseMethod->parameterDescriptors.size(); paramIdx++ ) {
 				hir::HIRParameterDescriptor& param = baseMethod->parameterDescriptors[paramIdx];
@@ -1091,7 +1114,9 @@ namespace uranite::ir::mir {
 			}
 			if( templateMethod->parameterDescriptors.empty() == false &&
 				templateMethod->parameterDescriptors[0].isSelfParameter ) {
-				MIRVariableIdentifier selfParam = this->currentFunction->allocateVariable( semantic::qualname::identifier::Self, enumBackingType, false );
+				semantic::TypeSharedPointer enumSelfType = enumDispatchType != nullptr
+					? std::static_pointer_cast<semantic::Type>( enumDispatchType ) : enumBackingType;
+				MIRVariableIdentifier selfParam = this->currentFunction->allocateVariable( semantic::qualname::identifier::Self, enumSelfType, false );
 				dispatchFunction->parameterVariableIdentifiers.push_back( selfParam );
 				this->variableNameMap[semantic::qualname::identifier::Self] = selfParam;
 			}
@@ -5238,18 +5263,6 @@ namespace uranite::ir::mir {
 				semantic::EnumVariantInfo* variantInfo = enumType->findVariant( hirFieldAccess.fieldName );
 				if( variantInfo != nullptr ) {
 					int64_t variantValue = variantInfo->discriminant;
-					if( enumType->astDeclaration != nullptr ) {
-						for( size_t vi = 0; vi < enumType->astDeclaration->variants.size(); vi++ ) {
-							ast::nodes::EnumVariantSharedPointer& astVariant = enumType->astDeclaration->variants[vi];
-							if( astVariant->name == hirFieldAccess.fieldName && astVariant->backedValue != nullptr ) {
-								if( astVariant->backedValue->kind == ast::Node::Kind::IntegerLiteral ) {
-									ast::nodes::IntegerLiteralExpression& intLit = static_cast<ast::nodes::IntegerLiteralExpression&>( *astVariant->backedValue );
-									variantValue = intLit.value;
-								}
-								break;
-							}
-						}
-					}
 					MIRInstruction constantInstruction( MIRInstructionKind::ConstantInteger );
 					constantInstruction.integerConstantValue = variantValue;
 					constantInstruction.operandType = hirFieldAccess.resolvedType;
@@ -5353,6 +5366,9 @@ namespace uranite::ir::mir {
 		constructInstruction.sourceOperands = std::move( fieldVariables );
 		constructInstruction.operandType = hirConstruct.constructedType;
 		constructInstruction.sourceLocation = hirConstruct.sourceLocation;
+		if( this->activeLandingPad != INVALID_BLOCK_IDENTIFIER ) {
+			constructInstruction.landingPadTarget = this->activeLandingPad;
+		}
 		if( hirConstruct.constructedType != nullptr ) {
 			std::string constructedName = hirConstruct.constructedType->qualified.empty() == false
 				? hirConstruct.constructedType->qualified
