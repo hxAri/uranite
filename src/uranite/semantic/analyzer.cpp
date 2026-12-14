@@ -18,6 +18,7 @@
 
 #include <unordered_set>
 
+#include "uranite/common/enum-value.hpp"
 #include "uranite/descriptor/descriptor.hpp"
 #include "uranite/semantic/analyzer.hpp"
 
@@ -513,11 +514,18 @@ namespace uranite::semantic {
 				for( TypeSharedPointer& genericParameter : enumType->genericParameters ) {
 					this->typeRegistry.unregisterType( genericParameter->name );
 				}
-					int moduleEnumDiscriminant = 0;
+					int64_t moduleEnumDiscriminant = 0;
 					for( ast::nodes::EnumVariantSharedPointer& variant : enumDeclaration.variants ) {
 						EnumVariantInfo variantInfo;
 						variantInfo.name = variant->name;
-						variantInfo.discriminant = moduleEnumDiscriminant++;
+						int64_t moduleExplicitValue = 0;
+						if( variant->backedValue != nullptr && common::evaluateEnumBackedValue( variant->backedValue, moduleExplicitValue ) ) {
+							variantInfo.discriminant = moduleExplicitValue;
+						}
+						else {
+							variantInfo.discriminant = moduleEnumDiscriminant;
+						}
+						moduleEnumDiscriminant = variantInfo.discriminant + 1;
 						enumType->variants.push_back( variantInfo );
 					}
 					this->popScope();
@@ -2405,12 +2413,19 @@ namespace uranite::semantic {
 			}
 		}
 		enumType->variants.clear();
-		int variantDiscriminant = 0;
+		int64_t variantDiscriminant = 0;
 		for( ast::nodes::EnumVariantSharedPointer& variant : declaration.variants ) {
 			this->validateReservedMetadataName( variant->name, variant->source );
 			EnumVariantInfo variantInformation;
 			variantInformation.name = variant->name;
-			variantInformation.discriminant = variantDiscriminant++;
+			int64_t explicitVariantValue = 0;
+			if( variant->backedValue != nullptr && common::evaluateEnumBackedValue( variant->backedValue, explicitVariantValue ) ) {
+				variantInformation.discriminant = explicitVariantValue;
+			}
+			else {
+				variantInformation.discriminant = variantDiscriminant;
+			}
+			variantDiscriminant = variantInformation.discriminant + 1;
 			for( ast::nodes::TypeNodeSharedPointer& associatedTypeNode : variant->associatedTypes ) {
 				variantInformation.associatedTypes.push_back( this->resolveType( associatedTypeNode ) );
 			}
@@ -2491,6 +2506,27 @@ namespace uranite::semantic {
 			enumMethodInformation.type = enumMethodFunctionType;
 			enumType->methods.push_back( enumMethodInformation );
 		}
+		// Analyze enum and variant method bodies only after every method has
+		// been registered, mirroring analyzeClassDeclaration. The Class scope
+		// gives "self" the Enum type so member access and return checks work.
+		this->pushScope( Scope::Kind::Class );
+		this->currentScope->classType = enumType;
+		for( ast::nodes::EnumVariantSharedPointer& variant : declaration.variants ) {
+			if( variant == nullptr ) {
+				continue;
+			}
+			for( ast::nodes::DeclarationSharedPointer& variantMethodNode : variant->methods ) {
+				if( variantMethodNode != nullptr && variantMethodNode->kind == ast::Node::Kind::FunctionDeclaration ) {
+					this->analyzeDeclaration( variantMethodNode );
+				}
+			}
+		}
+		for( ast::nodes::DeclarationSharedPointer& enumMethodNode : declaration.methods ) {
+			if( enumMethodNode != nullptr && enumMethodNode->kind == ast::Node::Kind::FunctionDeclaration ) {
+				this->analyzeDeclaration( enumMethodNode );
+			}
+		}
+		this->popScope();
 		for( EnumVariantInfo& variantInformation : enumType->variants ) {
 			for( MethodInfo& variantMethodInformation : variantInformation.methods ) {
 				bool hasEnumLevelMethod = false;
@@ -4041,10 +4077,15 @@ namespace uranite::semantic {
 		else if( objectType->kind == Type::Kind::Enum ) {
 			EnumTypeSharedPointer enumType = std::static_pointer_cast<EnumType>( objectType );
 			if( expression.member == qualname::fields::Name ) {
-				return this->typeRegistry.lookupPrimitive( qualname::classes::string::Name );
+				TypeSharedPointer enumNameWrapperType = this->typeRegistry.lookupType( qualname::classes::string::Name );
+				return enumNameWrapperType != nullptr ? enumNameWrapperType : this->typeRegistry.lookupPrimitive( qualname::classes::string::Name );
 			}
 			if( expression.member == qualname::fields::Value ) {
-				return enumType->backedType ? enumType->backedType : this->typeRegistry.getInteger32();
+				if( enumType->backedType ) {
+					return enumType->backedType;
+				}
+				TypeSharedPointer enumValueWrapperType = this->typeRegistry.lookupType( qualname::classes::i32::Name );
+				return enumValueWrapperType != nullptr ? enumValueWrapperType : this->typeRegistry.getInteger32();
 			}
 			if( enumType->variants.empty() && enumType->astDeclaration != nullptr ) {
 				this->analyzeEnumDeclaration( *enumType->astDeclaration );
