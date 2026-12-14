@@ -1674,6 +1674,36 @@ namespace uranite::ir::hir {
 					}
 					return std::make_shared<HIRStringLiteral>( *memberAccess.builtinMetadataValue, stringType, expression->source );
 				}
+				// Fold ".name" / ".value" on a statically known enum variant.
+				if( ( memberAccess.member == semantic::qualname::fields::Name ||
+					  memberAccess.member == semantic::qualname::fields::Value ) &&
+					memberAccess.object != nullptr &&
+					memberAccess.object->kind == ast::Node::Kind::MemberAccessExpression ) {
+					ast::nodes::MemberAccessExpression& variantAccess = static_cast<ast::nodes::MemberAccessExpression&>( *memberAccess.object );
+					if( variantAccess.object != nullptr && variantAccess.object->kind == ast::Node::Kind::IdentifierExpression ) {
+						std::string enumIdentifierName = static_cast<ast::nodes::IdentifierExpression&>( *variantAccess.object ).name;
+						semantic::TypeSharedPointer enumLookupType = this->semanticAnalyzer.types().lookupType( enumIdentifierName );
+						if( enumLookupType != nullptr && enumLookupType->kind == semantic::Type::Kind::Enum ) {
+							semantic::EnumTypeSharedPointer enumType = std::static_pointer_cast<semantic::EnumType>( enumLookupType );
+							semantic::EnumVariantInfo* variantInfo = enumType->findVariant( variantAccess.member );
+							if( variantInfo != nullptr ) {
+								if( memberAccess.member == semantic::qualname::fields::Name ) {
+									semantic::TypeSharedPointer enumStringType = this->semanticAnalyzer.types().lookupType( semantic::qualname::classes::string::Name );
+									if( enumStringType == nullptr ) {
+										enumStringType = this->semanticAnalyzer.types().getString();
+									}
+									return std::make_shared<HIRStringLiteral>( variantInfo->name, enumStringType, expression->source );
+								}
+								return std::make_shared<HIRIntegerLiteral>(
+									static_cast<uint64_t>( variantInfo->discriminant ),
+									fmt::format( "{}", variantInfo->discriminant ),
+									expression->semanticType,
+									expression->source
+								);
+							}
+						}
+					}
+				}
 				HIRNodeSharedPointer objectExpression = this->lowerExpression( memberAccess.object );
 				bool isPropertyAccess = false;
 				semantic::TypeSharedPointer objectType = memberAccess.object->semanticType;
@@ -1768,7 +1798,13 @@ namespace uranite::ir::hir {
 						constructorFunctionType = nullptr;
 					}
 					else {
-					std::vector<semantic::MethodInfo*> constructorCandidates = constructorClassType->findAllMethods( constructorClassType->name );
+					std::vector<semantic::MethodInfo*> constructorCandidates;
+					semantic::ClassTypeSharedPointer constructorWalker = constructorClassType;
+					while( constructorWalker != nullptr && constructorCandidates.empty() ) {
+						constructorCandidates = constructorWalker->findAllMethods( constructorWalker->name );
+						constructorWalker = ( constructorWalker->baseClass != nullptr && constructorWalker->baseClass->kind == semantic::Type::Kind::Class )
+							? std::static_pointer_cast<semantic::ClassType>( constructorWalker->baseClass ) : nullptr;
+					}
 					semantic::MethodInfo* selectedConstructor = nullptr;
 					for( semantic::MethodInfo* candidate : constructorCandidates ) {
 						if( candidate->type == nullptr || candidate->type->kind != semantic::Type::Kind::Function ) {
