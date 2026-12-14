@@ -294,6 +294,29 @@ TEST_F( IntegrationTest, ClassConstructorAndMethod ) {
 	EXPECT_NE( compiled.output.find( "10 20" ), std::string::npos );
 }
 
+TEST_F( IntegrationTest, ImplicitBaseConstructorChaining ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRun(
+		"package main\n"
+		"extern function printf( String fmt, ... ) -> I32\n"
+		"class Base:\n"
+		"    public I64 first\n"
+		"    public I64 second\n"
+		"    public function Base( self, I64 first, I64 second ) -> Void:\n"
+		"        self.first = first\n"
+		"        self.second = second\n"
+		"    public function total( self ) -> I64:\n"
+		"        return self.first + self.second\n"
+		"class Middle extends Base;\n"
+		"class Leaf extends Middle;\n"
+		"public function main() -> I32:\n"
+		"    Leaf leaf = new Leaf( 10, 32 )\n"
+		"    printf( \"%d\\n\", leaf.total() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "42" ), std::string::npos );
+}
+
 TEST_F( IntegrationTest, CompoundAssignOnMember ) {
 	IntegrationTest::CompileResult compiled = this->compileAndRun(
 		"package main\n"
