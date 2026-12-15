@@ -213,7 +213,7 @@ namespace uranite::semantic::qualname {
 			static constexpr const char* Name = "Future";
 		};
 		namespace generator {
-			static inline const std::string Qualified = "uranite.collection.generator.Generator";
+			static inline const std::string Qualified = "uranite.iterators.generator.Generator";
 			static constexpr const char* Name = "Generator";
 		};
 		namespace boolean {
