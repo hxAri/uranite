@@ -1826,6 +1826,9 @@ namespace uranite::ir::mir {
 					this->irBuilder.CreateCall( this->getOrCreateRestoreFrames(), { savedSerial } );
 				}
 				llvm::Value* exceptionPtr = this->irBuilder.CreateExtractValue( landingPad, 0, "exc.ptr" );
+				if( instruction.unwindExceptionVariable != INVALID_VARIABLE_IDENTIFIER ) {
+					this->setVariableValue( instruction.unwindExceptionVariable, exceptionPtr );
+				}
 				llvm::Value* caughtObject = this->irBuilder.CreateCall( this->getOrCreateBeginCatch(), { exceptionPtr }, "caught" );
 				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
 					this->setVariableValue( instruction.destinationVariable, caughtObject );
@@ -1878,6 +1881,10 @@ namespace uranite::ir::mir {
 					if( catchAllReached ) {
 						// dispatch already branched to the catch-all; nothing more to do
 					}
+					else if( instruction.noMatchCleanupTarget != INVALID_BLOCK_IDENTIFIER &&
+						this->blockMap.count( instruction.noMatchCleanupTarget ) > 0 ) {
+						this->irBuilder.CreateBr( this->blockMap[instruction.noMatchCleanupTarget] );
+					}
 					else {
 						llvm::BasicBlock* unreachableBlock = llvm::BasicBlock::Create( this->llvmContext, "rethrow.unreachable", enclosingFunction );
 						if( instruction.landingPadTarget != INVALID_BLOCK_IDENTIFIER &&
@@ -1895,6 +1902,42 @@ namespace uranite::ir::mir {
 						this->irBuilder.SetInsertPoint( unreachableBlock );
 						this->irBuilder.CreateUnreachable();
 					}
+				}
+				break;
+			}
+			case MIRInstructionKind::ResumeException: {
+				llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
+				llvm::Function* rethrowFunction = this->getOrCreateUraniteRethrow();
+				llvm::Value* exceptionPointer = nullptr;
+				if( instruction.sourceOperands.empty() == false ) {
+					exceptionPointer = this->loadVariableValue( instruction.sourceOperands[0] );
+				}
+				if( exceptionPointer == nullptr ) {
+					exceptionPointer = llvm::ConstantPointerNull::get(
+						llvm::PointerType::getUnqual( this->llvmContext )
+					);
+				}
+				if( exceptionPointer->getType()->isPointerTy() == false ) {
+					exceptionPointer = this->irBuilder.CreateIntToPtr(
+						exceptionPointer, llvm::PointerType::getUnqual( this->llvmContext ), "resume.ptr"
+					);
+				}
+				if( instruction.landingPadTarget != INVALID_BLOCK_IDENTIFIER &&
+					this->blockMap.count( instruction.landingPadTarget ) > 0 ) {
+					if( enclosingFunction->hasPersonalityFn() == false ) {
+						enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
+					}
+					llvm::BasicBlock* unwindDestination = this->blockMap[instruction.landingPadTarget];
+					llvm::BasicBlock* unreachableBlock = llvm::BasicBlock::Create(
+						this->llvmContext, "resume.unreachable", enclosingFunction
+					);
+					this->irBuilder.CreateInvoke( rethrowFunction, unreachableBlock, unwindDestination, { exceptionPointer } );
+					this->irBuilder.SetInsertPoint( unreachableBlock );
+					this->irBuilder.CreateUnreachable();
+				}
+				else {
+					this->irBuilder.CreateCall( rethrowFunction, { exceptionPointer } );
+					this->irBuilder.CreateUnreachable();
 				}
 				break;
 			}
