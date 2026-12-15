@@ -139,13 +139,13 @@ public class TimerWheel:
 		while slotIndex < self.capacity:
 			if self.states.get( slotIndex ) == 0:
 				I64 id = self.nextId
-				self.nextId = self.nextId + 1
+				self.nextId++
 				self.deadlines.set( slotIndex, deadline )
 				self.intervals.set( slotIndex, interval )
 				self.modes.set( slotIndex, mode )
 				self.states.set( slotIndex, 1 )
 				self.callbackIds.set( slotIndex, callbackId )
-				self.count = self.count + 1
+				self.count++
 				self.lock.unlock()
 				return id
 			slotIndex = slotIndex + 1
@@ -193,7 +193,7 @@ public class TimerWheel:
 			return False
 		self.lock.lock()
 		self.states.set( slot, 0 )
-		self.count = self.count - 1
+		self.count--
 		self.lock.unlock()
 		return True
 
@@ -223,7 +223,7 @@ public class TimerWheel:
 		while slotIndex < self.capacity:
 			if self.states.get( slotIndex ) == 2:
 				self.states.set( slotIndex, 0 )
-				self.count = self.count - 1
+				self.count--
 				drained = drained + 1
 			slotIndex = slotIndex + 1
 		self.lock.unlock()
