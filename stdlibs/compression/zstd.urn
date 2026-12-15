@@ -36,6 +36,7 @@
 
 package uranite.compression.zstd
 
+from uranite.compression.endian import load32Le
 from uranite.encoding.binary import copyBytes
 from uranite.os.arch.native.memory import {
     readByteAt,
@@ -66,32 +67,6 @@ const I64 ZSTD_SEQBLOCK_REPEAT = 3
 
 const I64 MAX_SEQUENCES = 131072
 const I64 MAX_LITERALS = 131072
-
-public function load32Le( I64 sourceAddress, I64 offset ) -> I64:
-
-    """
-    Load 4 bytes as little-endian 32-bit value.
-
-    Parameters:
-        sourceAddress (I64):
-            Base address.
-        offset (I64):
-            Byte offset.
-
-    Returns:
-        I64:
-            32-bit value.
-
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
-
-    I64 byte0 = readByteAt( sourceAddress, offset )
-    I64 byte1 = readByteAt( sourceAddress, offset + 1 )
-    I64 byte2 = readByteAt( sourceAddress, offset + 2 )
-    I64 byte3 = readByteAt( sourceAddress, offset + 3 )
-    return byte0 | ( byte1 << 8 ) | ( byte2 << 16 ) | ( byte3 << 24 )
 
 public function parseFrameHeader( I64 inputAddress, I64 inputLength ) -> I64:
 
