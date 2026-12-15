@@ -2,13 +2,15 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-04 00:20
+# @update 2026-12-14 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/functions/strings.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
 # Uranite License under GNU General Public License v3
 #
-# String utilities that depend on collection helpers.
+# String helpers built on the canonical implementations in
+# uranite.functions.builtin. Kept as a separate module so existing
+# uranite.functions.strings importers continue to resolve.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -22,49 +24,7 @@
 package uranite.functions.strings
 
 from uranite.collection.array-list import ArrayList
-from uranite.functions.builtin import indexOf, length, substring
-
-public function split( String source, String delimiter ) -> ArrayList<String>:
-
-	"""
-	Split a string into parts separated by a delimiter.
-
-	Parameters:
-		source (String):
-			The string to split.
-		delimiter (String):
-			The separator to search for. An empty delimiter splits into
-			single-character strings.
-
-	Returns:
-		ArrayList<String>:
-			The resulting list of parts.
-
-	Complexity:
-		Time: O(n * m)
-		Space: O(n)
-	"""
-
-	ArrayList<String> parts = new ArrayList<String>()
-	I64 sourceLength = length( source )
-	I64 delimiterLength = length( delimiter )
-	if delimiterLength == 0:
-		I64 charIndex = 0
-		while charIndex < sourceLength:
-			parts.add( substring( source, charIndex, charIndex + 1 ) )
-			charIndex = charIndex + 1
-		return parts
-	I64 searchStart = 0
-	while searchStart <= sourceLength:
-		String remaining = substring( source, searchStart, sourceLength )
-		I64 matchPosition = indexOf( remaining, delimiter )
-		if matchPosition < 0:
-			parts.add( remaining )
-			return parts
-		parts.add( substring( remaining, 0, matchPosition ) )
-		searchStart = searchStart + matchPosition + delimiterLength
-	return parts
-
+from uranite.functions.builtin import join, replace, split
 
 public function joinStrings( ArrayList<String> elements, String separator ) -> String:
 
@@ -86,44 +46,7 @@ public function joinStrings( ArrayList<String> elements, String separator ) -> S
 		Space: O(n)
 	"""
 
-	if elements.length == 0:
-		return ""
-	String joined = elements.get( 0 )
-	I64 elementIndex = 1
-	while elementIndex < elements.length:
-		joined = joined + separator + elements.get( elementIndex )
-		elementIndex = elementIndex + 1
-	return joined
-
-
-public function replace( String source, String target, String replacement ) -> String:
-
-	"""
-	Replace all occurrences of a target substring.
-
-	Parameters:
-		source (String):
-			The original string.
-		target (String):
-			The substring to replace. An empty target returns the source
-			unchanged.
-		replacement (String):
-			The replacement string.
-
-	Returns:
-		String:
-			The updated string.
-
-	Complexity:
-		Time: O(n * m)
-		Space: O(n)
-	"""
-
-	I64 targetLength = length( target )
-	if targetLength == 0:
-		return source
-	ArrayList<String> parts = split( source, target )
-	return joinStrings( parts, replacement )
+	return join( separator, elements )
 
 export {
 	joinStrings,
