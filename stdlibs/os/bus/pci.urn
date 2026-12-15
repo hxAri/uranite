@@ -369,7 +369,7 @@ public class PciBus:
         self.buses.set( self.count, bus )
         self.devices.set( self.count, dev )
         self.functions.set( self.count, func )
-        self.count = self.count + 1
+        self.count++
     
     public function getCount( self ) -> I64:
         
