@@ -148,7 +148,7 @@ public class BufferedWriter:
         """
         
         writeByteAt( self.rawAddr, self.writePosition, byteValue )
-        self.writePosition = self.writePosition + 1
+        self.writePosition++
         if self.writePosition >= self.bufferCapacity:
             self.flush()
     
