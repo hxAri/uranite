@@ -26,7 +26,7 @@ package uranite.io.filesystem
 from uranite.collection.array-list import ArrayList
 from uranite.io.errors import IOError
 from uranite.io.file import File
-from uranite.io.path import join
+from uranite.io.path import join, readlink
 from uranite.io.syscall import {
     ECHO_FLAG,
     ICANON_FLAG,
@@ -44,7 +44,6 @@ from uranite.io.syscall import {
     TCGETS,
     TCSETS,
     TIOCGWINSZ,
-    raiseFromErrno,
     stringLen,
     sysChdir,
     sysChmod,
@@ -84,7 +83,7 @@ from uranite.os.arch.native.memory import {
     writeI32At
 }
 from uranite.memory.memory import Memory
-from uranite.os.arch.native.syscall import scReadlink, SYS_GETPID
+from uranite.os.arch.native.syscall import SYS_GETPID
 from uranite.os.syscall.invoke import invokeSyscall0, invokeSyscall2, invokeSyscall3
 from uranite.os.syscall.result import SyscallResult
 from uranite.os.vfs.file-descriptor import {
@@ -260,43 +259,6 @@ public function hardlink( String source, String linkPath ) -> Void:
     I64 srcPtr = stringToPtr( source )
     I64 linkPtr = stringToPtr( linkPath )
     sysLink( srcPtr, linkPtr )
-
-public function readlink( String path ) -> String:
-    
-    """
-    Read the target path of a symbolic link.
-    
-    Parameters:
-        path (String):
-            The filesystem path of the symbolic link to read.
-    
-    Returns:
-        The target path that the symbolic link points to.
-    
-    Raises:
-        IOError: If the readlink fails.
-    
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
-    
-    I64 pathPointer = stringToPtr( path )
-    I64 readBufferSize = 4096
-    I64 readBufferWords = ( readBufferSize + 8 ) / 8
-    Memory<I64> readBuffer = new Memory<I64>( readBufferWords )
-    I64 readBufferAddress = memoryToPtr( readBuffer )
-    SyscallResult syscallResult = scReadlink( pathPointer, readBufferAddress, readBufferSize )
-    if syscallResult.isError():
-        readBuffer.free()
-        raiseFromErrno( syscallResult.errorCode(), "readlink failed" )
-    I64 bytesRead = syscallResult.value()
-    writeByteAt( readBufferAddress, bytesRead, 0 )
-    String result = ""
-    asm volatile:
-        x86-64 "movq $1, $0" : output( "=r" result ) : input( "r" readBufferAddress ) : clobber()
-        aarch64 "mov $0, $1" : output( "=r" result ) : input( "r" readBufferAddress ) : clobber()
-    return result
 
 public function lockShared( I64 fd ) -> Void:
     
