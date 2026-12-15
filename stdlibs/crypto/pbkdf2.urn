@@ -23,11 +23,11 @@
 
 package uranite.crypto.pbkdf2
 
+from uranite.crypto.hex import bytesToHex
 from uranite.crypto.hmac import hmacSha256, hmacSha512
 from uranite.crypto.sha256 import SHA256_DIGEST_SIZE
 from uranite.crypto.sha512 import SHA512_DIGEST_SIZE
 from uranite.encoding.binary import writeI32Be
-from uranite.os.arch.native.memory import ptrToString
 from uranite.io.syscall import stringLen
 from uranite.os.arch.native.memory import {
     readByteAt,
@@ -194,48 +194,6 @@ public function pbkdf2HmacSha512( I64 passwordAddress, I64 passwordLength, I64 s
     dealloc( saltPlusBlockAddress )
     dealloc( currentUAddress )
     dealloc( xorAccumulatorAddress )
-
-function bytesToHex( I64 dataAddress, I64 dataLength ) -> String:
-
-    """
-    Convert raw bytes to a lowercase hexadecimal string.
-
-    Parameters:
-        dataAddress (I64):
-            Address of the byte data.
-        dataLength (I64):
-            Number of bytes.
-
-    Returns:
-        String:
-            Hex-encoded string (2 characters per byte).
-
-    Complexity:
-        Time: O(n) where n is dataLength
-        Space: O(2n)
-    """
-
-    I64 hexLength = dataLength * 2
-    I64 hexBuffer = alloc( hexLength + 1 )
-    I64 byteIndex = 0
-    while byteIndex < dataLength:
-        I64 byteValue = readByteAt( dataAddress, byteIndex )
-        if byteValue < 0:
-            byteValue = byteValue + 256
-        I64 highNibble = byteValue / 16
-        I64 lowNibble = byteValue % 16
-        I64 hexOffset = byteIndex * 2
-        if highNibble < 10:
-            writeByteAt( hexBuffer, hexOffset, 48 + highNibble )
-        else:
-            writeByteAt( hexBuffer, hexOffset, 87 + highNibble )
-        if lowNibble < 10:
-            writeByteAt( hexBuffer, hexOffset + 1, 48 + lowNibble )
-        else:
-            writeByteAt( hexBuffer, hexOffset + 1, 87 + lowNibble )
-        byteIndex = byteIndex + 1
-    writeByteAt( hexBuffer, hexLength, 0 )
-    return ptrToString( hexBuffer )
 
 public function pbkdf2Sha256Derive( String password, String salt, I64 iterations, I64 outputLength ) -> String:
 
