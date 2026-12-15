@@ -398,3 +398,110 @@ TEST_F( TryFinallyTest, NormalCompletionRunsFinallyOnceAndContinues ) {
 	EXPECT_LT( bodyPosition, finallyPosition );
 	EXPECT_LT( finallyPosition, afterPosition );
 }
+
+TEST_F( TryFinallyTest, CrossFunctionFinallyPropagatesToCallerCatch ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.errors import Error\n"
+		"from uranite.io.console import putsln\n"
+		"public function boom() -> Void:\n"
+		"    raise new Error( \"boom\" )\n"
+		"public function wrapper() -> Void:\n"
+		"    try:\n"
+		"        boom()\n"
+		"    finally:\n"
+		"        putsln( \"finally ran\" )\n"
+		"public function main() -> I32:\n"
+		"    try:\n"
+		"        wrapper()\n"
+		"        putsln( \"NO THROW\" )\n"
+		"    except Error as e:\n"
+		"        putsln( \"CAUGHT: \" + e.getMessage() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_EQ( result.output, "finally ran\nCAUGHT: boom\n" );
+}
+
+TEST_F( TryFinallyTest, MultiHopCrossFunctionFinallyPropagation ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.errors import Error\n"
+		"from uranite.io.console import putsln\n"
+		"public function boom() -> Void:\n"
+		"    raise new Error( \"boom\" )\n"
+		"public function innerWrapper() -> Void:\n"
+		"    try:\n"
+		"        boom()\n"
+		"    finally:\n"
+		"        putsln( \"inner finally\" )\n"
+		"public function outerWrapper() -> Void:\n"
+		"    try:\n"
+		"        innerWrapper()\n"
+		"    finally:\n"
+		"        putsln( \"outer finally\" )\n"
+		"public function main() -> I32:\n"
+		"    try:\n"
+		"        outerWrapper()\n"
+		"        putsln( \"NO THROW\" )\n"
+		"    except Error as e:\n"
+		"        putsln( \"CAUGHT\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_EQ( result.output, "inner finally\nouter finally\nCAUGHT\n" );
+}
+
+TEST_F( TryFinallyTest, CrossFunctionCatchRaiseWithFinally ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.errors import Error\n"
+		"from uranite.io.console import putsln\n"
+		"public function boom() -> Void:\n"
+		"    raise new Error( \"boom\" )\n"
+		"public function wrapper() -> Void:\n"
+		"    try:\n"
+		"        boom()\n"
+		"    except as e:\n"
+		"        putsln( \"inner caught\" )\n"
+		"        raise new Error( \"second\" )\n"
+		"    finally:\n"
+		"        putsln( \"wrapper finally\" )\n"
+		"public function main() -> I32:\n"
+		"    try:\n"
+		"        wrapper()\n"
+		"        putsln( \"NO THROW\" )\n"
+		"    except Error as e:\n"
+		"        putsln( \"CAUGHT SECOND\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_EQ( result.output, "inner caught\nwrapper finally\nCAUGHT SECOND\n" );
+}
+
+TEST_F( TryFinallyTest, CrossFunctionCatchTypeMismatchWithFinally ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.errors import Error\n"
+		"from uranite.errors.exception import Exception\n"
+		"from uranite.io.console import putsln\n"
+		"public function boom() -> Void:\n"
+		"    raise new Exception( \"boom\" )\n"
+		"public function wrapper() -> Void:\n"
+		"    try:\n"
+		"        boom()\n"
+		"    except Error as e:\n"
+		"        putsln( \"WRONG HANDLER\" )\n"
+		"    finally:\n"
+		"        putsln( \"wrapper finally\" )\n"
+		"public function main() -> I32:\n"
+		"    try:\n"
+		"        wrapper()\n"
+		"        putsln( \"NO THROW\" )\n"
+		"    except as e:\n"
+		"        putsln( \"CAUGHT\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_EQ( result.output, "wrapper finally\nCAUGHT\n" );
+}
