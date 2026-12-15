@@ -88,7 +88,7 @@ public class Scheduler:
 		else:
 			self.runQueueTail.setNext( task )
 			self.runQueueTail = task
-		self.taskCount = self.taskCount + 1
+		self.taskCount++
 
 	public function dequeue( self ) -> ?Task:
 
@@ -111,7 +111,7 @@ public class Scheduler:
 		if self.runQueueHead == None:
 			self.runQueueTail = None
 		task.clearNext()
-		self.taskCount = self.taskCount - 1
+		self.taskCount--
 		return task
 
 	public function schedule( self ) -> Void:
@@ -174,7 +174,7 @@ public class Scheduler:
 		"""Allocate a monotonically increasing task identifier."""
 
 		I64 id = self.nextTaskId
-		self.nextTaskId = self.nextTaskId + 1
+		self.nextTaskId++
 		return id
 
 	public function getCurrentTask( self ) -> ?Task:
