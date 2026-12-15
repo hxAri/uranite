@@ -168,14 +168,14 @@ public class MountTable:
         while slotIndex < self.capacity:
             if self.mountIds.get( slotIndex ) == 0:
                 I64 id = self.nextMountId
-                self.nextMountId = self.nextMountId + 1
+                self.nextMountId++
                 self.mountIds.set( slotIndex, id )
                 self.mountPoints.set( slotIndex, mountPointVnode )
                 self.fsIds.set( slotIndex, fsId )
                 self.rootInodes.set( slotIndex, rootInode )
                 self.fsTypes.set( slotIndex, fsType )
                 self.mountFlags.set( slotIndex, flags )
-                self.count = self.count + 1
+                self.count++
                 self.lock.unlock()
                 return id
             slotIndex = slotIndex + 1
@@ -204,7 +204,7 @@ public class MountTable:
                 self.rootInodes.set( slotIndex, 0 )
                 self.fsTypes.set( slotIndex, 0 )
                 self.mountFlags.set( slotIndex, 0 )
-                self.count = self.count - 1
+                self.count--
                 self.lock.unlock()
                 return True
             slotIndex = slotIndex + 1
