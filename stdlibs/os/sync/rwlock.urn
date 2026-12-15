@@ -64,7 +64,7 @@ public class ReadWriteLock:
 		if self.writerActive or self.writerWaiting > 0:
 			self.guard.unlock()
 			return False
-		self.readerCount = self.readerCount + 1
+		self.readerCount++
 		self.guard.unlock()
 		return True
 
@@ -86,7 +86,7 @@ public class ReadWriteLock:
 		if self.readerCount == 0:
 			self.guard.unlock()
 			return False
-		self.readerCount = self.readerCount - 1
+		self.readerCount--
 		self.guard.unlock()
 		return True
 
@@ -106,7 +106,7 @@ public class ReadWriteLock:
 
 		self.guard.lock()
 		if self.writerActive or self.readerCount > 0:
-			self.writerWaiting = self.writerWaiting + 1
+			self.writerWaiting++
 			self.guard.unlock()
 			return False
 		self.writerActive = True
