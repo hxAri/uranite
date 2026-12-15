@@ -104,7 +104,7 @@ public class BufferEntry:
         
         """ Increment the reference count to indicate that another consumer is using this buffer. """
         
-        self.refCount = self.refCount + 1
+        self.refCount++
     
     public function release( self ) -> Boolean:
         
@@ -121,7 +121,7 @@ public class BufferEntry:
             Space: O(1)
         """
         
-        self.refCount = self.refCount - 1
+        self.refCount--
         return self.refCount <= 0
 
 public class BufferCache:
@@ -206,13 +206,13 @@ public class BufferCache:
         while slotIndex < self.capacity:
             if ( self.flags.get( slotIndex ) & 1 ) != 0:
                 if self.deviceIds.get( slotIndex ) == deviceId and self.blockNumbers.get( slotIndex ) == blockNumber:
-                    self.accessCounter = self.accessCounter + 1
+                    self.accessCounter++
                     self.accessTimes.set( slotIndex, self.accessCounter )
                     self.refCounts.set( slotIndex, self.refCounts.get( slotIndex ) + 1 )
-                    self.hits = self.hits + 1
+                    self.hits++
                     return slotIndex
             slotIndex = slotIndex + 1
-        self.misses = self.misses + 1
+        self.misses++
         return 0 - 1
     
     public function insert( self, I64 deviceId, I64 blockNumber ) -> I64:
@@ -249,9 +249,9 @@ public class BufferCache:
         self.blockNumbers.set( slot, blockNumber )
         self.flags.set( slot, 1 )
         self.refCounts.set( slot, 1 )
-        self.accessCounter = self.accessCounter + 1
+        self.accessCounter++
         self.accessTimes.set( slot, self.accessCounter )
-        self.count = self.count + 1
+        self.count++
         self.lock.unlock()
         return slot
     
@@ -336,7 +336,7 @@ public class BufferCache:
                 self.deviceIds.set( slot, 0 )
                 self.blockNumbers.set( slot, 0 )
                 self.refCounts.set( slot, 0 )
-                self.count = self.count - 1
+                self.count--
     
     public function getDirtyCount( self ) -> I64:
         
@@ -425,7 +425,7 @@ public class BufferCache:
                 lruTime = self.accessTimes.get( scanIndex )
             scanIndex = scanIndex + 1
         self.flags.set( lruSlot, 0 )
-        self.count = self.count - 1
+        self.count--
         return lruSlot
     
     public function getCount( self ) -> I64:
