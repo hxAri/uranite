@@ -21,6 +21,8 @@
 
 package uranite.functions.transforms
 
+from uranite.math.math import absI64, clamp, max, min
+
 public function clampI64( I64 value, I64 minimum, I64 maximum ) -> I64:
 
 	"""
@@ -43,34 +45,7 @@ public function clampI64( I64 value, I64 minimum, I64 maximum ) -> I64:
 		Space: O(1)
 	"""
 
-	if value < minimum:
-		return minimum
-	if value > maximum:
-		return maximum
-	return value
-
-
-public function absI64( I64 value ) -> I64:
-
-	"""
-	Return the absolute value of an integer.
-
-	Parameters:
-		value (I64):
-			The input value.
-
-	Returns:
-		I64:
-			The absolute value.
-
-	Complexity:
-		Time: O(1)
-		Space: O(1)
-	"""
-
-	if value < 0:
-		return 0 - value
-	return value
+	return clamp( value, minimum, maximum )
 
 
 public function minI64( I64 left, I64 right ) -> I64:
@@ -93,9 +68,7 @@ public function minI64( I64 left, I64 right ) -> I64:
 		Space: O(1)
 	"""
 
-	if left < right:
-		return left
-	return right
+	return min( left, right )
 
 
 public function maxI64( I64 left, I64 right ) -> I64:
@@ -118,9 +91,7 @@ public function maxI64( I64 left, I64 right ) -> I64:
 		Space: O(1)
 	"""
 
-	if left > right:
-		return left
-	return right
+	return max( left, right )
 
 export {
 	absI64,
