@@ -72,8 +72,8 @@ public class Duration:
 		self.seconds = seconds + nanoseconds / NANOS_PER_SECOND
 		self.nanoseconds = nanoseconds % NANOS_PER_SECOND
 		if self.nanoseconds < 0:
-			self.seconds = self.seconds - 1
-			self.nanoseconds = self.nanoseconds + NANOS_PER_SECOND
+			self.seconds--
+			self.nanoseconds+= NANOS_PER_SECOND
 
 	public function totalSeconds( self ) -> I64:
 
