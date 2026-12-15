@@ -89,7 +89,7 @@ public class PhysicalMemoryManager:
 					I64 mask = 1 << bitIndex
 					if ( word & mask ) == 0:
 						self.bitmap.set( wordIndex, word | mask )
-						self.usedFrames = self.usedFrames + 1
+						self.usedFrames++
 						I64 frameIndex = wordIndex * 64 + bitIndex
 						return self.poolBase + frameIndex * 4096
 					bitIndex = bitIndex + 1
@@ -107,7 +107,7 @@ public class PhysicalMemoryManager:
 		I64 word = self.bitmap.get( wordIndex )
 		if ( word & mask ) != 0:
 			self.bitmap.set( wordIndex, word & ( ~mask ) )
-			self.usedFrames = self.usedFrames - 1
+			self.usedFrames--
 
 	public function reserveRegion( self, I64 physAddr, I64 frameCount ) -> Void:
 
@@ -123,7 +123,7 @@ public class PhysicalMemoryManager:
 			I64 word = self.bitmap.get( wordIndex )
 			if ( word & mask ) == 0:
 				self.bitmap.set( wordIndex, word | mask )
-				self.usedFrames = self.usedFrames + 1
+				self.usedFrames++
 			frameOffset = frameOffset + 1
 
 	public function freeRegion( self, I64 physAddr, I64 frameCount ) -> Void:
@@ -140,7 +140,7 @@ public class PhysicalMemoryManager:
 			I64 word = self.bitmap.get( wordIndex )
 			if ( word & mask ) != 0:
 				self.bitmap.set( wordIndex, word & ( ~mask ) )
-				self.usedFrames = self.usedFrames - 1
+				self.usedFrames--
 			frameOffset = frameOffset + 1
 
 	public function allocContiguous( self, I64 frameCount ) -> I64:
