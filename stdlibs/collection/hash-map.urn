@@ -287,7 +287,7 @@ public class HashMap<K, V> implements MutableMapping<K, V>:
         self.keyData.set( slot, key )
         self.valueData.set( slot, value )
         self.status.set( slot, 1 )
-        self.count = self.count + 1
+        self.count++
     
     public function putIfAbsent( self, K key, V value ) -> V:
         
@@ -361,7 +361,7 @@ public class HashMap<K, V> implements MutableMapping<K, V>:
         if slot >= 0:
             V value = self.valueData.get( slot )
             self.status.set( slot, 2 )
-            self.count = self.count - 1
+            self.count--
             return value
         raise new KeyError( key.toString() )
     
@@ -388,7 +388,7 @@ public class HashMap<K, V> implements MutableMapping<K, V>:
         Int slot = self.findKey( key )
         if slot >= 0 and self.valueData.get( slot ) == value:
             self.status.set( slot, 2 )
-            self.count = self.count - 1
+            self.count--
             return True
         return False
     
@@ -550,7 +550,7 @@ public class HashMap<K, V> implements MutableMapping<K, V>:
         Int slot = self.findKey( key )
         if slot >= 0:
             self.status.set( slot, 2 )
-            self.count = self.count - 1
+            self.count--
     
     public function get( self, K key ) -> V:
 
@@ -887,7 +887,7 @@ public class HashMap<K, V> implements MutableMapping<K, V>:
         for Int slotIndex = 0; slotIndex < self.capacity; slotIndex++:
             if self.status.get( slotIndex ) == 1 and self.valueData.get( slotIndex ) == element:
                 self.status.set( slotIndex, 2 )
-                self.count = self.count - 1
+                self.count--
                 return True
         return False
     
@@ -1136,7 +1136,7 @@ public class HashMapIterator<K, V> implements Iterator<Pair<K, V>>:
         self.capacity = capacity
         self.position = 0
         while self.position < self.capacity and self.status.get( self.position ) != 1:
-            self.position = self.position + 1
+            self.position++
 
     public property has( self ) -> Boolean:
 
@@ -1165,9 +1165,9 @@ public class HashMapIterator<K, V> implements Iterator<Pair<K, V>>:
         """
 
         Pair<K, V> entry = new Pair<K, V>( self.keyData.get( self.position ), self.valueData.get( self.position ) )
-        self.position = self.position + 1
+        self.position++
         while self.position < self.capacity and self.status.get( self.position ) != 1:
-            self.position = self.position + 1
+            self.position++
         return entry
 
 
