@@ -28,7 +28,7 @@
 package uranite.regexp.regexp
 
 from uranite.collection.array-list import ArrayList
-from uranite.functions.builtin import substring
+from uranite.functions.builtin import isDigit, substring
 from uranite.io.syscall import stringLen
 from uranite.os.arch.native.memory import {
     readByteAt,
@@ -47,7 +47,7 @@ function isDigitChar( I64 codePoint ) -> Boolean:
     
     """Return True if the byte is an ASCII digit (0-9)."""
     
-    return codePoint >= 48 and codePoint <= 57
+    return isDigit( codePoint )
 
 function isSpaceChar( I64 codePoint ) -> Boolean:
     
