@@ -22,11 +22,8 @@
 package uranite.os.memory.address-space
 
 from uranite.memory.memory import Memory
+from uranite.os.arch.paging-common import PAGE_PRESENT, PAGE_USER, PAGE_WRITABLE
 from uranite.os.memory.pmm import PhysicalMemoryManager
-
-const I64 PAGE_PRESENT = 1
-const I64 PAGE_WRITABLE = 2
-const I64 PAGE_USER = 4
 
 public function protReadOnly() -> I64:
 
@@ -91,7 +88,7 @@ public class AddressSpace:
 		I64 baseIndex = self.mappingCount * 2
 		self.mappingTable.set( baseIndex, virtAddr )
 		self.mappingTable.set( baseIndex + 1, physAddr | flags )
-		self.mappingCount = self.mappingCount + 1
+		self.mappingCount++
 		return True
 
 	public function mapRange( self, I64 virtAddr, I64 physAddr, I64 pageCount, I64 flags ) -> Boolean:
