@@ -125,7 +125,7 @@ public class PowerManager:
             if self.callbackIds.get( slotIndex ) == 0:
                 self.callbackIds.set( slotIndex, callbackId )
                 self.callbackEvents.set( slotIndex, event )
-                self.callbackCount = self.callbackCount + 1
+                self.callbackCount++
                 self.lock.unlock()
                 return slotIndex
             slotIndex = slotIndex + 1
@@ -151,7 +151,7 @@ public class PowerManager:
         self.lock.lock()
         self.callbackIds.set( slot, 0 )
         self.callbackEvents.set( slot, 0 )
-        self.callbackCount = self.callbackCount - 1
+        self.callbackCount--
         self.lock.unlock()
         return True
     
