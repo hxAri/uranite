@@ -67,10 +67,10 @@ public class Semaphore:
 
 		self.guard.lock()
 		if self.count > 0:
-			self.count = self.count - 1
+			self.count--
 			self.guard.unlock()
 			return True
-		self.waitCount = self.waitCount + 1
+		self.waitCount++
 		self.guard.unlock()
 		return False
 
@@ -90,10 +90,10 @@ public class Semaphore:
 
 		self.guard.lock()
 		if self.waitCount > 0:
-			self.waitCount = self.waitCount - 1
+			self.waitCount--
 			self.guard.unlock()
 			return True
-		self.count = self.count + 1
+		self.count++
 		self.guard.unlock()
 		return False
 
