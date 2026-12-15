@@ -230,7 +230,7 @@ public class Ipv4Header:
         
         if self.ttl <= 1:
             return False
-        self.ttl = self.ttl - 1
+        self.ttl--
         return True
 
 public class RoutingTable:
@@ -302,7 +302,7 @@ public class RoutingTable:
                 self.gateways.set( slotIndex, gateway )
                 self.interfaces.set( slotIndex, iface )
                 self.metrics.set( slotIndex, metric )
-                self.count = self.count + 1
+                self.count++
                 return True
             slotIndex = slotIndex + 1
         return False
@@ -330,7 +330,7 @@ public class RoutingTable:
                 self.metrics.set( slotIndex, self.metrics.get( last ) )
                 self.networks.set( last, 0 )
                 self.masks.set( last, 0 )
-                self.count = self.count - 1
+                self.count--
                 return True
             slotIndex = slotIndex + 1
         return False
