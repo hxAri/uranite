@@ -94,7 +94,7 @@ public class KernelLogHandler:
         """
 
         I64 timestamp = self.nextTimestamp
-        self.nextTimestamp = self.nextTimestamp + 1
+        self.nextTimestamp++
         return self.eventLog.log( timestamp, level, source, code )
 
     public function logTrace( self, I64 source, I64 code ) -> Boolean:
