@@ -100,6 +100,7 @@ namespace uranite::ir::mir {
 					addEdge( lastInstruction.landingPadTarget );
 					break;
 				case MIRInstructionKind::ThrowException:
+				case MIRInstructionKind::ResumeException:
 					addEdge( lastInstruction.landingPadTarget );
 					break;
 				case MIRInstructionKind::ReturnValue:
