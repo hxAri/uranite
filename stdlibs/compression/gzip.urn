@@ -106,14 +106,14 @@ public class BitReader:
             if self.bytePosition >= self.sourceLength:
                 return -1
             I64 nextByte = readByteAt( self.sourceAddress, self.bytePosition )
-            self.bytePosition = self.bytePosition + 1
+            self.bytePosition++
             self.bitBuffer = self.bitBuffer | ( nextByte << self.bitsAvailable )
-            self.bitsAvailable = self.bitsAvailable + 8
+            self.bitsAvailable+= 8
 
         I64 mask = ( 1 << bitCount ) - 1
         I64 value = self.bitBuffer & mask
         self.bitBuffer = self.bitBuffer >> bitCount
-        self.bitsAvailable = self.bitsAvailable - bitCount
+        self.bitsAvailable-= bitCount
         return value
 
     public function alignToByte( self ) -> Void:
@@ -129,7 +129,7 @@ public class BitReader:
         I64 discard = self.bitsAvailable & 7
         if discard > 0:
             self.bitBuffer = self.bitBuffer >> discard
-            self.bitsAvailable = self.bitsAvailable - discard
+            self.bitsAvailable-= discard
 
 public class BitWriter:
 
@@ -177,14 +177,13 @@ public class BitWriter:
         """
 
         self.bitBuffer = self.bitBuffer | ( value << self.bitsUsed )
-        self.bitsUsed = self.bitsUsed + bitCount
-
+        self.bitsUsed+= bitCount
         while self.bitsUsed >= 8:
             if self.bytePosition < self.destCapacity:
                 writeByteAt( self.destAddress, self.bytePosition, self.bitBuffer & 255 )
-                self.bytePosition = self.bytePosition + 1
+                self.bytePosition++
             self.bitBuffer = self.bitBuffer >> 8
-            self.bitsUsed = self.bitsUsed - 8
+            self.bitsUsed-= 8
 
     public function flush( self ) -> Void:
 
@@ -198,7 +197,7 @@ public class BitWriter:
 
         if self.bitsUsed > 0 and self.bytePosition < self.destCapacity:
             writeByteAt( self.destAddress, self.bytePosition, self.bitBuffer & 255 )
-            self.bytePosition = self.bytePosition + 1
+            self.bytePosition++
             self.bitBuffer = 0
             self.bitsUsed = 0
 
