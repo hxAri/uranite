@@ -161,7 +161,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 1 )
         writeI8( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + 1
+        self.writePosition++
 
     public function putI16( self, I64 value ) -> Void:
 
@@ -179,7 +179,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 2 )
         writeI16Be( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + 2
+        self.writePosition+= 2
 
     public function putI32( self, I64 value ) -> Void:
 
@@ -197,7 +197,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 4 )
         writeI32Be( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + 4
+        self.writePosition+= 4
 
     public function putI64( self, I64 value ) -> Void:
 
@@ -215,7 +215,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 8 )
         writeI64Be( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + 8
+        self.writePosition+= 8
 
     public function putBytes( self, I64 sourceAddress, I64 sourceLength ) -> Void:
 
@@ -236,7 +236,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( sourceLength )
         copyBytes( sourceAddress, 0, self.dataAddress, self.writePosition, sourceLength )
-        self.writePosition = self.writePosition + sourceLength
+        self.writePosition+= sourceLength
 
     public function putByte( self, I64 value ) -> Void:
 
@@ -272,7 +272,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 5 )
         I64 bytesWritten = writeVarI32( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + bytesWritten
+        self.writePosition+= bytesWritten
 
     public function putVarI64( self, I64 value ) -> Void:
 
@@ -291,7 +291,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 10 )
         I64 bytesWritten = writeVarI64( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + bytesWritten
+        self.writePosition+= bytesWritten
 
     public function putUnsignedVarI32( self, I64 value ) -> Void:
 
@@ -310,7 +310,7 @@ public class BinaryBuffer:
 
         self.ensureCapacity( 5 )
         I64 bytesWritten = writeUnsignedVarI32( self.dataAddress, self.writePosition, value )
-        self.writePosition = self.writePosition + bytesWritten
+        self.writePosition+= bytesWritten
 
     public function putI32At( self, I64 absoluteOffset, I64 value ) -> Void:
 
@@ -372,7 +372,7 @@ public class BinaryBuffer:
         if self.readPosition + 1 > self.bufferLimit:
             raise new BufferOverflowError( "read past buffer limit", 0, None )
         I64 value = readI8( self.dataAddress, self.readPosition )
-        self.readPosition = self.readPosition + 1
+        self.readPosition++
         return value
 
     public function getI16( self ) -> I64:
@@ -397,7 +397,7 @@ public class BinaryBuffer:
         if self.readPosition + 2 > self.bufferLimit:
             raise new BufferOverflowError( "read past buffer limit", 0, None )
         I64 value = readI16Be( self.dataAddress, self.readPosition )
-        self.readPosition = self.readPosition + 2
+        self.readPosition+= 2
         return value
 
     public function getI32( self ) -> I64:
@@ -422,7 +422,7 @@ public class BinaryBuffer:
         if self.readPosition + 4 > self.bufferLimit:
             raise new BufferOverflowError( "read past buffer limit", 0, None )
         I64 value = readI32Be( self.dataAddress, self.readPosition )
-        self.readPosition = self.readPosition + 4
+        self.readPosition+= 4
         return value
 
     public function getI64( self ) -> I64:
@@ -447,7 +447,7 @@ public class BinaryBuffer:
         if self.readPosition + 8 > self.bufferLimit:
             raise new BufferOverflowError( "read past buffer limit", 0, None )
         I64 value = readI64Be( self.dataAddress, self.readPosition )
-        self.readPosition = self.readPosition + 8
+        self.readPosition+= 8
         return value
 
     public function getBytes( self, I64 destinationAddress, I64 byteCount ) -> Void:
@@ -474,7 +474,7 @@ public class BinaryBuffer:
         if self.readPosition + byteCount > self.bufferLimit:
             raise new BufferOverflowError( "read past buffer limit", 0, None )
         copyBytes( self.dataAddress, self.readPosition, destinationAddress, 0, byteCount )
-        self.readPosition = self.readPosition + byteCount
+        self.readPosition+= byteCount
 
     public function getVarI32( self ) -> I64:
 
@@ -496,7 +496,7 @@ public class BinaryBuffer:
         I64 rawValue = packed & 4294967295
         if rawValue >= 2147483648:
             rawValue = rawValue - 4294967296
-        self.readPosition = self.readPosition + bytesConsumed
+        self.readPosition+= bytesConsumed
         return rawValue
 
     public function getVarI64( self ) -> I64:
@@ -522,7 +522,7 @@ public class BinaryBuffer:
             x86-64 "movq ($1), $0" : output( "=r" bytesConsumed ) : input( "r" effectiveAddress ) : clobber()
             aarch64 "ldr $0, [$1]" : output( "=r" bytesConsumed ) : input( "r" effectiveAddress ) : clobber()
         dealloc( lengthStore )
-        self.readPosition = self.readPosition + bytesConsumed
+        self.readPosition+= bytesConsumed
         return value
 
     public function getUnsignedVarI32( self ) -> I64:
@@ -543,7 +543,7 @@ public class BinaryBuffer:
         I64 packed = readUnsignedVarI32( self.dataAddress, self.readPosition )
         I64 bytesConsumed = packed >> 32
         I64 value = packed & 4294967295
-        self.readPosition = self.readPosition + bytesConsumed
+        self.readPosition+= bytesConsumed
         return value
 
     public function flip( self ) -> Void:
@@ -702,7 +702,7 @@ public class BinaryBuffer:
             Time: O(1)
         """
 
-        self.writePosition = self.writePosition + byteCount
+        self.writePosition+= byteCount
 
     public function flipForReading( self ) -> Void:
 
