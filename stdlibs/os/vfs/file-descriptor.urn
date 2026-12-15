@@ -89,14 +89,14 @@ public class FileDescriptor:
         Advances the file offset by the specified number of bytes. This is called after
         a successful read or write operation to update the position for the next operation.
         """
-        self.offset = self.offset + bytesRead
+        self.offset+= bytesRead
     
     public function retain( self ) -> I64:
         """
         Increments the reference count by one and returns the new count. Called when the
         file descriptor is duplicated or inherited by a forked process.
         """
-        self.refCount = self.refCount + 1
+        self.refCount++
         return self.refCount
     
     public function release( self ) -> Boolean:
@@ -104,7 +104,7 @@ public class FileDescriptor:
         Decrements the reference count by one. Returns True if the reference count reached
         zero, indicating the file descriptor should be fully closed and its resources freed.
         """
-        self.refCount = self.refCount - 1
+        self.refCount--
         return self.refCount == 0
     
     public function getFdNumber( self ) -> I64:
@@ -192,7 +192,7 @@ public class FileDescriptorTable:
         self.offsets.set( fd, 0 )
         self.fdFlags.set( fd, flags )
         self.nextFree.set( fd, 0 - 2 )
-        self.openCount = self.openCount + 1
+        self.openCount++
         return fd
     
     public function close( self, I64 fd ) -> I64:
@@ -218,7 +218,7 @@ public class FileDescriptorTable:
         self.fdFlags.set( fd, 0 )
         self.nextFree.set( fd, self.freeHead )
         self.freeHead = fd
-        self.openCount = self.openCount - 1
+        self.openCount--
         return vnode
     
     public function getOffset( self, I64 fd ) -> I64:
