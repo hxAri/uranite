@@ -191,7 +191,7 @@ public final class TracebackIterator implements Iterator<Frame>:
 		"""
 
 		Frame frame = self.source.get( self.position )
-		self.position = self.position + 1
+		self.position++
 		return frame
 
 export {
