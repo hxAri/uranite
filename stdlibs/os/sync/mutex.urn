@@ -70,7 +70,7 @@ public class KernelMutex:
 			self.owner = taskId
 			self.guard.unlock()
 			return True
-		self.waitCount = self.waitCount + 1
+		self.waitCount++
 		self.guard.unlock()
 		return False
 
@@ -97,7 +97,7 @@ public class KernelMutex:
 			self.guard.unlock()
 			return False
 		if self.waitCount > 0:
-			self.waitCount = self.waitCount - 1
+			self.waitCount--
 			self.guard.unlock()
 			return True
 		self.held = False
