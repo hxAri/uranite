@@ -1,69 +1,39 @@
-
-#
-# @author hxAri (hxari)
-# @create 2026-12-03 00:00
-# @update 2026-12-09 18:16
-# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/testing/__mod__.urn
-#
-# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
-# Uranite License under GNU General Public License v3
-#
-# This program is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# any later version.
-#
-# You should have received a copy of the GNU General Public License
-# along with this program. If not, see <https://www.gnu.org/licenses/>.
-#
-
 package uranite.testing
 
 from uranite.testing.assertions import {
-    assertBetween,
-    assertEqualF64,
-    assertEqualI64,
-    assertEqualStr,
-    assertFalse,
-    assertGreaterOrEqual,
-    assertGreaterThan,
-    assertLessOrEqual,
-    assertLessThan,
-    assertNotEqualI64,
-    assertNotEqualStr,
+    assertEq,
+    assertNeq,
     assertTrue,
-    fail
+    assertFalse,
+    assertEqI64,
+    assertEqStr,
+    assertEqBool,
+    assertEqF64,
+    assertGt,
+    assertLt,
+    assertGte,
+    assertLte,
+    assertFail
 }
-from uranite.testing.errors import AssertionError, TestSetupError
-from uranite.testing.reporter import CompactReporter, TestReporter, TreeReporter
-from uranite.testing.result import TestResult, TestStatus
-from uranite.testing.runner import TestRunner
+from uranite.testing.errors import AssertionError
+from uranite.testing.test import Test
 from uranite.testing.test-case import TestCase
-from uranite.testing.test-suite import TestEntry, TestSuite
 
 export {
     AssertionError,
-    CompactReporter,
+    Test,
     TestCase,
-    TestReporter,
-    TestResult,
-    TestRunner,
-    TestEntry,
-    TestSetupError,
-    TestStatus,
-    TestSuite,
-    TreeReporter,
-    assertBetween,
-    assertEqualF64,
-    assertEqualI64,
-    assertEqualStr,
-    assertFalse,
-    assertGreaterOrEqual,
-    assertGreaterThan,
-    assertLessOrEqual,
-    assertLessThan,
-    assertNotEqualI64,
-    assertNotEqualStr,
+    assertEq,
+    assertNeq,
     assertTrue,
-    fail
+    assertFalse,
+    assertEqI64,
+    assertEqStr,
+    assertEqBool,
+    assertEqF64,
+    assertGt,
+    assertLt,
+    assertGte,
+    assertLte,
+    assertFail
 }
