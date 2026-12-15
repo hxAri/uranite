@@ -655,7 +655,7 @@ public class ArrayList<E> implements MutableSequence<E>:
         if self.count >= self.capacity:
             self.grow()
         self.data.set( self.count, element )
-        self.count = self.count + 1
+        self.count++
     
     public function addAll( self, ArrayList<E> elements ) -> Void:
         
@@ -702,7 +702,7 @@ public class ArrayList<E> implements MutableSequence<E>:
         for Int shiftIndex = self.count; shiftIndex > index; shiftIndex--:
             self.data.set( shiftIndex, self.data.get( shiftIndex - 1 ) )
         self.data.set( index, element )
-        self.count = self.count + 1
+        self.count++
     
     public function set( self, Int index, E element ) -> Void:
 
@@ -756,7 +756,7 @@ public class ArrayList<E> implements MutableSequence<E>:
         E removed = self.data.get( index )
         for Int shiftIndex = index; shiftIndex < self.count - 1; shiftIndex++:
             self.data.set( shiftIndex, self.data.get( shiftIndex + 1 ) )
-        self.count = self.count - 1
+        self.count--
         return removed
     
     public function removeFirst( self ) -> E:
@@ -793,7 +793,7 @@ public class ArrayList<E> implements MutableSequence<E>:
 
         if self.count == 0:
             raise new IndexError( 0, 0 )
-        self.count = self.count - 1
+        self.count--
         return self.data.get( self.count )
     
     public function removeElement( self, E element ) -> Boolean:
@@ -1541,7 +1541,7 @@ public class ArrayListIterator<E> implements Iterator<E>:
         """
         
         E element = self.source.get( self.position )
-        self.position = self.position + 1
+        self.position++
         return element
 
 
