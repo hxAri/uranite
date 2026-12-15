@@ -147,7 +147,7 @@ public class IoRequestQueue:
         self.statuses.set( idx, 0 )
         self.tags.set( idx, tag )
         self.tail = ( self.tail + 1 ) % self.capacity
-        self.pending = self.pending + 1
+        self.pending++
         self.lock.unlock()
         return idx
     
@@ -205,7 +205,7 @@ public class IoRequestQueue:
             return False
         self.lock.lock()
         self.statuses.set( index, 2 )
-        self.completedCount = self.completedCount + 1
+        self.completedCount++
         self.lock.unlock()
         return True
     
@@ -257,7 +257,7 @@ public class IoRequestQueue:
             if status < 2:
                 return drained
             self.head = ( self.head + 1 ) % self.capacity
-            self.pending = self.pending - 1
+            self.pending--
             drained = drained + 1
         return drained
     
