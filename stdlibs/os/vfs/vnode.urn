@@ -117,7 +117,7 @@ public class VNode:
         a new file descriptor or directory entry references this VNode.
         """
         
-        self.refCount = self.refCount + 1
+        self.refCount++
         return self.refCount
     
     public function release( self ) -> Boolean:
@@ -128,7 +128,7 @@ public class VNode:
         from the cache and its resources freed.
         """
         
-        self.refCount = self.refCount - 1
+        self.refCount--
         return self.refCount == 0
     
     public function isFile( self ) -> Boolean:
@@ -272,7 +272,7 @@ public class VNodeCache:
             if self.ids.get( slotIndex ) == 0:
                 self.ids.set( slotIndex, vnodeId )
                 self.pointers.set( slotIndex, vnodePointer )
-                self.count = self.count + 1
+                self.count++
                 return True
             slotIndex = slotIndex + 1
         return False
@@ -311,7 +311,7 @@ public class VNodeCache:
             if self.ids.get( slotIndex ) == vnodeId:
                 self.ids.set( slotIndex, 0 )
                 self.pointers.set( slotIndex, 0 )
-                self.count = self.count - 1
+                self.count--
                 return True
             slotIndex = slotIndex + 1
         return False
