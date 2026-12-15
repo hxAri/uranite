@@ -142,7 +142,7 @@ public class UdpBindTable:
                 self.ports.set( slotIndex, port )
                 self.listenerIds.set( slotIndex, listenerId )
                 self.addresses.set( slotIndex, addr )
-                self.count = self.count + 1
+                self.count++
                 return True
             slotIndex = slotIndex + 1
         return False
@@ -165,7 +165,7 @@ public class UdpBindTable:
                 self.ports.set( slotIndex, 0 )
                 self.listenerIds.set( slotIndex, 0 )
                 self.addresses.set( slotIndex, 0 )
-                self.count = self.count - 1
+                self.count--
                 return True
             slotIndex = slotIndex + 1
         return False
