@@ -20,6 +20,7 @@
 #ifndef _URANITE_IR_MIR_LOWERING_HPP_
 #define _URANITE_IR_MIR_LOWERING_HPP_
 
+#include <deque>
 #include <memory>
 #include <stack>
 #include <string>
@@ -121,6 +122,49 @@ namespace uranite::ir::mir {
 		
 		// Active landing pad for try/catch — when set, calls emit InvokeFunction instead of CallFunction
 		MIRBlockIdentifier activeLandingPad = INVALID_BLOCK_IDENTIFIER;
+		
+		// Cleanup entries for try constructs that have a finally body.
+		std::deque<MIRCleanupEntry> cleanupStack;
+		
+		// Counter used to generate unique cleanup state slot names.
+		unsigned int cleanupCounter = 0;
+		
+		// Returns true when any active cleanup entry is nested inside the
+		// loop at targetLoopDepth (so break/continue must run its finally).
+		bool hasCleanupInsideLoop( size_t targetLoopDepth );
+		
+		// Pushes a cleanup entry for a try construct with a finally body,
+		// allocating the pending action/exception/return state slots.
+		MIRCleanupEntry* pushCleanupEntry( const std::shared_ptr<MIRBasicBlock>& finallyBlock );
+		
+		// Initializes the pending action to Normal and the exception/return
+		// slots to null/zero constants.
+		void initializeCleanupEntryState( MIRCleanupEntry& entry );
+		
+		// Stores the pending action code into the entry's action slot.
+		void setCleanupActionValue( MIRCleanupEntry& entry, int64_t actionValue );
+		
+		// Stores a pending return value into the entry's return slot.
+		void setCleanupEntryReturn( MIRCleanupEntry& entry, MIRVariableIdentifier returnValueVar );
+		
+		// Stores a pending unwind exception header into the entry's exception slot.
+		void setCleanupEntryException( MIRCleanupEntry& entry, MIRVariableIdentifier exceptionVar );
+		
+		// Redirects an abrupt exit (return/break/continue) through the
+		// cleanup entries that must run, recording pending payloads in the
+		// entry state slots.
+		void unwindCleanupForAbruptExit( int64_t actionValue, MIRVariableIdentifier pendingReturnValue, MIRBlockIdentifier pendingLoopTarget, size_t targetLoopDepth );
+		
+		// Propagates a finally exit action to enclosing cleanup entries.
+		void propagateCleanupExitThroughCleanups( int64_t actionValue, MIRVariableIdentifier pendingReturnValue, MIRBlockIdentifier pendingLoopTarget );
+		
+		// Emits the finally block exit dispatch, reading the pending action
+		// from its state slot.
+		void emitFinallyExitDispatch( const MIRCleanupEntry& entry, std::shared_ptr<MIRBasicBlock> mergeBlock );
+		
+		// Emits the loop exit continuation of a finally exit dispatch,
+		// propagating to enclosing cleanups when they are inside the loop.
+		void emitLoopCleanupDispatch( const MIRCleanupEntry& entry );
 		
 		// Generic class type substitutions: className -> (paramName -> concreteTypeName)
 		std::unordered_map<std::string, std::unordered_map<std::string, std::string>> genericClassSubstitutions;
