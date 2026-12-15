@@ -87,7 +87,7 @@ public class EventLog:
 		self.codes.set( self.tail, code )
 		self.tail = ( self.tail + 1 ) % self.capacity
 		if self.count < self.capacity:
-			self.count = self.count + 1
+			self.count++
 		else:
 			self.head = ( self.head + 1 ) % self.capacity
 		self.lock.unlock()
