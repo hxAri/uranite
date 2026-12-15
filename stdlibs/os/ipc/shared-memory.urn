@@ -91,7 +91,7 @@ public class SharedRegion:
 		"""Increment the reference count and return the new count."""
 
 		self.lock.lock()
-		self.refCount = self.refCount + 1
+		self.refCount++
 		I64 count = self.refCount
 		self.lock.unlock()
 		return count
@@ -101,7 +101,7 @@ public class SharedRegion:
 		"""Decrement the reference count and report whether it reached zero."""
 
 		self.lock.lock()
-		self.refCount = self.refCount - 1
+		self.refCount--
 		I64 count = self.refCount
 		self.lock.unlock()
 		return count == 0
@@ -159,7 +159,7 @@ public class SharedMemoryRegistry:
 		"""Allocate a unique region identifier."""
 
 		I64 id = self.nextRegionId
-		self.nextRegionId = self.nextRegionId + 1
+		self.nextRegionId++
 		return id
 
 	public function addRegion( self, I64 regionId, I64 regionPointer ) -> I64:
@@ -175,7 +175,7 @@ public class SharedMemoryRegistry:
 			if self.regionPointers.get( slotIndex ) == 0:
 				self.regionPointers.set( slotIndex, regionPointer )
 				self.regionIds.set( slotIndex, regionId )
-				self.count = self.count + 1
+				self.count++
 				self.lock.unlock()
 				return slotIndex
 			slotIndex = slotIndex + 1
@@ -203,7 +203,7 @@ public class SharedMemoryRegistry:
 			if self.regionIds.get( slotIndex ) == regionId:
 				self.regionPointers.set( slotIndex, 0 )
 				self.regionIds.set( slotIndex, 0 )
-				self.count = self.count - 1
+				self.count--
 				self.lock.unlock()
 				return True
 			slotIndex = slotIndex + 1
