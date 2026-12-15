@@ -68,7 +68,7 @@ public class IrqEntry:
             Space: O(1)
         """
         
-        self.triggerCount = self.triggerCount + 1
+        self.triggerCount++
 
 public class InterruptTable:
     
@@ -129,7 +129,7 @@ public class InterruptTable:
         self.lock.lock()
         self.handlers.set( irq, handlerAddress )
         self.enabled.set( irq, 1 )
-        self.registeredCount = self.registeredCount + 1
+        self.registeredCount++
         self.lock.unlock()
         return True
     
@@ -152,7 +152,7 @@ public class InterruptTable:
         self.handlers.set( irq, 0 )
         self.enabled.set( irq, 0 )
         if previous != 0:
-            self.registeredCount = self.registeredCount - 1
+            self.registeredCount--
         self.lock.unlock()
         return previous
     
