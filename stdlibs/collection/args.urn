@@ -71,7 +71,7 @@ public class Args<T> implements ImmutableSequence<T>, Iterator<T>:
         """ Return the next element and advance the iterator position. """
 
         T element = self.data.get( self.position )
-        self.position = self.position + 1
+        self.position++
         return element
     
     public function get( self, I64 index ) -> T:
