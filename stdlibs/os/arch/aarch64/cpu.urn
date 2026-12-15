@@ -23,66 +23,7 @@
 
 package uranite.os.arch.aarch64.cpu
 
-public struct Registers:
-
-    """
-    Full AArch64 CPU register context including all general-purpose registers (x0-x15),
-    the program counter, stack pointer, frame pointer, and PSTATE flags. This structure
-    is saved and restored during context switches and interrupt entry/exit. Field names
-    use x86-64 conventions for cross-platform compatibility with the kernel scheduler.
-    """
-
-    public I64 rax
-    public I64 rbx
-    public I64 rcx
-    public I64 rdx
-    public I64 rsi
-    public I64 rdi
-    public I64 rbp
-    public I64 rsp
-    public I64 r8
-    public I64 r9
-    public I64 r10
-    public I64 r11
-    public I64 r12
-    public I64 r13
-    public I64 r14
-    public I64 r15
-    public I64 rip
-    public I64 rflags
-    public I64 cs
-    public I64 ss
-
-    public function Registers( self ) -> Void:
-
-        """
-        Construct a zeroed register context suitable for a newly created task.
-
-        Complexity:
-            Time: O(1)
-            Space: O(1)
-        """
-
-        self.rax = 0
-        self.rbx = 0
-        self.rcx = 0
-        self.rdx = 0
-        self.rsi = 0
-        self.rdi = 0
-        self.rbp = 0
-        self.rsp = 0
-        self.r8 = 0
-        self.r9 = 0
-        self.r10 = 0
-        self.r11 = 0
-        self.r12 = 0
-        self.r13 = 0
-        self.r14 = 0
-        self.r15 = 0
-        self.rip = 0
-        self.rflags = 0
-        self.cs = 0
-        self.ss = 0
+from uranite.os.arch.registers import Registers
 
 public function halt() -> Void:
 
