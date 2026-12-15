@@ -103,7 +103,7 @@ public class PanicContext:
 		I64 fp = framePointer
 		while fp != 0 and self.frameCount < self.maxFrames:
 			self.stackFrames.set( self.frameCount, fp )
-			self.frameCount = self.frameCount + 1
+			self.frameCount++
 			fp = 0
 
 	public function getReason( self ) -> I64:
