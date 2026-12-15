@@ -24,14 +24,13 @@
 package uranite.string.format
 
 from uranite.convert.convert import intToString
-from uranite.os.arch.native.memory import ptrToString
+from uranite.functions.builtin import padEnd, padStart
 from uranite.io.syscall import stringLen
 from uranite.os.arch.native.memory import {
     readByteAt,
     stringToPtr,
     writeByteAt
 }
-from uranite.memory.allocator import alloc
 
 public function padRight( String source, I64 width ) -> String:
     
@@ -56,20 +55,7 @@ public function padRight( String source, I64 width ) -> String:
         Space: O(width) for the allocated buffer.
     """
     
-    I64 sourceLength = stringLen( source )
-    if sourceLength >= width:
-        return source
-    I64 buffer = alloc( width + 1 )
-    I64 sourcePointer = stringToPtr( source )
-    I64 index = 0
-    while index < sourceLength:
-        writeByteAt( buffer, index, readByteAt( sourcePointer, index ) )
-        index = index + 1
-    while index < width:
-        writeByteAt( buffer, index, 32 )
-        index = index + 1
-    writeByteAt( buffer, width, 0 )
-    return ptrToString( buffer )
+    return padEnd( source, width, " " )
 
 public function padLeft( String source, I64 width ) -> String:
     
@@ -94,23 +80,7 @@ public function padLeft( String source, I64 width ) -> String:
         Space: O(width) for the allocated buffer.
     """
     
-    I64 sourceLength = stringLen( source )
-    if sourceLength >= width:
-        return source
-    I64 buffer = alloc( width + 1 )
-    I64 padding = width - sourceLength
-    I64 index = 0
-    while index < padding:
-        writeByteAt( buffer, index, 32 )
-        index = index + 1
-    I64 sourcePointer = stringToPtr( source )
-    I64 sourceIndex = 0
-    while sourceIndex < sourceLength:
-        writeByteAt( buffer, index, readByteAt( sourcePointer, sourceIndex ) )
-        index = index + 1
-        sourceIndex = sourceIndex + 1
-    writeByteAt( buffer, width, 0 )
-    return ptrToString( buffer )
+    return padStart( source, width, " " )
 
 public function padZero( I64 value, I64 width ) -> String:
     
@@ -135,24 +105,7 @@ public function padZero( I64 value, I64 width ) -> String:
         Space: O(width) for the allocated buffer.
     """
     
-    String formatted = intToString( value )
-    I64 formattedLength = stringLen( formatted )
-    if formattedLength >= width:
-        return formatted
-    I64 buffer = alloc( width + 1 )
-    I64 padding = width - formattedLength
-    I64 index = 0
-    while index < padding:
-        writeByteAt( buffer, index, 48 )
-        index = index + 1
-    I64 formattedPointer = stringToPtr( formatted )
-    I64 sourceIndex = 0
-    while sourceIndex < formattedLength:
-        writeByteAt( buffer, index, readByteAt( formattedPointer, sourceIndex ) )
-        index = index + 1
-        sourceIndex = sourceIndex + 1
-    writeByteAt( buffer, width, 0 )
-    return ptrToString( buffer )
+    return padStart( intToString( value ), width, "0" )
 
 public function formatUtcOffset( I64 offsetSeconds ) -> String:
     
