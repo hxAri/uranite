@@ -304,7 +304,7 @@ public class TupleIterator<E> implements Iterator<E>:
         """
 
         E element = self.source.get( self.position )
-        self.position = self.position + 1
+        self.position++
         return element
 
 
