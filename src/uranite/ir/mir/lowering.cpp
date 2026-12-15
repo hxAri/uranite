@@ -427,6 +427,7 @@ namespace uranite::ir::mir {
 		this->nextInstructionIdentifier = 0;
 		this->variableNameMap.clear();
 		this->deferredStatements.clear();
+		this->cleanupStack.clear();
 		
 		std::shared_ptr<MIRBasicBlock> entryBlock = mirFunction->createBasicBlock( "entry" );
 		this->switchToBlock( entryBlock );
@@ -797,6 +798,7 @@ namespace uranite::ir::mir {
 		std::string savedParentClassName = this->currentParentClassName;
 		MIRInstructionIdentifier savedNextInstr = this->nextInstructionIdentifier;
 		std::vector<hir::HIRNodeSharedPointer> savedDeferred = this->deferredStatements;
+		std::deque<MIRCleanupEntry> savedCleanupStack = this->cleanupStack;
 		std::shared_ptr<MIRFunctionDefinition> mirNested = std::make_shared<MIRFunctionDefinition>();
 		mirNested->functionName = hirNested.functionName;
 		mirNested->mangledFunctionName = hirNested.mangledName;
@@ -810,6 +812,7 @@ namespace uranite::ir::mir {
 		this->nextInstructionIdentifier = 0;
 		this->variableNameMap.clear();
 		this->deferredStatements.clear();
+		this->cleanupStack.clear();
 		this->currentClassName = "";
 		this->currentParentClassName = "";
 		std::shared_ptr<MIRBasicBlock> entry = mirNested->createBasicBlock( "entry" );
@@ -865,6 +868,7 @@ namespace uranite::ir::mir {
 		this->currentParentClassName = savedParentClassName;
 		this->nextInstructionIdentifier = savedNextInstr;
 		this->deferredStatements = savedDeferred;
+		this->cleanupStack = savedCleanupStack;
 		this->nestedFunctionCaptures[hirNested.functionName] = capturedNames;
 	}
 	
@@ -1479,13 +1483,20 @@ namespace uranite::ir::mir {
 			}
 			case hir::HIRNodeKind::Return: {
 				hir::HIRReturn& returnNode = static_cast<hir::HIRReturn&>( *hirStatement );
-				MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
-				returnInstruction.sourceLocation = returnNode.sourceLocation;
+				MIRVariableIdentifier returnValue = INVALID_VARIABLE_IDENTIFIER;
 				if( returnNode.returnValueExpression != nullptr ) {
-					MIRVariableIdentifier returnValue = this->lowerExpression( returnNode.returnValueExpression );
-					returnInstruction.sourceOperands.push_back( returnValue );
+					returnValue = this->lowerExpression( returnNode.returnValueExpression );
 				}
 				this->emitDeferredStatements();
+				if( this->cleanupStack.empty() == false ) {
+					this->unwindCleanupForAbruptExit( 2, returnValue, INVALID_BLOCK_IDENTIFIER, 0 );
+					break;
+				}
+				MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+				returnInstruction.sourceLocation = returnNode.sourceLocation;
+				if( returnValue != INVALID_VARIABLE_IDENTIFIER ) {
+					returnInstruction.sourceOperands.push_back( returnValue );
+				}
 				this->emitTerminator( returnInstruction );
 				break;
 			}
@@ -1551,8 +1562,14 @@ namespace uranite::ir::mir {
 					for( size_t deferIndex = this->deferredStatements.size(); deferIndex > loopContext.deferCountAtEntry; --deferIndex ) {
 						this->lowerStatement( this->deferredStatements[deferIndex - 1] );
 					}
+					MIRBlockIdentifier breakTarget = loopContext.exitBlockIdentifier;
+					size_t targetLoopDepth = this->loopContextStack.size() - 1;
+					if( this->hasCleanupInsideLoop( targetLoopDepth ) ) {
+						this->unwindCleanupForAbruptExit( 3, INVALID_VARIABLE_IDENTIFIER, breakTarget, targetLoopDepth );
+						break;
+					}
 					MIRInstruction jumpInstruction( MIRInstructionKind::JumpUnconditional );
-					jumpInstruction.trueBranchTarget = loopContext.exitBlockIdentifier;
+					jumpInstruction.trueBranchTarget = breakTarget;
 					jumpInstruction.sourceLocation = hirStatement->sourceLocation;
 					this->emitTerminator( jumpInstruction );
 				}
@@ -1567,6 +1584,11 @@ namespace uranite::ir::mir {
 					MIRBlockIdentifier continueTarget = loopContext.updateBlockIdentifier;
 					if( continueTarget == INVALID_BLOCK_IDENTIFIER ) {
 						continueTarget = loopContext.headerBlockIdentifier;
+					}
+					size_t targetLoopDepth = this->loopContextStack.size() - 1;
+					if( this->hasCleanupInsideLoop( targetLoopDepth ) ) {
+						this->unwindCleanupForAbruptExit( 4, INVALID_VARIABLE_IDENTIFIER, continueTarget, targetLoopDepth );
+						break;
 					}
 					MIRInstruction jumpInstruction( MIRInstructionKind::JumpUnconditional );
 					jumpInstruction.trueBranchTarget = continueTarget;
@@ -2828,27 +2850,332 @@ namespace uranite::ir::mir {
 		return candidateNames;
 	}
 	
+	bool MIRLowering::hasCleanupInsideLoop( size_t targetLoopDepth ) {
+		for( const MIRCleanupEntry& cleanupEntry : this->cleanupStack ) {
+			if( cleanupEntry.loopDepth > targetLoopDepth ) {
+				return true;
+			}
+		}
+		return false;
+	}
+	
+	MIRCleanupEntry* MIRLowering::pushCleanupEntry( const std::shared_ptr<MIRBasicBlock>& finallyBlock ) {
+		MIRCleanupEntry cleanupEntry;
+		cleanupEntry.finallyBlock = finallyBlock;
+		cleanupEntry.unwindTargetBlockIdentifier = this->activeLandingPad;
+		cleanupEntry.loopDepth = this->loopContextStack.size();
+		std::string cleanupSuffix = std::to_string( this->cleanupCounter++ );
+		semantic::TypeSharedPointer actionType = std::make_shared<semantic::IntegerType>( 64, true );
+		cleanupEntry.actionVariable = this->currentFunction->allocateVariable(
+			fmt::format( "_pending_action_{}", cleanupSuffix ), actionType, true
+		);
+		MIRInstruction allocateAction( MIRInstructionKind::AllocateLocal );
+		allocateAction.destinationVariable = cleanupEntry.actionVariable;
+		allocateAction.operandType = actionType;
+		this->emitInstruction( allocateAction );
+		semantic::TypeSharedPointer exceptionSlotType = std::make_shared<semantic::Type>(
+			semantic::Type::Kind::Pointer, ""
+		);
+		cleanupEntry.exceptionVariable = this->currentFunction->allocateVariable(
+			fmt::format( "_pending_exception_{}", cleanupSuffix ), exceptionSlotType, true
+		);
+		MIRInstruction allocateException( MIRInstructionKind::AllocateLocal );
+		allocateException.destinationVariable = cleanupEntry.exceptionVariable;
+		allocateException.operandType = exceptionSlotType;
+		this->emitInstruction( allocateException );
+		semantic::TypeSharedPointer returnType = this->currentFunction->returnTypeDescriptor;
+		if( returnType != nullptr && returnType->kind != semantic::Type::Kind::Void ) {
+			cleanupEntry.returnVariable = this->currentFunction->allocateVariable(
+				fmt::format( "_pending_return_{}", cleanupSuffix ), returnType, true
+			);
+			MIRInstruction allocateReturn( MIRInstructionKind::AllocateLocal );
+			allocateReturn.destinationVariable = cleanupEntry.returnVariable;
+			allocateReturn.operandType = returnType;
+			this->emitInstruction( allocateReturn );
+		}
+		cleanupEntry.loopTargetVariable = this->currentFunction->allocateVariable(
+			fmt::format( "_pending_target_{}", cleanupSuffix ), actionType, true
+		);
+		MIRInstruction allocateLoopTarget( MIRInstructionKind::AllocateLocal );
+		allocateLoopTarget.destinationVariable = cleanupEntry.loopTargetVariable;
+		allocateLoopTarget.operandType = actionType;
+		this->emitInstruction( allocateLoopTarget );
+		this->cleanupStack.push_back( cleanupEntry );
+		return &this->cleanupStack.back();
+	}
+	
+	void MIRLowering::initializeCleanupEntryState( MIRCleanupEntry& cleanupEntry ) {
+		MIRInstruction actionConstant( MIRInstructionKind::ConstantInteger );
+		actionConstant.integerConstantValue = 0;
+		actionConstant.destinationVariable = this->currentFunction->allocateVariable( "_pending_action_initial", nullptr, false );
+		this->emitInstruction( actionConstant );
+		MIRInstruction actionStore( MIRInstructionKind::StoreVariable );
+		actionStore.destinationVariable = cleanupEntry.actionVariable;
+		actionStore.sourceOperands.push_back( actionConstant.destinationVariable );
+		this->emitInstruction( actionStore );
+		MIRInstruction exceptionConstant( MIRInstructionKind::ConstantNone );
+		exceptionConstant.destinationVariable = this->currentFunction->allocateVariable( "_pending_exception_initial", nullptr, false );
+		this->emitInstruction( exceptionConstant );
+		MIRInstruction exceptionStore( MIRInstructionKind::StoreVariable );
+		exceptionStore.destinationVariable = cleanupEntry.exceptionVariable;
+		exceptionStore.sourceOperands.push_back( exceptionConstant.destinationVariable );
+		this->emitInstruction( exceptionStore );
+	}
+	
+	void MIRLowering::setCleanupActionValue( MIRCleanupEntry& cleanupEntry, int64_t actionValue ) {
+		MIRInstruction actionConstant( MIRInstructionKind::ConstantInteger );
+		actionConstant.integerConstantValue = actionValue;
+		actionConstant.destinationVariable = this->currentFunction->allocateVariable( "_pending_action_value", nullptr, false );
+		this->emitInstruction( actionConstant );
+		MIRInstruction actionStore( MIRInstructionKind::StoreVariable );
+		actionStore.destinationVariable = cleanupEntry.actionVariable;
+		actionStore.sourceOperands.push_back( actionConstant.destinationVariable );
+		this->emitInstruction( actionStore );
+	}
+	
+	void MIRLowering::setCleanupEntryReturn( MIRCleanupEntry& cleanupEntry, MIRVariableIdentifier returnValueVar ) {
+		if( cleanupEntry.returnVariable == INVALID_VARIABLE_IDENTIFIER || returnValueVar == INVALID_VARIABLE_IDENTIFIER ) {
+			return;
+		}
+		MIRInstruction returnStore( MIRInstructionKind::StoreVariable );
+		returnStore.destinationVariable = cleanupEntry.returnVariable;
+		returnStore.sourceOperands.push_back( returnValueVar );
+		this->emitInstruction( returnStore );
+	}
+	
+	void MIRLowering::setCleanupEntryException( MIRCleanupEntry& cleanupEntry, MIRVariableIdentifier exceptionVar ) {
+		if( exceptionVar == INVALID_VARIABLE_IDENTIFIER ) {
+			return;
+		}
+		MIRInstruction exceptionStore( MIRInstructionKind::StoreVariable );
+		exceptionStore.destinationVariable = cleanupEntry.exceptionVariable;
+		exceptionStore.sourceOperands.push_back( exceptionVar );
+		this->emitInstruction( exceptionStore );
+	}
+	
+	void MIRLowering::unwindCleanupForAbruptExit( int64_t actionValue, MIRVariableIdentifier pendingReturnValue, MIRBlockIdentifier pendingLoopTarget, size_t targetLoopDepth ) {
+		MIRCleanupEntry* targetEntry = nullptr;
+		if( actionValue == 2 ) {
+			if( this->cleanupStack.empty() == false ) {
+				targetEntry = &this->cleanupStack.back();
+			}
+		}
+		else {
+			for( std::deque<MIRCleanupEntry>::reverse_iterator entryIterator = this->cleanupStack.rbegin(); entryIterator != this->cleanupStack.rend(); ++entryIterator ) {
+				if( entryIterator->loopDepth > targetLoopDepth ) {
+					targetEntry = &*entryIterator;
+					break;
+				}
+			}
+		}
+		if( targetEntry == nullptr ) {
+			return;
+		}
+		this->setCleanupActionValue( *targetEntry, actionValue );
+		if( actionValue == 2 ) {
+			this->setCleanupEntryReturn( *targetEntry, pendingReturnValue );
+		}
+		else {
+			MIRInstruction targetConstant( MIRInstructionKind::ConstantInteger );
+			targetConstant.integerConstantValue = static_cast<int64_t>( pendingLoopTarget );
+			targetConstant.destinationVariable = this->currentFunction->allocateVariable( "_pending_target_value", nullptr, false );
+			this->emitInstruction( targetConstant );
+			MIRInstruction targetStore( MIRInstructionKind::StoreVariable );
+			targetStore.destinationVariable = targetEntry->loopTargetVariable;
+			targetStore.sourceOperands.push_back( targetConstant.destinationVariable );
+			this->emitInstruction( targetStore );
+			bool targetRecorded = false;
+			for( const std::pair<MIRBlockIdentifier, size_t>& recordedTarget : targetEntry->pendingLoopTargets ) {
+				if( recordedTarget.first == pendingLoopTarget ) {
+					targetRecorded = true;
+					break;
+				}
+			}
+			if( targetRecorded == false ) {
+				targetEntry->pendingLoopTargets.push_back( std::make_pair( pendingLoopTarget, targetLoopDepth ) );
+			}
+		}
+		MIRInstruction jumpInstruction( MIRInstructionKind::JumpUnconditional );
+		jumpInstruction.trueBranchTarget = targetEntry->finallyBlock->blockIdentifier;
+		this->emitTerminator( jumpInstruction );
+	}
+	
+	void MIRLowering::propagateCleanupExitThroughCleanups( int64_t actionValue, MIRVariableIdentifier pendingReturnValue, MIRBlockIdentifier pendingLoopTarget ) {
+		if( this->cleanupStack.empty() ) {
+			return;
+		}
+		for( MIRCleanupEntry& cleanupEntry : this->cleanupStack ) {
+			this->setCleanupActionValue( cleanupEntry, actionValue );
+			if( actionValue == 2 ) {
+				this->setCleanupEntryReturn( cleanupEntry, pendingReturnValue );
+			}
+		}
+		( void )pendingLoopTarget;
+		MIRInstruction jumpInstruction( MIRInstructionKind::JumpUnconditional );
+		jumpInstruction.trueBranchTarget = this->cleanupStack.back().finallyBlock->blockIdentifier;
+		this->emitTerminator( jumpInstruction );
+	}
+	
+	void MIRLowering::emitFinallyExitDispatch( const MIRCleanupEntry& cleanupEntry, std::shared_ptr<MIRBasicBlock> mergeBlock ) {
+		if( this->currentBlock == nullptr || this->currentBlock->isTerminated ) {
+			return;
+		}
+		std::shared_ptr<MIRBasicBlock> throwBlock = this->currentFunction->createBasicBlock( "finally.throw" );
+		std::shared_ptr<MIRBasicBlock> returnBlock = this->currentFunction->createBasicBlock( "finally.return" );
+		std::shared_ptr<MIRBasicBlock> loopExitBlock = this->currentFunction->createBasicBlock( "finally.loopexit" );
+		MIRInstruction actionLoad( MIRInstructionKind::LoadVariable );
+		actionLoad.sourceOperands.push_back( cleanupEntry.actionVariable );
+		actionLoad.destinationVariable = this->currentFunction->allocateVariable( "_pending_action_loaded", nullptr, false );
+		this->emitInstruction( actionLoad );
+		MIRInstruction dispatchInstruction( MIRInstructionKind::SwitchBranch );
+		dispatchInstruction.sourceOperands.push_back( actionLoad.destinationVariable );
+		dispatchInstruction.switchBranchTargets.push_back(
+			std::make_pair( static_cast<int64_t>( 0 ), mergeBlock->blockIdentifier )
+		);
+		dispatchInstruction.switchBranchTargets.push_back(
+			std::make_pair( static_cast<int64_t>( 1 ), throwBlock->blockIdentifier )
+		);
+		dispatchInstruction.switchBranchTargets.push_back(
+			std::make_pair( static_cast<int64_t>( 2 ), returnBlock->blockIdentifier )
+		);
+		dispatchInstruction.switchBranchTargets.push_back(
+			std::make_pair( static_cast<int64_t>( 3 ), loopExitBlock->blockIdentifier )
+		);
+		dispatchInstruction.defaultSwitchTarget = mergeBlock->blockIdentifier;
+		this->emitTerminator( dispatchInstruction );
+		this->switchToBlock( throwBlock );
+		MIRInstruction exceptionLoad( MIRInstructionKind::LoadVariable );
+		exceptionLoad.sourceOperands.push_back( cleanupEntry.exceptionVariable );
+		exceptionLoad.destinationVariable = this->currentFunction->allocateVariable( "_pending_exception_loaded", nullptr, false );
+		this->emitInstruction( exceptionLoad );
+		MIRInstruction resumeInstruction( MIRInstructionKind::ResumeException );
+		resumeInstruction.sourceOperands.push_back( exceptionLoad.destinationVariable );
+		resumeInstruction.landingPadTarget = cleanupEntry.unwindTargetBlockIdentifier;
+		this->emitTerminator( resumeInstruction );
+		this->switchToBlock( returnBlock );
+		MIRVariableIdentifier loadedReturnValue = INVALID_VARIABLE_IDENTIFIER;
+		if( cleanupEntry.returnVariable != INVALID_VARIABLE_IDENTIFIER ) {
+			MIRInstruction returnLoad( MIRInstructionKind::LoadVariable );
+			returnLoad.sourceOperands.push_back( cleanupEntry.returnVariable );
+			returnLoad.destinationVariable = this->currentFunction->allocateVariable( "_pending_return_loaded", nullptr, false );
+			this->emitInstruction( returnLoad );
+			loadedReturnValue = returnLoad.destinationVariable;
+		}
+		if( this->cleanupStack.empty() == false ) {
+			this->propagateCleanupExitThroughCleanups( 2, loadedReturnValue, INVALID_BLOCK_IDENTIFIER );
+		}
+		else {
+			MIRInstruction returnInstruction( MIRInstructionKind::ReturnValue );
+			if( loadedReturnValue != INVALID_VARIABLE_IDENTIFIER ) {
+				returnInstruction.sourceOperands.push_back( loadedReturnValue );
+			}
+			this->emitTerminator( returnInstruction );
+		}
+		this->switchToBlock( loopExitBlock );
+		this->emitLoopCleanupDispatch( cleanupEntry );
+	}
+	
+	void MIRLowering::emitLoopCleanupDispatch( const MIRCleanupEntry& cleanupEntry ) {
+		if( cleanupEntry.pendingLoopTargets.empty() ) {
+			MIRInstruction unreachableInstruction( MIRInstructionKind::Unreachable );
+			this->emitTerminator( unreachableInstruction );
+			return;
+		}
+		MIRInstruction targetLoad( MIRInstructionKind::LoadVariable );
+		targetLoad.sourceOperands.push_back( cleanupEntry.loopTargetVariable );
+		targetLoad.destinationVariable = this->currentFunction->allocateVariable( "_pending_target_loaded", nullptr, false );
+		this->emitInstruction( targetLoad );
+		std::vector<std::pair<MIRBlockIdentifier, size_t>> recordedTargets = cleanupEntry.pendingLoopTargets;
+		std::vector<std::shared_ptr<MIRBasicBlock>> targetBlocks;
+		MIRInstruction targetSwitch( MIRInstructionKind::SwitchBranch );
+		targetSwitch.sourceOperands.push_back( targetLoad.destinationVariable );
+		for( const std::pair<MIRBlockIdentifier, size_t>& recordedTarget : recordedTargets ) {
+			std::shared_ptr<MIRBasicBlock> targetBlock = this->currentFunction->createBasicBlock( "finally.looptarget" );
+			targetBlocks.push_back( targetBlock );
+			targetSwitch.switchBranchTargets.push_back(
+				std::make_pair( static_cast<int64_t>( recordedTarget.first ), targetBlock->blockIdentifier )
+			);
+		}
+		std::shared_ptr<MIRBasicBlock> invalidTargetBlock = this->currentFunction->createBasicBlock( "finally.looptarget.invalid" );
+		targetSwitch.defaultSwitchTarget = invalidTargetBlock->blockIdentifier;
+		this->emitTerminator( targetSwitch );
+		for( size_t targetIndex = 0; targetIndex < recordedTargets.size(); targetIndex++ ) {
+			this->switchToBlock( targetBlocks[targetIndex] );
+			MIRBlockIdentifier loopTarget = recordedTargets[targetIndex].first;
+			size_t targetLoopDepth = recordedTargets[targetIndex].second;
+			MIRCleanupEntry* outerEntry = nullptr;
+			for( std::deque<MIRCleanupEntry>::reverse_iterator entryIterator = this->cleanupStack.rbegin(); entryIterator != this->cleanupStack.rend(); ++entryIterator ) {
+				if( entryIterator->loopDepth > targetLoopDepth ) {
+					outerEntry = &*entryIterator;
+					break;
+				}
+			}
+			if( outerEntry != nullptr ) {
+				MIRInstruction outerTargetStore( MIRInstructionKind::StoreVariable );
+				outerTargetStore.destinationVariable = outerEntry->loopTargetVariable;
+				outerTargetStore.sourceOperands.push_back( targetLoad.destinationVariable );
+				this->emitInstruction( outerTargetStore );
+				bool targetRecorded = false;
+				for( const std::pair<MIRBlockIdentifier, size_t>& recordedTarget : outerEntry->pendingLoopTargets ) {
+					if( recordedTarget.first == loopTarget ) {
+						targetRecorded = true;
+						break;
+					}
+				}
+				if( targetRecorded == false ) {
+					outerEntry->pendingLoopTargets.push_back( std::make_pair( loopTarget, targetLoopDepth ) );
+				}
+				this->setCleanupActionValue( *outerEntry, 3 );
+				MIRInstruction jumpInstruction( MIRInstructionKind::JumpUnconditional );
+				jumpInstruction.trueBranchTarget = outerEntry->finallyBlock->blockIdentifier;
+				this->emitTerminator( jumpInstruction );
+			}
+			else {
+				MIRInstruction jumpInstruction( MIRInstructionKind::JumpUnconditional );
+				jumpInstruction.trueBranchTarget = loopTarget;
+				this->emitTerminator( jumpInstruction );
+			}
+		}
+		this->switchToBlock( invalidTargetBlock );
+		MIRInstruction unreachableInstruction( MIRInstructionKind::Unreachable );
+		this->emitTerminator( unreachableInstruction );
+	}
+	
 	void MIRLowering::lowerTryCatch( hir::HIRTryCatch& hirTryCatch ) {
+		MIRBlockIdentifier previousLandingPad = this->activeLandingPad;
 		std::shared_ptr<MIRBasicBlock> tryBlock = this->currentFunction->createBasicBlock( "try.body" );
 		std::shared_ptr<MIRBasicBlock> mergeBlock = this->currentFunction->createBasicBlock( "try.merge" );
 		std::shared_ptr<MIRBasicBlock> landingPadBlock = this->currentFunction->createBasicBlock( "try.landing" );
+		std::shared_ptr<MIRBasicBlock> finallyBlock = nullptr;
+		std::shared_ptr<MIRBasicBlock> throwPrepBlock = nullptr;
+		std::shared_ptr<MIRBasicBlock> catchLandingPadBlock = nullptr;
+		MIRCleanupEntry* cleanupEntry = nullptr;
+		if( hirTryCatch.finallyBody != nullptr ) {
+			finallyBlock = this->currentFunction->createBasicBlock( "finally" );
+			throwPrepBlock = this->currentFunction->createBasicBlock( "try.throwprep" );
+			cleanupEntry = this->pushCleanupEntry( finallyBlock );
+			this->initializeCleanupEntryState( *cleanupEntry );
+		}
+		if( finallyBlock != nullptr && hirTryCatch.exceptionHandlers.empty() == false ) {
+			catchLandingPadBlock = this->currentFunction->createBasicBlock( "catch.landing" );
+		}
 		MIRInstruction jumpToTry( MIRInstructionKind::JumpUnconditional );
 		jumpToTry.trueBranchTarget = tryBlock->blockIdentifier;
 		this->emitTerminator( jumpToTry );
-		std::shared_ptr<MIRBasicBlock> finallyBlock = nullptr;
 		MIRBlockIdentifier postTryCatchTarget = mergeBlock->blockIdentifier;
-		if( hirTryCatch.finallyBody != nullptr ) {
-			finallyBlock = this->currentFunction->createBasicBlock( "finally" );
+		if( finallyBlock != nullptr ) {
 			postTryCatchTarget = finallyBlock->blockIdentifier;
 		}
 		this->switchToBlock( tryBlock );
-		MIRBlockIdentifier previousLandingPad = this->activeLandingPad;
 		this->activeLandingPad = landingPadBlock->blockIdentifier;
 		if( hirTryCatch.tryBody != nullptr ) {
 			this->lowerBlock( *hirTryCatch.tryBody );
 		}
 		this->activeLandingPad = previousLandingPad;
 		if( this->currentBlock->isTerminated == false ) {
+			if( cleanupEntry != nullptr ) {
+				this->setCleanupActionValue( *cleanupEntry, 0 );
+			}
 			MIRInstruction jumpAfterTry( MIRInstructionKind::JumpUnconditional );
 			jumpAfterTry.trueBranchTarget = postTryCatchTarget;
 			this->emitTerminator( jumpAfterTry );
@@ -2859,6 +3186,11 @@ namespace uranite::ir::mir {
 		MIRVariableIdentifier exceptionVariable = this->currentFunction->allocateVariable( "_caught_exception", nullptr, false );
 		landingPadInstruction.destinationVariable = exceptionVariable;
 		landingPadInstruction.landingPadTarget = previousLandingPad;
+		MIRVariableIdentifier unwindExceptionVariable = INVALID_VARIABLE_IDENTIFIER;
+		if( finallyBlock != nullptr ) {
+			unwindExceptionVariable = this->currentFunction->allocateVariable( "_caught_unwind", nullptr, false );
+			landingPadInstruction.unwindExceptionVariable = unwindExceptionVariable;
+		}
 		std::vector<std::shared_ptr<MIRBasicBlock>> handlerBlocks;
 		for( size_t handlerIndex = 0; handlerIndex < hirTryCatch.exceptionHandlers.size(); handlerIndex++ ) {
 			hir::HIRExceptionHandler& handler = hirTryCatch.exceptionHandlers[handlerIndex];
@@ -2876,18 +3208,52 @@ namespace uranite::ir::mir {
 			}
 			landingPadInstruction.exceptionHandlerTypeNames.push_back( handlerTypeNames );
 		}
+		if( throwPrepBlock != nullptr ) {
+			landingPadInstruction.noMatchCleanupTarget = throwPrepBlock->blockIdentifier;
+		}
 		this->emitInstruction( landingPadInstruction );
 		MIRInstruction landingPadTerminator( MIRInstructionKind::JumpUnconditional );
-		if( handlerBlocks.empty() == false ) {
+		if( throwPrepBlock != nullptr ) {
+			landingPadTerminator.trueBranchTarget = throwPrepBlock->blockIdentifier;
+		}
+		else if( handlerBlocks.empty() == false ) {
 			landingPadTerminator.trueBranchTarget = handlerBlocks.front()->blockIdentifier;
 		}
 		else {
 			landingPadTerminator.trueBranchTarget = postTryCatchTarget;
 		}
 		this->emitTerminator( landingPadTerminator );
+		if( throwPrepBlock != nullptr ) {
+			this->switchToBlock( throwPrepBlock );
+			this->setCleanupActionValue( *cleanupEntry, 1 );
+			this->setCleanupEntryException( *cleanupEntry, unwindExceptionVariable );
+			MIRInstruction jumpToFinally( MIRInstructionKind::JumpUnconditional );
+			jumpToFinally.trueBranchTarget = finallyBlock->blockIdentifier;
+			this->emitTerminator( jumpToFinally );
+		}
+		if( catchLandingPadBlock != nullptr ) {
+			this->switchToBlock( catchLandingPadBlock );
+			MIRInstruction catchLandingPadInstruction( MIRInstructionKind::LandingPad );
+			catchLandingPadInstruction.sourceLocation = hirTryCatch.sourceLocation;
+			MIRVariableIdentifier catchExceptionVariable = this->currentFunction->allocateVariable( "_caught_exception_catch", nullptr, false );
+			catchLandingPadInstruction.destinationVariable = catchExceptionVariable;
+			catchLandingPadInstruction.landingPadTarget = previousLandingPad;
+			MIRVariableIdentifier catchUnwindVariable = this->currentFunction->allocateVariable( "_caught_unwind_catch", nullptr, false );
+			catchLandingPadInstruction.unwindExceptionVariable = catchUnwindVariable;
+			this->emitInstruction( catchLandingPadInstruction );
+			this->setCleanupActionValue( *cleanupEntry, 1 );
+			this->setCleanupEntryException( *cleanupEntry, catchUnwindVariable );
+			MIRInstruction jumpToFinally( MIRInstructionKind::JumpUnconditional );
+			jumpToFinally.trueBranchTarget = finallyBlock->blockIdentifier;
+			this->emitTerminator( jumpToFinally );
+		}
 		for( size_t handlerIndex = 0; handlerIndex < hirTryCatch.exceptionHandlers.size(); handlerIndex++ ) {
 			hir::HIRExceptionHandler& handler = hirTryCatch.exceptionHandlers[handlerIndex];
 			this->switchToBlock( handlerBlocks[handlerIndex] );
+			MIRBlockIdentifier handlerLandingPad = this->activeLandingPad;
+			if( catchLandingPadBlock != nullptr ) {
+				this->activeLandingPad = catchLandingPadBlock->blockIdentifier;
+			}
 			if( handler.exceptionVariableName.empty() == false ) {
 				semantic::TypeSharedPointer handlerType = handler.exceptionTypes.empty() ? nullptr : handler.exceptionTypes[0];
 				MIRVariableIdentifier handlerVariable = this->currentFunction->allocateVariable(
@@ -2902,24 +3268,26 @@ namespace uranite::ir::mir {
 			if( handler.handlerBody != nullptr ) {
 				this->lowerBlock( *handler.handlerBody );
 			}
+			this->activeLandingPad = handlerLandingPad;
 			if( this->currentBlock->isTerminated == false ) {
+				if( cleanupEntry != nullptr ) {
+					this->setCleanupActionValue( *cleanupEntry, 0 );
+				}
 				MIRInstruction jumpAfterCatch( MIRInstructionKind::JumpUnconditional );
 				jumpAfterCatch.trueBranchTarget = postTryCatchTarget;
 				this->emitTerminator( jumpAfterCatch );
 			}
 		}
 		if( finallyBlock != nullptr ) {
+			MIRCleanupEntry finalEntry = this->cleanupStack.back();
+			this->cleanupStack.pop_back();
+			this->activeLandingPad = previousLandingPad;
 			this->switchToBlock( finallyBlock );
 			this->lowerBlock( *hirTryCatch.finallyBody );
-			if( this->currentBlock->isTerminated == false ) {
-				MIRInstruction jumpToMerge( MIRInstructionKind::JumpUnconditional );
-				jumpToMerge.trueBranchTarget = mergeBlock->blockIdentifier;
-				this->emitTerminator( jumpToMerge );
-			}
+			this->emitFinallyExitDispatch( finalEntry, mergeBlock );
 		}
 		this->switchToBlock( mergeBlock );
 	}
-	
 	void MIRLowering::lowerDefer( hir::HIRDefer& hirDefer ) {
 		if( hirDefer.deferredStatement != nullptr ) {
 			this->deferredStatements.push_back( hirDefer.deferredStatement );
