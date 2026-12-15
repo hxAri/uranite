@@ -1527,6 +1527,7 @@ namespace uranite::ir::mir {
 			return;
 		}
 		this->irBuilder.SetInsertPoint( llvmBlock );
+		size_t processedInstructionCount = 0;
 		for( const MIRInstruction& instruction : basicBlock.blockInstructions ) {
 			if( this->irBuilder.GetInsertBlock()->getTerminator() != nullptr ) {
 				break;
@@ -1534,6 +1535,20 @@ namespace uranite::ir::mir {
 			if( functionDefinition.functionName == "isVertical" ) {
 			}
 			this->generateInstruction( instruction, functionDefinition );
+			processedInstructionCount++;
+		}
+		if( processedInstructionCount == basicBlock.blockInstructions.size() &&
+			this->irBuilder.GetInsertBlock() == llvmBlock &&
+			llvmBlock->getTerminator() == nullptr &&
+			basicBlock.blockInstructions.empty() == false ) {
+			const MIRInstruction& lastInstruction = basicBlock.blockInstructions.back();
+			if( lastInstruction.instructionKind == MIRInstructionKind::InvokeFunction &&
+				this->blockMap.count( lastInstruction.trueBranchTarget ) > 0 ) {
+				// The callee was inlined by codegen, so no invoke was emitted:
+				// bridge to the invoke's normal continuation explicitly,
+				// otherwise the continuation block becomes unreachable.
+				this->irBuilder.CreateBr( this->blockMap[lastInstruction.trueBranchTarget] );
+			}
 		}
 	}
 	
