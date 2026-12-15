@@ -22,9 +22,9 @@
 package uranite.functions.builtin
 
 from uranite.collection.array-list import ArrayList
-from uranite.collection.generator import Generator
 from uranite.collection.pair import Pair
 from uranite.io.syscall import stringLen
+from uranite.iterators.generator import Generator
 from uranite.os.arch.native.memory import {
     ptrToString,
     readByteAt,
