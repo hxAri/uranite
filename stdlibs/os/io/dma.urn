@@ -217,7 +217,7 @@ public class DmaChannel:
         self.directions.set( idx, dir )
         self.statuses.set( idx, 0 )
         self.tail = ( self.tail + 1 ) % self.capacity
-        self.pending = self.pending + 1
+        self.pending++
         self.lock.unlock()
         return idx
     
@@ -246,7 +246,7 @@ public class DmaChannel:
             return False
         self.statuses.set( index, 1 )
         self.lock.lock()
-        self.pending = self.pending - 1
+        self.pending--
         self.lock.unlock()
         return True
     
