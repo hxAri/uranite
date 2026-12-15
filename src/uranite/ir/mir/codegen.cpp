@@ -1885,21 +1885,20 @@ namespace uranite::ir::mir {
 						this->blockMap.count( instruction.noMatchCleanupTarget ) > 0 ) {
 						this->irBuilder.CreateBr( this->blockMap[instruction.noMatchCleanupTarget] );
 					}
-					else {
+					else if( instruction.landingPadTarget != INVALID_BLOCK_IDENTIFIER &&
+						this->blockMap.count( instruction.landingPadTarget ) > 0 ) {
+						if( enclosingFunction->hasPersonalityFn() == false ) {
+							enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
+						}
+						llvm::BasicBlock* unwindDestination = this->blockMap[instruction.landingPadTarget];
 						llvm::BasicBlock* unreachableBlock = llvm::BasicBlock::Create( this->llvmContext, "rethrow.unreachable", enclosingFunction );
-						if( instruction.landingPadTarget != INVALID_BLOCK_IDENTIFIER &&
-							this->blockMap.count( instruction.landingPadTarget ) > 0 ) {
-							if( enclosingFunction->hasPersonalityFn() == false ) {
-								enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
-							}
-							llvm::BasicBlock* unwindDestination = this->blockMap[instruction.landingPadTarget];
-							this->irBuilder.CreateInvoke( rethrowFunction, unreachableBlock, unwindDestination, { exceptionPtr } );
-						}
-						else {
-							this->irBuilder.CreateCall( rethrowFunction, { exceptionPtr } );
-							this->irBuilder.CreateUnreachable();
-						}
+						this->irBuilder.CreateInvoke( rethrowFunction, unreachableBlock, unwindDestination, { exceptionPtr } );
 						this->irBuilder.SetInsertPoint( unreachableBlock );
+						this->irBuilder.CreateUnreachable();
+					}
+					else {
+						llvm::Function* reraiseFunction = this->getOrCreateUraniteReraise();
+						this->irBuilder.CreateCall( reraiseFunction, { exceptionPtr } );
 						this->irBuilder.CreateUnreachable();
 					}
 				}
@@ -1907,7 +1906,6 @@ namespace uranite::ir::mir {
 			}
 			case MIRInstructionKind::ResumeException: {
 				llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
-				llvm::Function* rethrowFunction = this->getOrCreateUraniteRethrow();
 				llvm::Value* exceptionPointer = nullptr;
 				if( instruction.sourceOperands.empty() == false ) {
 					exceptionPointer = this->loadVariableValue( instruction.sourceOperands[0] );
@@ -1924,6 +1922,7 @@ namespace uranite::ir::mir {
 				}
 				if( instruction.landingPadTarget != INVALID_BLOCK_IDENTIFIER &&
 					this->blockMap.count( instruction.landingPadTarget ) > 0 ) {
+					llvm::Function* rethrowFunction = this->getOrCreateUraniteRethrow();
 					if( enclosingFunction->hasPersonalityFn() == false ) {
 						enclosingFunction->setPersonalityFn( this->getOrCreatePersonality() );
 					}
@@ -1936,7 +1935,8 @@ namespace uranite::ir::mir {
 					this->irBuilder.CreateUnreachable();
 				}
 				else {
-					this->irBuilder.CreateCall( rethrowFunction, { exceptionPointer } );
+					llvm::Function* reraiseFunction = this->getOrCreateUraniteReraise();
+					this->irBuilder.CreateCall( reraiseFunction, { exceptionPointer } );
 					this->irBuilder.CreateUnreachable();
 				}
 				break;
@@ -11216,6 +11216,15 @@ namespace uranite::ir::mir {
 		llvm::Type* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
 		return this->getOrCreateExtern(
 			"__uranite_rethrow",
+			llvm::Type::getVoidTy( this->llvmContext ),
+			{ pointerType }
+		);
+	}
+	
+	llvm::Function* MIRCodegen::getOrCreateUraniteReraise() {
+		llvm::Type* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
+		return this->getOrCreateExtern(
+			"__uranite_reraise",
 			llvm::Type::getVoidTy( this->llvmContext ),
 			{ pointerType }
 		);
