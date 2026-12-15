@@ -155,7 +155,7 @@ public class Task:
 
 		"""Increment time usage by one tick."""
 
-		self.timeUsed = self.timeUsed + 1
+		self.timeUsed++
 
 	public function setNext( self, ?Task t ) -> Void:
 
