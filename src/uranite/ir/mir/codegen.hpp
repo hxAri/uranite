@@ -178,6 +178,7 @@ namespace uranite::ir::mir {
 		 * @return The external function declaration, or nullptr on failure.
 		 */
 		llvm::Function* getOrCreateUraniteRethrow();
+		llvm::Function* getOrCreateUraniteReraise();
 
 		llvm::Function* getOrCreateMemcpy();
 		llvm::Function* getOrCreateStrlen();
