@@ -24,6 +24,7 @@ package uranite.crypto.random
 
 from uranite.os.arch.native.memory import ptrToString
 from uranite.io.syscall import {
+    O_RDONLY,
     sysClose,
     sysOpen,
     sysRead
@@ -146,9 +147,6 @@ public function randomBytes( I64 bufferAddress, I64 byteCount ) -> Void:
             writeByteAt( bufferAddress, writeOffset, tailValue & 255 )
             tailValue = tailValue >> 8
             writeOffset = writeOffset + 1
-
-const I64 O_RDONLY = 0
-"""Read-only flag for open syscall."""
 
 public class DevRandom:
 
