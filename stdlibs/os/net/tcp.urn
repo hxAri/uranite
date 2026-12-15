@@ -275,7 +275,7 @@ public class TcpConnectionTable:
                 self.seqNumbers.set( slotIndex, 0 )
                 self.ackNumbers.set( slotIndex, 0 )
                 self.windows.set( slotIndex, 65535 )
-                self.count = self.count + 1
+                self.count++
                 self.lock.unlock()
                 return slotIndex
             slotIndex = slotIndex + 1
@@ -380,7 +380,7 @@ public class TcpConnectionTable:
         self.remotePorts.set( slot, 0 )
         self.seqNumbers.set( slot, 0 )
         self.ackNumbers.set( slot, 0 )
-        self.count = self.count - 1
+        self.count--
         self.lock.unlock()
         return True
     
