@@ -22,24 +22,13 @@
 package uranite.time.datetime
 
 from uranite.convert.convert import intToString
-from uranite.io.syscall import {
-	memoryToPtr,
-	writeI64At
-}
 from uranite.memory.memory import Memory
-from uranite.os.arch.native.syscall import SYS_CLOCK_GETTIME
-from uranite.os.syscall.invoke import invokeSyscall2
-from uranite.os.syscall.result import SyscallResult
 from uranite.string.builder import StringBuilder
+from uranite.time.clock import ClockError, clockGettime
+from uranite.time.clocks import CLOCK_MONOTONIC, CLOCK_REALTIME
 from uranite.time.duration import Duration, SECONDS_PER_DAY
 from uranite.time.errors import DateTimeError, InvalidDateError
 from uranite.time.timezone import Timezone, utcTimezone
-
-public const I64 CLOCK_REALTIME = 0
-""" Wall-clock clock identifier. """
-
-public const I64 CLOCK_MONOTONIC = 1
-""" Monotonic clock identifier. """
 
 public const I64 EPOCH_YEAR = 1970
 """ Unix epoch year. """
@@ -120,10 +109,10 @@ public function daysInYear( I64 year ) -> I64:
 		return 366
 	return 365
 
-function clockGettime( I64 clockId ) -> Memory<I64>:
+function readTimespec( I64 clockId ) -> Memory<I64>:
 
 	"""
-	Read clock_gettime result.
+	Read a clock timespec, translating clock failures into DateTimeError.
 
 	Parameters:
 		clockId (I64):
@@ -138,13 +127,10 @@ function clockGettime( I64 clockId ) -> Memory<I64>:
 			When syscall fails.
 	"""
 
-	Memory<I64> timespec = new Memory<I64>( 2 )
-	writeI64At( memoryToPtr( timespec ), 0, 0 )
-	writeI64At( memoryToPtr( timespec ), 8, 0 )
-	SyscallResult result = invokeSyscall2( SYS_CLOCK_GETTIME, clockId, memoryToPtr( timespec ) )
-	if result.isError():
-		raise new DateTimeError( "clock_gettime failed", result.errorCode(), None )
-	return timespec
+	try:
+		return clockGettime( clockId )
+	except ClockError as caught:
+		raise new DateTimeError( caught.getMessage(), caught.getCode(), caught )
 
 public function currentTimeNanos() -> I64:
 
@@ -164,7 +150,7 @@ public function currentTimeNanos() -> I64:
 		Space: O(1)
 	"""
 
-	Memory<I64> timespec = clockGettime( CLOCK_REALTIME )
+	Memory<I64> timespec = readTimespec( CLOCK_REALTIME )
 	return timespec.get( 0 ) * 1000000000 + timespec.get( 1 )
 
 public function currentTimeMillis() -> I64:
@@ -185,7 +171,7 @@ public function currentTimeMillis() -> I64:
 		Space: O(1)
 	"""
 
-	Memory<I64> timespec = clockGettime( CLOCK_REALTIME )
+	Memory<I64> timespec = readTimespec( CLOCK_REALTIME )
 	return timespec.get( 0 ) * 1000 + timespec.get( 1 ) / 1000000
 
 public function padTwo( I64 value ) -> String:
@@ -649,7 +635,7 @@ public function now() -> DateTime:
 		Space: O(1)
 	"""
 
-	Memory<I64> timespec = clockGettime( CLOCK_REALTIME )
+	Memory<I64> timespec = readTimespec( CLOCK_REALTIME )
 	return fromTimestamp( timespec.get( 0 ), timespec.get( 1 ), utcTimezone() )
 
 public function nowMonotonic() -> I64:
@@ -670,7 +656,7 @@ public function nowMonotonic() -> I64:
 		Space: O(1)
 	"""
 
-	Memory<I64> timespec = clockGettime( CLOCK_MONOTONIC )
+	Memory<I64> timespec = readTimespec( CLOCK_MONOTONIC )
 	return timespec.get( 0 ) * 1000000000 + timespec.get( 1 )
 
 public function utc( I64 year, I64 month, I64 day, I64 hour, I64 minute, I64 second ) -> DateTime:
