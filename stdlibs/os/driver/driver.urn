@@ -228,7 +228,7 @@ public class DriverRegistry:
                 self.deviceMatches.set( slotIndex, deviceMatch )
                 self.classMatches.set( slotIndex, classMatch )
                 self.states.set( slotIndex, 0 )
-                self.count = self.count + 1
+                self.count++
                 return True
             slotIndex = slotIndex + 1
         return False
@@ -256,7 +256,7 @@ public class DriverRegistry:
                 self.boundBuses.set( slotIndex, 0 )
                 self.boundSlots.set( slotIndex, 0 )
                 self.boundFunctions.set( slotIndex, 0 )
-                self.count = self.count - 1
+                self.count--
                 return True
             slotIndex = slotIndex + 1
         return False
