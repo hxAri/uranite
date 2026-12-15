@@ -239,6 +239,21 @@ void __uranite_rethrow( void* unwind_exception_ptr ) {
     abort();
 }
 
+void __uranite_reraise( void* unwind_exception_ptr ) {
+    UraniteException* exc = (UraniteException*)unwind_exception_ptr;
+    /* Restart the search from the current frame instead of resuming.
+       _Unwind_Resume keeps the handler-frame marker recorded by the first
+       search phase, which points at the frame that just ran its cleanup;
+       a caller in another function that actually catches the exception
+       would then never be recognised. Zeroing the private fields is the
+       same recipe the C++ ABI uses to rethrow an in-flight exception. */
+    exc->header.private_1 = 0;
+    exc->header.private_2 = 0;
+    _Unwind_RaiseException( &exc->header );
+    report_unhandled_exception( exc->uraniteObject, exc->typeName );
+    abort();
+}
+
 void __uranite_end_catch( void* unwind_exception_ptr ) {
     free( unwind_exception_ptr );
 }
