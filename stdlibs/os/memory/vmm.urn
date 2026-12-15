@@ -35,34 +35,6 @@ from uranite.os.arch.x86-64.paging import {
 }
 from uranite.os.memory.pmm import PhysicalMemoryManager
 
-public function protReadOnly() -> I64:
-
-	"""Return read-only kernel page protection flags."""
-
-	return PAGE_PRESENT
-
-
-public function protReadWrite() -> I64:
-
-	"""Return read-write kernel page protection flags."""
-
-	return PAGE_PRESENT | PAGE_WRITABLE
-
-
-public function protUser() -> I64:
-
-	"""Return read-write user page protection flags."""
-
-	return PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER
-
-
-public function protUserReadOnly() -> I64:
-
-	"""Return read-only user page protection flags."""
-
-	return PAGE_PRESENT | PAGE_USER
-
-
 public class AddressSpace:
 
 	"""
@@ -211,9 +183,5 @@ public class AddressSpace:
 		return self.pml4PhysAddr
 
 export {
-	AddressSpace,
-	protReadOnly,
-	protReadWrite,
-	protUser,
-	protUserReadOnly
+	AddressSpace
 }
