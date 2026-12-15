@@ -230,7 +230,7 @@ public class ArpTable:
                 self.macAddresses.set( slotIndex, mac )
                 self.timestamps.set( slotIndex, timestamp )
                 self.states.set( slotIndex, 1 )
-                self.count = self.count + 1
+                self.count++
                 self.lock.unlock()
                 return True
             slotIndex = slotIndex + 1
@@ -276,7 +276,7 @@ public class ArpTable:
                 self.macAddresses.set( slotIndex, 0 )
                 self.timestamps.set( slotIndex, 0 )
                 self.states.set( slotIndex, 0 )
-                self.count = self.count - 1
+                self.count--
                 self.lock.unlock()
                 return True
             slotIndex = slotIndex + 1
