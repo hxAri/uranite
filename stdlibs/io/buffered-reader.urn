@@ -175,7 +175,7 @@ public class BufferedReader:
             if self.eof:
                 return -1
         I64 byteValue = readByteAt( self.rawAddr, self.readPosition )
-        self.readPosition = self.readPosition + 1
+        self.readPosition++
         return byteValue
     
     public function readInto( self, Memory<I64> dest, I64 offset, I64 length ) -> I64:
