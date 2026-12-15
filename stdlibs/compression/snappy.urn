@@ -28,6 +28,7 @@
 
 package uranite.compression.snappy
 
+from uranite.compression.endian import load32Le
 from uranite.encoding.binary import copyBytes
 from uranite.os.arch.native.memory import {
     readByteAt,
@@ -150,32 +151,6 @@ public function hashBytes( I64 value, I64 shift ) -> I64:
 
     I64 multiplied = ( value * 506832829 ) & 4294967295
     return ( multiplied >> shift ) & ( HASH_TABLE_SIZE - 1 )
-
-public function load32( I64 sourceAddress, I64 offset ) -> I64:
-
-    """
-    Load 4 bytes as a little-endian 32-bit value.
-
-    Parameters:
-        sourceAddress (I64):
-            Base address.
-        offset (I64):
-            Byte offset.
-
-    Returns:
-        I64:
-            32-bit value.
-
-    Complexity:
-        Time: O(1)
-        Space: O(1)
-    """
-
-    I64 byte0 = readByteAt( sourceAddress, offset )
-    I64 byte1 = readByteAt( sourceAddress, offset + 1 )
-    I64 byte2 = readByteAt( sourceAddress, offset + 2 )
-    I64 byte3 = readByteAt( sourceAddress, offset + 3 )
-    return byte0 | ( byte1 << 8 ) | ( byte2 << 16 ) | ( byte3 << 24 )
 
 public function snappyMaxCompressedLength( I64 sourceLength ) -> I64:
 
@@ -369,7 +344,7 @@ public function snappyCompress( I64 inputAddress, I64 inputLength, I64 outputAdd
             I64 blockDone = 0
 
             while searchPosition + 4 <= blockEnd and blockDone == 0:
-                I64 currentWord = load32( inputAddress, searchPosition )
+                I64 currentWord = load32Le( inputAddress, searchPosition )
                 I64 hashIndex = hashBytes( currentWord, hashShift )
                 I64 hashSlot = hashTableAddress + hashIndex * 4
                 I64 candidate = readByteAt( hashSlot, 0 ) | ( readByteAt( hashSlot, 1 ) << 8 ) | ( readByteAt( hashSlot, 2 ) << 16 ) | ( readByteAt( hashSlot, 3 ) << 24 )
@@ -380,7 +355,7 @@ public function snappyCompress( I64 inputAddress, I64 inputLength, I64 outputAdd
                 writeByteAt( hashSlot, 3, ( searchPosition >> 24 ) & 255 )
 
                 if candidate >= inputOffset and searchPosition - candidate < 65536:
-                    I64 candidateWord = load32( inputAddress, candidate )
+                    I64 candidateWord = load32Le( inputAddress, candidate )
                     if currentWord == candidateWord:
                         if searchPosition > nextEmit:
                             I64 literalLen = searchPosition - nextEmit
