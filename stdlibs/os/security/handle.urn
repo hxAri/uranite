@@ -112,7 +112,7 @@ public class HandleTable:
 		entry.capability = capability
 		entry.nextFree = -1
 		self.entries.set( slot, entry )
-		self.count = self.count + 1
+		self.count++
 		object.retain()
 		return slot
 
@@ -151,7 +151,7 @@ public class HandleTable:
 		entry.nextFree = self.firstFree
 		self.entries.set( handleId, entry )
 		self.firstFree = handleId
-		self.count = self.count - 1
+		self.count--
 		return lastRef
 
 	public function duplicate( self, I64 handleId, Capability newCapability ) -> I64:
