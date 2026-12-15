@@ -35,7 +35,7 @@ package uranite.os.net.tls
 from uranite.crypto.hmac import hmacSha256
 from uranite.crypto.random import randomBytes
 from uranite.crypto.rsa import RsaPublicKey, rsaEncryptPkcs1v15, rsaPublicKeyFromDer
-from uranite.crypto.sha256 import Sha256, sha256
+from uranite.crypto.sha256 import SHA256_DIGEST_SIZE, Sha256, sha256
 from uranite.encoding.binary import copyBytes, readI16Be, writeI16Be
 from uranite.encoding.der import DerElement, derIterateSequence, derParseElement, derParseSequence
 from uranite.encoding.pem import PemBlock, pemDecode
@@ -45,6 +45,7 @@ from uranite.os.arch.native.memory import stringToPtr
 from uranite.io.syscall import stringLen
 from uranite.os.arch.native.memory import stringToPtr
 from uranite.memory.allocator import alloc, dealloc
+from uranite.os.crypto.aes import AES_BLOCK_SIZE
 from uranite.os.net.socket import socketClose, socketRecv, socketSend
 from uranite.os.net.tcp import TcpSocket
 
@@ -69,7 +70,6 @@ const I64 HANDSHAKE_FINISHED = 20
 
 const I64 CIPHER_TLS_RSA_AES_128_GCM_SHA256 = 156
 
-const I64 AES_BLOCK_SIZE = 16
 const I64 AES_128_KEY_SIZE = 16
 const I64 AES_128_ROUNDS = 10
 const I64 GCM_IV_SIZE = 12
@@ -81,7 +81,6 @@ const I64 TLS_MAX_RECORD_SIZE = 16384
 const I64 TLS_PREMASTER_SECRET_SIZE = 48
 const I64 TLS_MASTER_SECRET_SIZE = 48
 const I64 TLS_VERIFY_DATA_SIZE = 12
-const I64 SHA256_DIGEST_SIZE = 32
 
 # ──────────────────────────────────────────────────────────────
 # AES S-box
@@ -1658,7 +1657,7 @@ public class TlsSocket:
         handshakeHash.update( handshakeBuffer, finishedLength )
 
         sendEncryptedRecord( self.socketFd, CONTENT_TYPE_HANDSHAKE, handshakeBuffer, finishedLength, self.clientExpandedKeyAddress, self.sboxAddress, self.clientIvAddress, self.clientSequenceNumber )
-        self.clientSequenceNumber = self.clientSequenceNumber + 1
+        self.clientSequenceNumber++
         dealloc( handshakeDigest )
 
         I64 serverCcsReceived = 0
@@ -1671,7 +1670,7 @@ public class TlsSocket:
         if readByteAt( contentTypeBuf, 0 ) == CONTENT_TYPE_HANDSHAKE:
             I64 serverPlaintext = alloc( serverFinishedPayloadLength )
             I64 decryptResult = decryptReceivedRecord( recordBuffer, serverFinishedPayloadLength, self.serverExpandedKeyAddress, self.sboxAddress, self.serverIvAddress, self.serverSequenceNumber, CONTENT_TYPE_HANDSHAKE, serverPlaintext )
-            self.serverSequenceNumber = self.serverSequenceNumber + 1
+            self.serverSequenceNumber++
             dealloc( serverPlaintext )
 
         self.handshakeComplete = True
@@ -1768,7 +1767,7 @@ public class TlsSocket:
                 chunkSize = TLS_MAX_RECORD_SIZE
 
             sendEncryptedRecord( self.socketFd, CONTENT_TYPE_APPLICATION_DATA, dataAddress + sentTotal, chunkSize, self.clientExpandedKeyAddress, self.sboxAddress, self.clientIvAddress, self.clientSequenceNumber )
-            self.clientSequenceNumber = self.clientSequenceNumber + 1
+            self.clientSequenceNumber++
             sentTotal = sentTotal + chunkSize
 
         return sentTotal
@@ -1816,7 +1815,7 @@ public class TlsSocket:
 
         if contentType == CONTENT_TYPE_APPLICATION_DATA:
             I64 decryptedLength = decryptReceivedRecord( recordBuffer, payloadLength, self.serverExpandedKeyAddress, self.sboxAddress, self.serverIvAddress, self.serverSequenceNumber, CONTENT_TYPE_APPLICATION_DATA, outputAddress )
-            self.serverSequenceNumber = self.serverSequenceNumber + 1
+            self.serverSequenceNumber++
             dealloc( recordBuffer )
             dealloc( contentTypeBuf )
             return decryptedLength
