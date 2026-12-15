@@ -134,6 +134,7 @@ namespace uranite::ir::mir {
 		// Exception handling
 		ThrowException,
 		LandingPad,
+		ResumeException,
 		
 		// Defer
 		DeferPush,
@@ -186,6 +187,15 @@ namespace uranite::ir::mir {
 		// Landing pad
 		MIRBlockIdentifier landingPadTarget = INVALID_BLOCK_IDENTIFIER;
 		
+		// When set, the LandingPad dispatch branches to this block instead of
+		// rethrowing on type mismatch (used to route the no-match path
+		// through a finally cleanup block).
+		MIRBlockIdentifier noMatchCleanupTarget = INVALID_BLOCK_IDENTIFIER;
+		
+		// LandingPad: destination for the raw unwind exception pointer, which
+		// __uranite_rethrow requires (the caught object is not enough).
+		MIRVariableIdentifier unwindExceptionVariable = INVALID_VARIABLE_IDENTIFIER;
+		
 		// Exception handler dispatch (LandingPad): per-handler candidate type-name sets
 		// (qualified names of the declared type plus every subtype; empty set = catch-all)
 		// and the handler basic blocks to branch to. The landingPadTarget field carries
@@ -214,7 +224,7 @@ namespace uranite::ir::mir {
 		MIRInstruction( MIRInstructionKind instructionKind )
 			: instructionKind( instructionKind ) {
 		}
-	
+		
 	};
 	
 	/** @brief Linear sequence of instructions terminated by a single control flow op. */
@@ -237,6 +247,43 @@ namespace uranite::ir::mir {
 			: blockIdentifier( blockIdentifier ) {
 		}
 	
+	};
+	
+	/**
+	 * @brief Tracks the cleanup state of a try construct that has a finally body.
+	 * 
+	 * Each try with a finally allocates unique mutable state slots that are
+	 * initialized before the try body is lowered. Edges into the finally
+	 * block update the slots via StoreVariable; the finally block exit
+	 * dispatch reads them via LoadVariable, so the behavior is independent
+	 * of basic-block lowering order.
+	 */
+	struct MIRCleanupEntry {
+		
+		/** @brief The finally basic block of this try construct. */
+		std::shared_ptr<MIRBasicBlock> finallyBlock;
+		
+		/** @brief Variable holding the pending action code (0 Normal, 1 Throw, 2 Return, 3 Break, 4 Continue). */
+		MIRVariableIdentifier actionVariable = INVALID_VARIABLE_IDENTIFIER;
+		
+		/** @brief Variable holding the pending unwind exception header pointer, for Throw actions. */
+		MIRVariableIdentifier exceptionVariable = INVALID_VARIABLE_IDENTIFIER;
+		
+		/** @brief Variable holding the pending return value, for Return actions (INVALID when the function returns Void). */
+		MIRVariableIdentifier returnVariable = INVALID_VARIABLE_IDENTIFIER;
+		
+		/** @brief Variable holding the pending loop target block for loop exit actions. */
+		MIRVariableIdentifier loopTargetVariable = INVALID_VARIABLE_IDENTIFIER;
+		
+		/** @brief Loop exit targets recorded for this cleanup, with their loop nesting depth. */
+		std::vector<std::pair<MIRBlockIdentifier, size_t>> pendingLoopTargets;
+		
+		/** @brief Loop nesting depth when the try was entered. */
+		size_t loopDepth = 0;
+		
+		/** @brief Block identifier of the enclosing landing pad to unwind to for Throw actions (INVALID at outermost). */
+		MIRBlockIdentifier unwindTargetBlockIdentifier = INVALID_BLOCK_IDENTIFIER;
+		
 	};
 	
 	/** @brief Tracks type, mutability, and ownership state for a single MIR variable. */
