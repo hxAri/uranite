@@ -189,7 +189,7 @@ public class Port:
 			self.buffer.set( base + 3 + wordIndex, msg.getWord( wordIndex ) )
 			wordIndex = wordIndex + 1
 		self.tail = ( self.tail + 1 ) % self.slotCount
-		self.count = self.count + 1
+		self.count++
 		self.lock.unlock()
 		return True
 
@@ -210,7 +210,7 @@ public class Port:
 			dest.setWord( wordIndex, self.buffer.get( base + 3 + wordIndex ) )
 			wordIndex = wordIndex + 1
 		self.head = ( self.head + 1 ) % self.slotCount
-		self.count = self.count - 1
+		self.count--
 		self.lock.unlock()
 		return True
 
