@@ -645,7 +645,7 @@ public class KwargsIterator<T> implements Iterator<Pair<String, T>>:
         """
 
         Pair<String, T> entry = new Pair<String, T>( self.keyData.get( self.position ), self.valueData.get( self.position ) )
-        self.position = self.position + 1
+        self.position++
         return entry
 
 
