@@ -246,7 +246,7 @@ public class HashSet<E> implements MutableSet<E>:
             return False
         self.data.set( slot, element )
         self.status.set( slot, 1 )
-        self.count = self.count + 1
+        self.count++
         return True
     
     public function addAll( self, Sequence<E> elements ) -> Boolean:
@@ -339,7 +339,7 @@ public class HashSet<E> implements MutableSet<E>:
         for Int slotIndex = 0; slotIndex < self.capacity; slotIndex++:
             if self.status.get( slotIndex ) == 1 and not keep.exists( self.data.get( slotIndex ) ):
                 self.status.set( slotIndex, 2 )
-                self.count = self.count - 1
+                self.count--
                 changed = True
         return changed
     
@@ -380,7 +380,7 @@ public class HashSet<E> implements MutableSet<E>:
         for Int slotIndex = 0; slotIndex < self.capacity; slotIndex++:
             if self.status.get( slotIndex ) == 1 and not other.exists( self.data.get( slotIndex ) ):
                 self.status.set( slotIndex, 2 )
-                self.count = self.count - 1
+                self.count--
     
     public function removeDifference( self, Set<E> other ) -> Void:
         
@@ -789,7 +789,7 @@ public class HashSet<E> implements MutableSet<E>:
                 return False
             if self.status.get( slot ) == 1 and self.data.get( slot ) == element:
                 self.status.set( slot, 2 )
-                self.count = self.count - 1
+                self.count--
                 return True
         return False
     
@@ -1028,7 +1028,7 @@ public class HashSetIterator<E> implements Iterator<E>:
         self.capacity = capacity
         self.position = 0
         while self.position < self.capacity and self.status.get( self.position ) != 1:
-            self.position = self.position + 1
+            self.position++
     
     public property has( self ) -> Boolean:
         
@@ -1057,9 +1057,9 @@ public class HashSetIterator<E> implements Iterator<E>:
         """
         
         E element = self.data.get( self.position )
-        self.position = self.position + 1
+        self.position++
         while self.position < self.capacity and self.status.get( self.position ) != 1:
-            self.position = self.position + 1
+            self.position++
         return element
 
 
