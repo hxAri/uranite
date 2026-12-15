@@ -279,11 +279,11 @@ public class Sha256:
                 I64 byteValue = readByteAt( dataAddress, inputIndex + copyIndex )
                 writeByteAt( self.blockAddress, self.blockLength + copyIndex, byteValue )
                 copyIndex = copyIndex + 1
-            self.blockLength = self.blockLength + bytesToCopy
+            self.blockLength+= bytesToCopy
             inputIndex = inputIndex + bytesToCopy
-            self.totalBytesLow = self.totalBytesLow + bytesToCopy
+            self.totalBytesLow+= bytesToCopy
             if self.totalBytesLow >= 4294967296:
-                self.totalBytesHigh = self.totalBytesHigh + 1
+                self.totalBytesHigh++
                 self.totalBytesLow = self.totalBytesLow & MASK32
             if self.blockLength == SHA256_BLOCK_SIZE:
                 self.processBlock()
@@ -330,16 +330,16 @@ public class Sha256:
         I64 totalBitsLow = ( self.totalBytesLow << 3 ) & MASK32
         I64 totalBitsHigh = ( self.totalBytesHigh << 3 ) | ( ( self.totalBytesLow >> 29 ) & 7 )
         writeByteAt( self.blockAddress, self.blockLength, 128 )
-        self.blockLength = self.blockLength + 1
+        self.blockLength++
         if self.blockLength > 56:
             while self.blockLength < SHA256_BLOCK_SIZE:
                 writeByteAt( self.blockAddress, self.blockLength, 0 )
-                self.blockLength = self.blockLength + 1
+                self.blockLength++
             self.processBlock()
             self.blockLength = 0
         while self.blockLength < 56:
             writeByteAt( self.blockAddress, self.blockLength, 0 )
-            self.blockLength = self.blockLength + 1
+            self.blockLength++
         writeI32Be( self.blockAddress, 56, totalBitsHigh & MASK32 )
         writeI32Be( self.blockAddress, 60, totalBitsLow & MASK32 )
         self.processBlock()
