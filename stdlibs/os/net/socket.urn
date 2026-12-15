@@ -209,12 +209,12 @@ public class SocketTable:
         while slotIndex < self.capacity:
             if self.types.get( slotIndex ) == 0 or self.states.get( slotIndex ) == 4:
                 I64 id = self.nextId
-                self.nextId = self.nextId + 1
+                self.nextId++
                 self.types.set( slotIndex, sockType )
                 self.states.set( slotIndex, 0 )
                 self.protocols.set( slotIndex, protocol )
                 self.backingSlots.set( slotIndex, id )
-                self.count = self.count + 1
+                self.count++
                 self.lock.unlock()
                 return id
             slotIndex = slotIndex + 1
@@ -328,7 +328,7 @@ public class SocketTable:
         self.localPorts.set( slot, 0 )
         self.remoteAddrs.set( slot, 0 )
         self.remotePorts.set( slot, 0 )
-        self.count = self.count - 1
+        self.count--
         self.lock.unlock()
         return True
     
