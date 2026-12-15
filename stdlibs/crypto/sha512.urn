@@ -313,9 +313,9 @@ public class Sha512:
                 I64 byteValue = readByteAt( dataAddress, inputIndex + copyIndex )
                 writeByteAt( self.blockAddress, self.blockLength + copyIndex, byteValue )
                 copyIndex = copyIndex + 1
-            self.blockLength = self.blockLength + bytesToCopy
+            self.blockLength+= bytesToCopy
             inputIndex = inputIndex + bytesToCopy
-            self.totalBytesLow = self.totalBytesLow + bytesToCopy
+            self.totalBytesLow+= bytesToCopy
             if self.blockLength == SHA512_BLOCK_SIZE:
                 self.processBlock()
                 self.blockLength = 0
@@ -357,16 +357,16 @@ public class Sha512:
         I64 totalBitsLow = self.totalBytesLow << 3
         I64 totalBitsHigh = self.logicalRightShift64( self.totalBytesLow, 61 )
         writeByteAt( self.blockAddress, self.blockLength, 128 )
-        self.blockLength = self.blockLength + 1
+        self.blockLength++
         if self.blockLength > 112:
             while self.blockLength < SHA512_BLOCK_SIZE:
                 writeByteAt( self.blockAddress, self.blockLength, 0 )
-                self.blockLength = self.blockLength + 1
+                self.blockLength++
             self.processBlock()
             self.blockLength = 0
         while self.blockLength < 112:
             writeByteAt( self.blockAddress, self.blockLength, 0 )
-            self.blockLength = self.blockLength + 1
+            self.blockLength++
         writeI64Be( self.blockAddress, 112, totalBitsHigh )
         writeI64Be( self.blockAddress, 120, totalBitsLow )
         self.processBlock()
