@@ -87,7 +87,7 @@ public class KernelObject:
 
 		"""Increment the reference count."""
 
-		self.refCount = self.refCount + 1
+		self.refCount++
 
 	public function release( self ) -> Boolean:
 
@@ -103,7 +103,7 @@ public class KernelObject:
 			Space: O(1)
 		"""
 
-		self.refCount = self.refCount - 1
+		self.refCount--
 		if self.refCount <= 0:
 			return True
 		return False
