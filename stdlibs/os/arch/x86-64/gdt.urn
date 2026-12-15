@@ -160,7 +160,7 @@ public class Gdt:
         
         I64 index = self.count
         self.entries.set( index, entry )
-        self.count = self.count + 1
+        self.count++
         return index * 8
     
     public function setupFlat( self ) -> Void:
