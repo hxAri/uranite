@@ -190,6 +190,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::PhiNode:              return "phi";
 			case MIRInstructionKind::ThrowException:       return "throw";
 			case MIRInstructionKind::LandingPad:           return "landingpad";
+			case MIRInstructionKind::ResumeException:      return "resume";
 			case MIRInstructionKind::DeferPush:            return "defer.push";
 			case MIRInstructionKind::DeferEmit:            return "defer.emit";
 			case MIRInstructionKind::InlineAssembly:       return "asm";
