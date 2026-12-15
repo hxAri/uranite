@@ -71,11 +71,11 @@ public class SystemClock:
 		"""
 
 		self.lock.lock()
-		self.ticks = self.ticks + 1
-		self.nanoseconds = self.nanoseconds + self.nanosPerTick
+		self.ticks++
+		self.nanoseconds+= self.nanosPerTick
 		if self.nanoseconds >= 1000000000:
-			self.seconds = self.seconds + 1
-			self.nanoseconds = self.nanoseconds - 1000000000
+			self.seconds++
+			self.nanoseconds-= 1000000000
 		self.lock.unlock()
 
 	public function advance( self, I64 count ) -> Void:
@@ -93,12 +93,12 @@ public class SystemClock:
 		"""
 
 		self.lock.lock()
-		self.ticks = self.ticks + count
+		self.ticks+= count
 		I64 totalNanos = count * self.nanosPerTick
-		self.nanoseconds = self.nanoseconds + totalNanos
+		self.nanoseconds+= totalNanos
 		while self.nanoseconds >= 1000000000:
-			self.seconds = self.seconds + 1
-			self.nanoseconds = self.nanoseconds - 1000000000
+			self.seconds++
+			self.nanoseconds-= 1000000000
 		self.lock.unlock()
 
 	public function getTicks( self ) -> I64:
