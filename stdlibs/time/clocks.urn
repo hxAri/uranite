@@ -1,0 +1,41 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-14 00:00
+# @update 2026-12-14 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/time/clocks.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# POSIX clock identifiers shared by the clock, datetime, and timer modules.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.time.clocks
+
+public const I64 CLOCK_REALTIME = 0
+""" Wall-clock time, subject to system clock adjustments. """
+
+public const I64 CLOCK_MONOTONIC = 1
+""" Monotonic time, unaffected by system clock adjustments. """
+
+public const I64 CLOCK_PROCESS_CPUTIME_ID = 2
+""" Per-process CPU time. """
+
+public const I64 CLOCK_THREAD_CPUTIME_ID = 3
+""" Per-thread CPU time. """
+
+export {
+    CLOCK_MONOTONIC,
+    CLOCK_PROCESS_CPUTIME_ID,
+    CLOCK_REALTIME,
+    CLOCK_THREAD_CPUTIME_ID
+}
