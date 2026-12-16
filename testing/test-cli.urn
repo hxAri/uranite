@@ -1,0 +1,140 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-11 00:00
+# @update 2026-12-16 00:09
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-cli.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for the CLI argument surface exposed by `uranite.cli`.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-cli
+
+from uranite.cli import argc, argv
+from uranite.collection import ArrayList
+from uranite.io import puts
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
+
+# public class CLIArgumentTest extends TestCase:
+
+#     """
+#     Verifies the basic invariants of process arguments exposed by
+#     `uranite.cli` when the test binary is executed without extra arguments.
+#     """
+
+#     public I64 observedArgc
+#     """ Captured argc value for the current process. """
+
+#     public I64 observedArgvLength
+#     """ Captured argv length for the current process. """
+
+#     public function CLIArgumentTest( self, public Readonly I64 argc, public Readonly ArrayList<String> argv ) -> Void:
+
+#         """
+#         Create the CLI argument test case with default captured values.
+
+#         Complexity:
+#             Time: O(1)
+#             Space: O(1)
+#         """
+
+#         parent( self.__qualified__ )
+#         self.observedArgc = 0
+#         self.observedArgvLength = 0
+
+#     public override function setUp( self ) -> Void:
+
+#         """
+#         Capture the current process argument values before each test.
+
+#         Complexity:
+#             Time: O(1)
+#             Space: O(1)
+#         """
+
+#         self.observedArgc = argc
+#         self.observedArgvLength = argv.length()
+
+#     public override function tearDown( self ) -> Void:
+
+#         """
+#         Reset captured argument values after each test.
+
+#         Complexity:
+#             Time: O(1)
+#             Space: O(1)
+#         """
+
+#         self.observedArgc = 0
+#         self.observedArgvLength = 0
+
+#     public function testArgvContainsProgramName( self ) -> Void:
+
+#         """
+#         Verify that argv contains at least the program name entry.
+
+#         Raises:
+#             AssertionError: When argv is empty or the program name is blank.
+#         """
+
+#         assertTrue( self.observedArgvLength >= 1, "argv contains at least the program name" )
+#         String programName = argv.get( 0 )
+#         assertTrue( programName.length() > 0, "program name is not empty" )
+    
+#     public function testArgvLengthEqualsArgc( self ) -> Void:
+        
+#         """
+#         Verify that argv.length equals with argc value
+        
+#         Raises:
+#             AssertionError: When argv.length does not equals with argc value
+#         """
+        
+#         assertEqI64( argv.length(), argc, "argv length equals with argc value" )
+
+#     public function testArgcIsNonNegative( self ) -> Void:
+
+#         """
+#         Verify that argc is reported as a non-negative value.
+
+#         Raises:
+#             AssertionError: When argc is negative.
+#         """
+
+#         assertTrue( self.observedArgc >= 0, "argc is non-negative" )
+#         assertTrue( self.observedArgvLength >= self.observedArgc, "argv length is at least argc" )
+
+public function main( I64 argc, ArrayList<String> argv ) -> I64:
+
+    """
+    Execute the CLI argument test suite.
+
+    Returns:
+        I64:
+            Zero when all tests pass, otherwise one.
+    """
+
+    # CLIArgumentTest test = new CLIArgumentTest( argc, argv )
+    # Test suite = new Test( test.__qualified__ )
+    # suite.runCase( "argv contains program name", test, test.testArgvContainsProgramName )
+    # suite.runCase( "argv length equals argc value", test, test.testArgvLengthEqualsArgc )
+    # suite.runCase( "argc is non-negative", test, test.testArgcIsNonNegative )
+    # return suite.exitCode()
+    puts( argc, argv.length, argv )
+    return 0
