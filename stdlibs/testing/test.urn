@@ -1,0 +1,491 @@
+package uranite.testing.test
+
+from uranite.collection.array-list import ArrayList
+from uranite.convert.convert import intToString
+from uranite.errors.error import Error
+from uranite.errors.traceback import Traceback
+from uranite.functions.builtin import indexOf, split, substring
+from uranite.io.console import putsln
+from uranite.io.file import readFileString
+from uranite.io.syscall import stringLen
+from uranite.language.callable import Callable
+from uranite.testing.errors import AssertionError
+from uranite.testing.test-case import TestCase
+from uranite.time.datetime import nowMonotonic
+
+private function formatDuration( I64 nanoseconds ) -> String:
+
+    """
+    Format a nanosecond duration using the largest whole unit that keeps the
+    displayed value readable.
+
+    Parameters:
+        nanoseconds (I64):
+            Measured duration in nanoseconds. Negative values are shown in
+            nanoseconds so clock anomalies stay visible.
+
+    Returns:
+        String:
+            Duration followed by one of ns, ms, s, m, or H.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if nanoseconds < 1000000:
+        return intToString( nanoseconds ) + "ns"
+    if nanoseconds < 1000000000:
+        return intToString( nanoseconds / 1000000 ) + "ms"
+    if nanoseconds < 60000000000:
+        return intToString( nanoseconds / 1000000000 ) + "s"
+    if nanoseconds < 3600000000000:
+        return intToString( nanoseconds / 60000000000 ) + "m"
+    return intToString( nanoseconds / 3600000000000 ) + "H"
+
+private function printIndented( String text, String indent ) -> Void:
+
+    """
+    Print every line of a multiline diagnostic with a common indent.
+
+    Parameters:
+        text (String):
+            Multiline diagnostic text.
+        indent (String):
+            Prefix written before each line.
+
+    Complexity:
+        Time: O(length of text)
+        Space: O(length of text)
+    """
+
+    ArrayList<String> lines = split( text, "\n" )
+    I64 index = 0
+    while index < lines.size():
+        putsln( indent + lines.get( index ) )
+        index = index + 1
+
+private function parseLeadingI64( String text ) -> I64:
+
+    """
+    Parse the leading decimal digits of a string.
+
+    Non-digit characters terminate the parse. A string without leading
+    digits returns zero.
+
+    Parameters:
+        text (String):
+            Text whose leading decimal digits are parsed.
+
+    Returns:
+        I64:
+            Parsed non-negative value, or zero when no digit is present.
+
+    Complexity:
+        Time: O(length of text)
+        Space: O(1)
+    """
+
+    I64 value = 0
+    I64 index = 0
+    I64 length = stringLen( text )
+    while index < length:
+        I64 digit = text.charCodeAt( index )
+        if digit < 48 or digit > 57:
+            break
+        value = value * 10 + ( digit - 48 )
+        index = index + 1
+    return value
+
+private function callerFilenameFrom( String frameLine ) -> String:
+
+    """
+    Extract the source filename from one formatted traceback frame.
+
+    Parameters:
+        frameLine (String):
+            Frame line in the form `  File "path", line N, in name`.
+
+    Returns:
+        String:
+            Extracted path, or an empty string when the line has no quoted
+            filename.
+
+    Complexity:
+        Time: O(length of frame line)
+        Space: O(length of frame line)
+    """
+
+    I64 firstQuote = indexOf( frameLine, "\"" )
+    if firstQuote < 0:
+        return ""
+    String afterQuote = substring( frameLine, firstQuote + 1, stringLen( frameLine ) )
+    I64 secondQuote = indexOf( afterQuote, "\"" )
+    if secondQuote < 0:
+        return ""
+    return substring( afterQuote, 0, secondQuote )
+
+private function callerLineNumberFrom( String frameLine ) -> I64:
+
+    """
+    Extract the one-based source line number from one formatted frame.
+
+    Parameters:
+        frameLine (String):
+            Frame line in the form `  File "path", line N, in name`.
+
+    Returns:
+        I64:
+            Extracted line number, or zero when the marker is absent.
+
+    Complexity:
+        Time: O(length of frame line)
+        Space: O(length of frame line)
+    """
+
+    I64 marker = indexOf( frameLine, ", line " )
+    if marker < 0:
+        return 0
+    String afterMarker = substring( frameLine, marker + 7, stringLen( frameLine ) )
+    return parseLeadingI64( afterMarker )
+
+private function isInternalTestingFrame( String filename ) -> Boolean:
+
+    """
+    Check whether a traceback frame belongs to this testing module.
+
+    Assertion helpers and runner methods produce frames that are less useful
+    than the test code that triggered them. Source excerpts therefore skip
+    frames located under the testing module's own directory.
+
+    Parameters:
+        filename (String):
+            Source path captured in a traceback frame.
+
+    Returns:
+        Boolean:
+            True when the path is inside `stdlibs/testing/`.
+
+    Complexity:
+        Time: O(length of filename)
+        Space: O(1)
+    """
+
+    return indexOf( filename, "stdlibs/testing/" ) >= 0
+
+private function printFailureDetails( ?Error failure ) -> Void:
+
+    """
+    Print the traceback, message, and source excerpt attached to a failed
+    test.
+
+    The error is accepted as an optional value because caught throwable
+    bindings must not be transferred into a non-optional owned parameter.
+    Frame metadata is parsed from the rendered traceback because optional
+    Traceback property access is unreliable in the current compiler. Frames
+    are printed from the raise site outward, and the deepest non-internal
+    frame is selected so the excerpt shows the test call site rather than an
+    assertion helper or runner method.
+
+    Parameters:
+        failure (?Error):
+            Assertion or runtime error reported by the runner, or None.
+
+    Complexity:
+        Time: O(length of the diagnostic and source file)
+        Space: O(length of the diagnostic and source file)
+    """
+
+    if failure == None:
+        return
+
+    String messageText = failure.getMessage()
+    String filename = failure.getFile()
+    I64 lineNumber = failure.getLine()
+    ?Traceback traceback = failure.getTraceback()
+    String tracebackText = ""
+    if traceback != None:
+        tracebackText = traceback.toString()
+
+    if tracebackText != "":
+        ArrayList<String> frameLines = split( tracebackText, "\n" )
+        I64 selectionIndex = frameLines.size() - 1
+        while selectionIndex >= 0:
+            String frameLine = frameLines.get( selectionIndex )
+            String parsedFilename = callerFilenameFrom( frameLine )
+            I64 parsedLine = callerLineNumberFrom( frameLine )
+            if parsedFilename != "" and parsedLine > 0 and isInternalTestingFrame( parsedFilename ) == False:
+                filename = parsedFilename
+                lineNumber = parsedLine
+                break
+            selectionIndex = selectionIndex - 1
+
+        putsln( "             Traceback:" )
+        I64 printIndex = frameLines.size() - 1
+        while printIndex >= 0:
+            putsln( "               " + frameLines.get( printIndex ) )
+            printIndex = printIndex - 1
+
+    putsln( "             Message: ".concat( messageText ) )
+
+    if lineNumber <= 0:
+        return
+
+    String content = ""
+    try:
+        content = readFileString( filename )
+    except Error:
+        return
+
+    ArrayList<String> lines = split( content, "\n" )
+    I64 target = lineNumber - 1
+    if target < 0 or target >= lines.size():
+        return
+
+    I64 first = target - 1
+    if first < 0:
+        first = 0
+    I64 last = target + 1
+    if last >= lines.size():
+        last = lines.size() - 1
+
+    String rendered = "at " + filename + ":" + intToString( lineNumber )
+    I64 position = first
+    while position <= last:
+        rendered = rendered + "\n"
+        if position == target:
+            rendered = rendered + "  > " + intToString( position + 1 ) + " | " + lines.get( position )
+        else:
+            rendered = rendered + "    " + intToString( position + 1 ) + " | " + lines.get( position )
+        position = position + 1
+
+    printIndented( rendered, "             " )
+
+private function invokeSetUp( TestCase fixture ) -> Void:
+
+    """
+    Invoke a fixture's virtual setUp hook.
+
+    This helper exists so exception handling in `Test.runCase` wraps a call
+    rather than a virtual dispatch expression. The current compiler returns
+    early from a function when a virtual call appears directly inside a
+    try/except block.
+
+    Parameters:
+        fixture (TestCase):
+            Fixture whose setUp hook is invoked.
+
+    Raises:
+        Error: When the fixture's setUp hook raises.
+
+    Complexity:
+        Time: O(duration of setUp)
+        Space: O(1)
+    """
+
+    fixture.setUp()
+
+private function invokeTearDown( TestCase fixture ) -> Void:
+
+    """
+    Invoke a fixture's virtual tearDown hook.
+
+    Parameters:
+        fixture (TestCase):
+            Fixture whose tearDown hook is invoked.
+
+    Raises:
+        Error: When the fixture's tearDown hook raises.
+
+    Complexity:
+        Time: O(duration of tearDown)
+        Space: O(1)
+    """
+
+    fixture.tearDown()
+
+public class Test:
+
+    """
+    Minimal test runner with GTest-like output.
+
+    A `Test` instance is both the suite and the runner. Call `run` for a
+    function, `runCase` for a fixture method, then `exitCode` to print the
+    summary and return the process status. There is no TestSuite,
+    TestEntry, TestReporter, TestResult, or TestStatus type for users to
+    learn.
+    """
+
+    public String name
+    """ Suite name shown in test output. """
+
+    public I64 passedCount
+    """ Number of tests that passed. """
+
+    public I64 failedCount
+    """ Number of tests that failed an assertion. """
+
+    public I64 errorCount
+    """ Number of tests that raised a non-assertion Error. """
+
+    public function Test( self, String name ) -> Void:
+
+        """
+        Create a test suite/runner.
+
+        Parameters:
+            name (String):
+                Suite name shown in output.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.name = name
+        self.passedCount = 0
+        self.failedCount = 0
+        self.errorCount = 0
+
+    public function run( self, String testName, Callable<Void, <>> testFunction ) -> Void:
+
+        """
+        Run one test function and record its result.
+
+        Parameters:
+            testName (String):
+                Test name shown after the suite name.
+            testFunction (Callable<Void, <>>):
+                Function or method reference taking no arguments.
+
+        Complexity:
+            Time: O(duration of testFunction)
+            Space: O(1)
+        """
+
+        putsln( "[ RUN      ] {}.{}".format( self.name, testName ) )
+        I64 start = nowMonotonic()
+        try:
+            testFunction()
+            I64 duration = nowMonotonic() - start
+            self.passedCount++
+            putsln( "[       OK ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) )
+        except AssertionError as assertionFailure:
+            I64 duration = nowMonotonic() - start
+            self.failedCount++
+            putsln( "[  FAILED  ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) )
+            printFailureDetails( assertionFailure )
+        except Error as unexpectedFailure:
+            I64 duration = nowMonotonic() - start
+            self.errorCount++
+            putsln( "[  ERROR   ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) )
+            printFailureDetails( unexpectedFailure )
+
+    public function runCase( self, String testName, TestCase fixture, Callable<Void, <>> testMethod ) -> Void:
+
+        """
+        Run one fixture test method with lifecycle handling.
+
+        The fixture's `setUp` runs before the method and `tearDown` runs in a
+        finally block afterward. An assertion failure is caught by `run` as
+        FAIL, and any other Error is caught as ERROR. A failure in `setUp`
+        or `tearDown` is recorded as ERROR.
+
+        Parameters:
+            testName (String):
+                Test name shown after the suite name.
+            fixture (TestCase):
+                Fixture instance owning the state and lifecycle hooks.
+            testMethod (Callable<Void, <>>):
+                Method reference taking no arguments.
+
+        Complexity:
+            Time: O(duration of setUp, testMethod, and tearDown)
+            Space: O(1)
+        """
+
+        Boolean setupFailed = False
+        try:
+            try:
+                invokeSetUp( fixture )
+            except Error as setupFailure:
+                setupFailed = True
+                self.errorCount++
+                putsln( "[  ERROR   ] {}.{} (setUp)".format( self.name, testName ) )
+                printFailureDetails( setupFailure )
+            if setupFailed == False:
+                self.run( testName, testMethod )
+        finally:
+            try:
+                invokeTearDown( fixture )
+            except Error as tearDownFailure:
+                self.errorCount++
+                putsln( "[  ERROR   ] {}.{} (tearDown)".format( self.name, testName ) )
+                printFailureDetails( tearDownFailure )
+
+    public function total( self ) -> I64:
+
+        """
+        Return the total number of executed tests.
+
+        Returns:
+            I64:
+                Sum of passed, failed, and errored tests.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.passedCount + self.failedCount + self.errorCount
+
+    public function allPassed( self ) -> Boolean:
+
+        """
+        Report whether every executed test passed.
+
+        Returns:
+            Boolean:
+                True when no FAIL or ERROR was recorded.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.failedCount == 0 and self.errorCount == 0
+
+    public function summary( self ) -> Void:
+
+        """
+        Print the final suite summary.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        putsln( "[==========] {} tests, {} passed, {} failed, {} errors".format( self.total(), self.passedCount, self.failedCount, self.errorCount ) )
+
+    public function exitCode( self ) -> I32:
+
+        """
+        Print the summary and return the process exit code.
+
+        Returns:
+            I32:
+                0 when all tests passed, otherwise 1.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.summary()
+        if self.allPassed():
+            return 0
+        return 1
+
+export {
+    Test
+}
