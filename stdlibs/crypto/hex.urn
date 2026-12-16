@@ -1,0 +1,75 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-14 00:00
+# @update 2026-12-14 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/crypto/hex.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Hexadecimal encoding helpers shared by the cryptographic primitives.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.crypto.hex
+
+from uranite.memory.allocator import alloc
+from uranite.os.arch.native.memory import {
+    ptrToString,
+    readByteAt,
+    writeByteAt
+}
+
+public function bytesToHex( I64 dataAddress, I64 dataLength ) -> String:
+
+    """
+    Convert raw bytes to a lowercase hexadecimal string.
+
+    Parameters:
+        dataAddress (I64):
+            Address of the byte data.
+        dataLength (I64):
+            Number of bytes.
+
+    Returns:
+        String:
+            Hex-encoded string (2 characters per byte).
+
+    Complexity:
+        Time: O(n) where n is dataLength
+        Space: O(2n)
+    """
+
+    I64 hexLength = dataLength * 2
+    I64 hexBuffer = alloc( hexLength + 1 )
+    I64 byteIndex = 0
+    while byteIndex < dataLength:
+        I64 byteValue = readByteAt( dataAddress, byteIndex )
+        if byteValue < 0:
+            byteValue = byteValue + 256
+        I64 highNibble = byteValue / 16
+        I64 lowNibble = byteValue % 16
+        I64 hexOffset = byteIndex * 2
+        if highNibble < 10:
+            writeByteAt( hexBuffer, hexOffset, 48 + highNibble )
+        else:
+            writeByteAt( hexBuffer, hexOffset, 87 + highNibble )
+        if lowNibble < 10:
+            writeByteAt( hexBuffer, hexOffset + 1, 48 + lowNibble )
+        else:
+            writeByteAt( hexBuffer, hexOffset + 1, 87 + lowNibble )
+        byteIndex = byteIndex + 1
+    writeByteAt( hexBuffer, hexLength, 0 )
+    return ptrToString( hexBuffer )
+
+export {
+    bytesToHex
+}
