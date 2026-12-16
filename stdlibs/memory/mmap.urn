@@ -1,0 +1,66 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-14 00:00
+# @update 2026-12-14 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/memory/mmap.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Portable memory-mapping constants shared by the allocator and the
+# stack-allocation paths used by tasks, fibers, processes, and threads.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.memory.mmap
+
+public const I64 PROT_NONE = 0
+""" No access protection. """
+
+public const I64 PROT_READ = 1
+""" Read access protection. """
+
+public const I64 PROT_WRITE = 2
+""" Write access protection. """
+
+public const I64 PROT_EXEC = 4
+""" Execute access protection. """
+
+public const I64 PROT_RW = 3
+""" Read and write protection (PROT_READ | PROT_WRITE). """
+
+public const I64 MAP_SHARED = 1
+""" Shared mapping. """
+
+public const I64 MAP_PRIVATE = 2
+""" Private copy-on-write mapping. """
+
+public const I64 MAP_ANONYMOUS = 32
+""" Anonymous, file-independent mapping. """
+
+public const I64 MAP_PRIVATE_ANON = 34
+""" Private anonymous mapping (MAP_PRIVATE | MAP_ANONYMOUS). """
+
+public const I64 PAGE_SIZE = 4096
+""" System page size in bytes, used for mapping and stack alignment. """
+
+export {
+    MAP_ANONYMOUS,
+    MAP_PRIVATE,
+    MAP_PRIVATE_ANON,
+    MAP_SHARED,
+    PAGE_SIZE,
+    PROT_EXEC,
+    PROT_NONE,
+    PROT_READ,
+    PROT_RW,
+    PROT_WRITE
+}
