@@ -164,22 +164,28 @@ namespace uranite::ir::mir {
 		 *         class targets), or every class implementing the interface (for interface targets).
 		 */
 		std::vector<llvm::GlobalVariable*> collectInstanceofCandidates( const semantic::TypeSharedPointer& targetType );
-
+		
 		/**
 		 * @brief Resolves or creates the runtime helper that tests whether a caught exception's
 		 *        type name matches any of the supplied candidate names (subtypes included).
 		 * @return The external function declaration, or nullptr on failure.
 		 */
 		llvm::Function* getOrCreateExceptionMatchesAny();
-
+		
 		/**
 		 * @brief Resolves or creates the runtime helper that re-raises a caught exception wrapper
 		 *        after no handler matches, preserving its original type name.
 		 * @return The external function declaration, or nullptr on failure.
 		 */
 		llvm::Function* getOrCreateUraniteRethrow();
+		// Collects every LLVM function that belongs to an overload set sharing
+		// a base name (base, base#arity, and LLVM-uniquified base#arity.N).
+		std::vector<llvm::Function*> collectOverloadCandidates( const std::string& baseName );
+		// Selects the overload whose parameter types best match the given
+		// types, returning nullptr when no candidate has the same arity.
+		llvm::Function* selectOverloadByParameterTypes( const std::string& baseName, const std::vector<llvm::Type*>& parameterTypes );
 		llvm::Function* getOrCreateUraniteReraise();
-
+		
 		llvm::Function* getOrCreateMemcpy();
 		llvm::Function* getOrCreateStrlen();
 		llvm::Function* getOrCreateStrcmp();
