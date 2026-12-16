@@ -1,0 +1,50 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-14 00:00
+# @update 2026-12-14 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/compression/endian.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Little-endian load helpers shared by the compression codecs.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.compression.endian
+
+from uranite.os.arch.native.memory import readByteAt
+
+public function load32Le( I64 sourceAddress, I64 offset ) -> I64:
+
+    """
+    Load 4 bytes as a little-endian 32-bit value.
+
+    Parameters:
+        sourceAddress (I64):
+            Base address.
+        offset (I64):
+            Byte offset.
+
+    Returns:
+        I64:
+            Unsigned 32-bit value in the low 32 bits.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 byte0 = readByteAt( sourceAddress, offset )
+    I64 byte1 = readByteAt( sourceAddress, offset + 1 )
+    I64 byte2 = readByteAt( sourceAddress, offset + 2 )
+    I64 byte3 = readByteAt( sourceAddress, offset + 3 )
+    return byte0 | ( byte1 << 8 ) | ( byte2 << 16 ) | ( byte3 << 24 )
