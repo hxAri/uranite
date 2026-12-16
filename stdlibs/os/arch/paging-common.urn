@@ -1,0 +1,285 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-14 00:00
+# @update 2026-12-14 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/arch/paging-common.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Architecture-independent paging structures and index arithmetic shared by
+# the x86-64 and AArch64 4KB-granule translation implementations. Both
+# architectures use four levels of 512-entry tables indexed by 9-bit fields
+# at bits 47:39, 38:30, 29:21, and 20:12, so the entry layout and index
+# extraction are identical.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.arch.paging-common
+
+from uranite.memory.memory import Memory
+from uranite.memory.mmap import PAGE_SIZE
+
+public const I64 PAGE_PRESENT = 1
+""" Present/valid flag (bit 0): the entry maps a page or points to a lower-level table. """
+
+public const I64 PAGE_WRITABLE = 2
+""" Read/write flag (bit 1): write access is allowed when set. """
+
+public const I64 PAGE_USER = 4
+""" User-accessible flag (bit 2): unprivileged access is allowed when set. """
+
+public const I64 PAGE_WRITE_THROUGH = 8
+""" Write-through caching flag (bit 3). """
+
+public const I64 PAGE_CACHE_DISABLE = 16
+""" Cache-disable flag (bit 4). """
+
+public const I64 PAGE_ACCESSED = 32
+""" Accessed flag (bit 5): set by hardware on first access. """
+
+public const I64 PAGE_DIRTY = 64
+""" Dirty flag (bit 6): set by hardware on write. """
+
+public const I64 PAGE_HUGE = 128
+""" Huge/block flag (bit 7): the entry maps a 2MB or 1GB page. """
+
+public const I64 PAGE_GLOBAL = 256
+""" Global flag (bit 8): the translation survives address-space switches. """
+
+public const I64 HUGE_PAGE_2MB = 2097152
+""" 2MB huge page size. """
+
+public const I64 HUGE_PAGE_1GB = 1073741824
+""" 1GB huge page size. """
+
+public class PageTableEntry:
+
+    """
+    Single 8-byte page table entry combining a 4KB-aligned physical page frame
+    address in bits 12-51 with permission and status flags in bits 0-11 and
+    bit 63. Used at all four levels of the translation hierarchy.
+    """
+
+    public I64 raw
+
+    public function PageTableEntry( self, I64 raw ) -> Void:
+
+        """
+        Construct an entry from a raw value.
+
+        Parameters:
+            raw (I64):
+                The raw entry value containing the physical address and flags.
+        """
+
+        self.raw = raw
+
+    public function isPresent( self ) -> Boolean:
+
+        """ Return whether the present/valid flag (bit 0) is set. """
+
+        return ( self.raw & 1 ) != 0
+
+    public function isWritable( self ) -> Boolean:
+
+        """ Return whether the writable flag (bit 1) is set. """
+
+        return ( self.raw & 2 ) != 0
+
+    public function isUser( self ) -> Boolean:
+
+        """ Return whether the user-accessible flag (bit 2) is set. """
+
+        return ( self.raw & 4 ) != 0
+
+    public function isHuge( self ) -> Boolean:
+
+        """ Return whether the huge/block flag (bit 7) is set. """
+
+        return ( self.raw & 128 ) != 0
+
+    public function address( self ) -> I64:
+
+        """
+        Extract the 4KB-aligned physical address by masking bits 12-51.
+
+        Returns:
+            I64:
+                The physical page frame address.
+        """
+
+        return self.raw & 4503599627366400
+
+    public function set( self, I64 physAddr, I64 flags ) -> Void:
+
+        """
+        Encode a physical address and flags into the raw entry value.
+
+        Parameters:
+            physAddr (I64):
+                The 4KB-aligned physical page frame address.
+            flags (I64):
+                The page flags to OR into the entry.
+        """
+
+        self.raw = ( physAddr & 4503599627366400 ) | flags
+
+    public function clear( self ) -> Void:
+
+        """ Clear the entry to zero, marking it not-present. """
+
+        self.raw = 0
+
+    public function flags( self ) -> I64:
+
+        """
+        Extract the low 12 flag bits from the entry.
+
+        Returns:
+            I64:
+                The flag portion of the entry.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.raw & 4095
+
+public class PageTable:
+
+    """
+    Array of 512 page table entries occupying exactly one 4KB page
+    (512 entries x 8 bytes). Used at all four levels of the translation
+    hierarchy.
+    """
+
+    protect Memory<I64> entries
+
+    public function PageTable( self ) -> Void:
+
+        """
+        Construct a table with all 512 entries initialized to zero.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        self.entries = new Memory<I64>( 512 )
+        I64 entryIndex = 0
+        while entryIndex < 512:
+            self.entries.set( entryIndex, 0 )
+            entryIndex = entryIndex + 1
+
+    public function getEntry( self, I64 index ) -> PageTableEntry:
+
+        """
+        Return the entry at the given index as a PageTableEntry.
+
+        Parameters:
+            index (I64):
+                The entry index (0-511).
+
+        Returns:
+            PageTableEntry:
+                A wrapper around the raw entry value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return new PageTableEntry( self.entries.get( index ) )
+
+    public function setEntry( self, I64 index, I64 value ) -> Void:
+
+        """
+        Write a raw entry value at the given index.
+
+        Parameters:
+            index (I64):
+                The entry index (0-511).
+            value (I64):
+                The raw entry value.
+        """
+
+        self.entries.set( index, value )
+
+    public function clearEntry( self, I64 index ) -> Void:
+
+        """
+        Clear the entry at the given index.
+
+        Parameters:
+            index (I64):
+                The entry index (0-511).
+        """
+
+        self.entries.set( index, 0 )
+
+    public function destroy( self ) -> Void:
+
+        """ Free the underlying memory allocation for this table. """
+
+        self.entries.free()
+
+public function pml4Index( I64 virtualAddr ) -> I64:
+
+    """ Extract the top-level table index (bits 39-47). """
+
+    return ( virtualAddr >> 39 ) & 511
+
+public function pdptIndex( I64 virtualAddr ) -> I64:
+
+    """ Extract the second-level table index (bits 30-38). """
+
+    return ( virtualAddr >> 30 ) & 511
+
+public function pdIndex( I64 virtualAddr ) -> I64:
+
+    """ Extract the third-level table index (bits 21-29). """
+
+    return ( virtualAddr >> 21 ) & 511
+
+public function ptIndex( I64 virtualAddr ) -> I64:
+
+    """
+    Extract the final-level table index (bits 12-20).
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return ( virtualAddr >> 12 ) & 511
+
+export {
+    HUGE_PAGE_1GB,
+    HUGE_PAGE_2MB,
+    PAGE_ACCESSED,
+    PAGE_CACHE_DISABLE,
+    PAGE_DIRTY,
+    PAGE_GLOBAL,
+    PAGE_HUGE,
+    PAGE_PRESENT,
+    PAGE_SIZE,
+    PAGE_USER,
+    PAGE_WRITABLE,
+    PAGE_WRITE_THROUGH,
+    PageTable,
+    PageTableEntry,
+    pdIndex,
+    pdptIndex,
+    pml4Index,
+    ptIndex
+}
