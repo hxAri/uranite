@@ -261,14 +261,14 @@ public function emitCopy( I64 destAddress, I64 destOffset, I64 matchOffset, I64 
     I64 remainingLength = matchLength
 
     while remainingLength >= 68:
-        writeByteAt( destAddress, destOffset + bytesWritten, ( ( 64 - 4 ) << 2 ) | SNAPPY_COPY_2 )
+        writeByteAt( destAddress, destOffset + bytesWritten, ( ( 64 - 1 ) << 2 ) | SNAPPY_COPY_2 )
         writeByteAt( destAddress, destOffset + bytesWritten + 1, matchOffset & 255 )
         writeByteAt( destAddress, destOffset + bytesWritten + 2, ( matchOffset >> 8 ) & 255 )
         bytesWritten = bytesWritten + 3
         remainingLength = remainingLength - 64
 
     if remainingLength > 64:
-        writeByteAt( destAddress, destOffset + bytesWritten, ( ( 60 - 4 ) << 2 ) | SNAPPY_COPY_2 )
+        writeByteAt( destAddress, destOffset + bytesWritten, ( ( 60 - 1 ) << 2 ) | SNAPPY_COPY_2 )
         writeByteAt( destAddress, destOffset + bytesWritten + 1, matchOffset & 255 )
         writeByteAt( destAddress, destOffset + bytesWritten + 2, ( matchOffset >> 8 ) & 255 )
         bytesWritten = bytesWritten + 3
