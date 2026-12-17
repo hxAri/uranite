@@ -531,18 +531,12 @@ public function getDistBase( I64 symbol ) -> I64:
         Space: O(1)
     """
 
-    if symbol <= 1:
+    if symbol <= 3:
         return symbol + 1
-    I64 group = ( symbol - 2 ) / 2
-    I64 offset = ( symbol - 2 ) % 2
-    I64 baseDist = 3
-
-    I64 groupIdx = 0
-    while groupIdx < group:
-        baseDist = baseDist + 2 * ( 1 << ( groupIdx + 1 ) )
-        groupIdx = groupIdx + 1
-
-    baseDist = baseDist + offset * ( 1 << ( group + 1 ) )
+    I64 extraBits = ( symbol - 2 ) / 2
+    I64 baseDist = ( 1 << ( extraBits + 1 ) ) + 1
+    if symbol % 2 == 1:
+        baseDist = baseDist + ( 1 << extraBits )
     return baseDist
 
 public function getDistExtraBits( I64 symbol ) -> I64:
@@ -563,9 +557,9 @@ public function getDistExtraBits( I64 symbol ) -> I64:
         Space: O(1)
     """
 
-    if symbol <= 1:
+    if symbol <= 3:
         return 0
-    return ( symbol - 2 ) / 2 + 1
+    return ( symbol - 2 ) / 2
 
 public function inflate( I64 inputAddress, I64 inputLength, I64 outputAddress, I64 outputCapacity ) -> I64:
 
