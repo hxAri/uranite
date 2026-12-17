@@ -69,6 +69,10 @@ namespace uranite::ir::mir {
 		// Expression lowering — returns variable holding result
 		MIRVariableIdentifier lowerExpression( const hir::HIRNodeSharedPointer& hirExpression );
 		MIRVariableIdentifier lowerBinaryOperation( hir::HIRBinaryOperation& hirBinaryOp );
+		// Short-circuiting lowering for logical and/or.
+		MIRVariableIdentifier lowerLogicalOperation( hir::HIRBinaryOperation& hirBinaryOp );
+		// Normalize any value to a proper boolean (double negation).
+		MIRVariableIdentifier normalizeBooleanValue( MIRVariableIdentifier valueVariable );
 		MIRVariableIdentifier lowerUnaryOperation( hir::HIRUnaryOperation& hirUnaryOp );
 		MIRVariableIdentifier lowerFunctionCall( hir::HIRFunctionCall& hirCall );
 		MIRVariableIdentifier lowerMethodCall( hir::HIRMethodCall& hirMethodCall );
