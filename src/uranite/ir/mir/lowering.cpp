@@ -4800,6 +4800,9 @@ namespace uranite::ir::mir {
 	}
 	
 	MIRVariableIdentifier MIRLowering::lowerBinaryOperation( hir::HIRBinaryOperation& hirBinaryOp ) {
+		if( hirBinaryOp.operatorKind == token::Type::KeywordAnd || hirBinaryOp.operatorKind == token::Type::KeywordOr ) {
+			return this->lowerLogicalOperation( hirBinaryOp );
+		}
 		MIRVariableIdentifier leftVariable = this->lowerExpression( hirBinaryOp.leftOperand );
 		MIRVariableIdentifier rightVariable = this->lowerExpression( hirBinaryOp.rightOperand );
 		if( hirBinaryOp.operatorKind == token::Type::KeywordIn ) {
@@ -5061,6 +5064,60 @@ namespace uranite::ir::mir {
 		);
 		binaryInstruction.destinationVariable = resultVariable;
 		return this->emitInstruction( binaryInstruction );
+	}
+	
+	MIRVariableIdentifier MIRLowering::normalizeBooleanValue( MIRVariableIdentifier valueVariable ) {
+		semantic::TypeSharedPointer booleanType = std::make_shared<semantic::Type>(
+			semantic::Type::Kind::Bool, semantic::qualname::classes::boolean::Name
+		);
+		MIRInstruction firstNot( MIRInstructionKind::LogicalNot );
+		firstNot.sourceOperands.push_back( valueVariable );
+		firstNot.destinationVariable = this->currentFunction->allocateVariable( "_not_value", booleanType, false );
+		MIRVariableIdentifier firstResult = this->emitInstruction( firstNot );
+		MIRInstruction secondNot( MIRInstructionKind::LogicalNot );
+		secondNot.sourceOperands.push_back( firstResult );
+		secondNot.destinationVariable = this->currentFunction->allocateVariable( "_boolean_value", booleanType, false );
+		return this->emitInstruction( secondNot );
+	}
+	
+	MIRVariableIdentifier MIRLowering::lowerLogicalOperation( hir::HIRBinaryOperation& hirBinaryOp ) {
+		bool isConjunction = hirBinaryOp.operatorKind == token::Type::KeywordAnd;
+		semantic::TypeSharedPointer booleanType = std::make_shared<semantic::Type>(
+			semantic::Type::Kind::Bool, semantic::qualname::classes::boolean::Name
+		);
+		MIRVariableIdentifier leftVariable = this->lowerExpression( hirBinaryOp.leftOperand );
+		MIRVariableIdentifier leftBoolean = this->normalizeBooleanValue( leftVariable );
+		MIRVariableIdentifier resultSlot = this->currentFunction->allocateVariable( "_logical_result", booleanType, true );
+		MIRInstruction allocateSlot( MIRInstructionKind::AllocateLocal );
+		allocateSlot.destinationVariable = resultSlot;
+		allocateSlot.operandType = booleanType;
+		this->emitInstruction( allocateSlot );
+		MIRInstruction storeLeft( MIRInstructionKind::StoreVariable );
+		storeLeft.destinationVariable = resultSlot;
+		storeLeft.sourceOperands.push_back( leftBoolean );
+		this->emitInstruction( storeLeft );
+		std::shared_ptr<MIRBasicBlock> rightBlock = this->currentFunction->createBasicBlock( "logical.right" );
+		std::shared_ptr<MIRBasicBlock> mergeBlock = this->currentFunction->createBasicBlock( "logical.merge" );
+		MIRInstruction branchInstruction( MIRInstructionKind::BranchConditional );
+		branchInstruction.sourceOperands.push_back( leftBoolean );
+		branchInstruction.trueBranchTarget = isConjunction ? rightBlock->blockIdentifier : mergeBlock->blockIdentifier;
+		branchInstruction.falseBranchTarget = isConjunction ? mergeBlock->blockIdentifier : rightBlock->blockIdentifier;
+		this->emitTerminator( branchInstruction );
+		this->switchToBlock( rightBlock );
+		MIRVariableIdentifier rightVariable = this->lowerExpression( hirBinaryOp.rightOperand );
+		MIRVariableIdentifier rightBoolean = this->normalizeBooleanValue( rightVariable );
+		MIRInstruction storeRight( MIRInstructionKind::StoreVariable );
+		storeRight.destinationVariable = resultSlot;
+		storeRight.sourceOperands.push_back( rightBoolean );
+		this->emitInstruction( storeRight );
+		MIRInstruction jumpToMerge( MIRInstructionKind::JumpUnconditional );
+		jumpToMerge.trueBranchTarget = mergeBlock->blockIdentifier;
+		this->emitTerminator( jumpToMerge );
+		this->switchToBlock( mergeBlock );
+		MIRInstruction loadResult( MIRInstructionKind::LoadVariable );
+		loadResult.sourceOperands.push_back( resultSlot );
+		loadResult.destinationVariable = this->currentFunction->allocateVariable( "_logical_value", booleanType, false );
+		return this->emitInstruction( loadResult );
 	}
 	
 	MIRVariableIdentifier MIRLowering::lowerUnaryOperation( hir::HIRUnaryOperation& hirUnaryOp ) {
