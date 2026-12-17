@@ -5154,6 +5154,13 @@ namespace uranite::ir::mir {
 							}
 						}
 					}
+					else {
+						// The owner type could not be resolved here, but a field
+						// access still lowers to an address: treat it as one so
+						// the increment result is stored back instead of dropped.
+						operandIsFieldAddress = true;
+						storageVariable = operandVariable;
+					}
 				}
 				MIRVariableIdentifier oldValue = this->currentFunction->allocateVariable( "_incold", hirUnaryOp.resolvedType, false );
 				if( operandIsFieldAddress ) {
