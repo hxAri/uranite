@@ -34,6 +34,7 @@ namespace uranite::ir::mir {
 	std::shared_ptr<MIRModuleDefinition> MIRLowering::lower( hir::HIRModule& hirModule ) {
 		this->currentModule = std::make_shared<MIRModuleDefinition>();
 		this->currentModule->moduleName = hirModule.moduleName;
+		this->collectResolvableNames( hirModule );
 		if( this->typeRegistry != nullptr ) {
 			for( const std::pair<const std::string, semantic::TypeSharedPointer>& registryEntry : this->typeRegistry->getUserTypes() ) {
 				if( registryEntry.second == nullptr || registryEntry.second->kind != semantic::Type::Kind::Class ) {
@@ -1235,6 +1236,11 @@ namespace uranite::ir::mir {
 					else if( this->currentModule->globalVariables.find( targetIdentifier.identifierName ) !=
 							 this->currentModule->globalVariables.end() ) {
 						globalTargetName = targetIdentifier.identifierName;
+					}
+					else {
+						targetVariable = this->lowerImplicitFieldAddress(
+							targetIdentifier.identifierName, assignment.targetExpression->resolvedType, assignment.sourceLocation
+						);
 					}
 				}
 				else if( assignment.targetExpression != nullptr &&
@@ -3301,6 +3307,203 @@ namespace uranite::ir::mir {
 		}
 	}
 	
+	void MIRLowering::collectFunctionNames( const std::shared_ptr<hir::HIRFunctionDefinition>& functionDefinition ) {
+		if( functionDefinition == nullptr ) {
+			return;
+		}
+		this->resolvableNames.insert( functionDefinition->functionName );
+		if( functionDefinition->mangledName.empty() == false ) {
+			this->resolvableNames.insert( functionDefinition->mangledName );
+		}
+		if( functionDefinition->ownerClassName.empty() == false ) {
+			this->resolvableNames.insert( fmt::format( "{}.{}", functionDefinition->ownerClassName, functionDefinition->functionName ) );
+		}
+		for( const std::shared_ptr<hir::HIRFunctionDefinition>& nestedFunction : functionDefinition->nestedFunctionDefinitions ) {
+			this->collectFunctionNames( nestedFunction );
+		}
+	}
+	
+	void MIRLowering::collectResolvableNames( hir::HIRModule& hirModule ) {
+		this->resolvableNames.clear();
+		for( const std::shared_ptr<hir::HIRFunctionDefinition>& functionDefinition : hirModule.functionDefinitions ) {
+			this->collectFunctionNames( functionDefinition );
+		}
+		for( const std::shared_ptr<hir::HIRClassDefinition>& classDefinition : hirModule.classDefinitions ) {
+			if( classDefinition == nullptr ) {
+				continue;
+			}
+			this->resolvableNames.insert( classDefinition->className );
+			if( classDefinition->classQualifiedName.empty() == false ) {
+				this->resolvableNames.insert( classDefinition->classQualifiedName );
+			}
+			for( const std::shared_ptr<hir::HIRFunctionDefinition>& method : classDefinition->methodDefinitions ) {
+				this->collectFunctionNames( method );
+			}
+		}
+		for( const std::shared_ptr<hir::HIRStructDefinition>& structDefinition : hirModule.structDefinitions ) {
+			if( structDefinition == nullptr ) {
+				continue;
+			}
+			this->resolvableNames.insert( structDefinition->structName );
+			if( structDefinition->structQualifiedName.empty() == false ) {
+				this->resolvableNames.insert( structDefinition->structQualifiedName );
+			}
+			for( const std::shared_ptr<hir::HIRFunctionDefinition>& method : structDefinition->methodDefinitions ) {
+				this->collectFunctionNames( method );
+			}
+		}
+		for( const std::shared_ptr<hir::HIREnumDefinition>& enumDefinition : hirModule.enumDefinitions ) {
+			if( enumDefinition == nullptr ) {
+				continue;
+			}
+			this->resolvableNames.insert( enumDefinition->enumName );
+			if( enumDefinition->enumQualifiedName.empty() == false ) {
+				this->resolvableNames.insert( enumDefinition->enumQualifiedName );
+			}
+			for( const std::shared_ptr<hir::HIRFunctionDefinition>& method : enumDefinition->methodDefinitions ) {
+				this->collectFunctionNames( method );
+			}
+		}
+		for( const std::shared_ptr<hir::HIRInterfaceDefinition>& interfaceDefinition : hirModule.interfaceDefinitions ) {
+			if( interfaceDefinition == nullptr ) {
+				continue;
+			}
+			this->resolvableNames.insert( interfaceDefinition->interfaceName );
+			if( interfaceDefinition->interfaceQualifiedName.empty() == false ) {
+				this->resolvableNames.insert( interfaceDefinition->interfaceQualifiedName );
+			}
+			for( const std::shared_ptr<hir::HIRFunctionDefinition>& method : interfaceDefinition->methodDefinitions ) {
+				this->collectFunctionNames( method );
+			}
+		}
+		for( const std::shared_ptr<hir::HIRGlobalVariableDefinition>& globalDefinition : hirModule.globalVariableDefinitions ) {
+			if( globalDefinition != nullptr ) {
+				this->resolvableNames.insert( globalDefinition->variableName );
+			}
+		}
+		for( const std::shared_ptr<hir::HIRConstantDefinition>& constantDefinition : hirModule.constantDefinitions ) {
+			if( constantDefinition != nullptr ) {
+				this->resolvableNames.insert( constantDefinition->constantName );
+			}
+		}
+		for( const std::shared_ptr<hir::HIRExternFunctionDeclaration>& externDeclaration : hirModule.externFunctionDeclarations ) {
+			if( externDeclaration == nullptr ) {
+				continue;
+			}
+			this->resolvableNames.insert( externDeclaration->functionName );
+			if( externDeclaration->linkageName.empty() == false ) {
+				this->resolvableNames.insert( externDeclaration->linkageName );
+			}
+		}
+	}
+	
+	bool MIRLowering::isResolvableIdentifierName( const std::string& identifierName ) {
+		if( identifierName.empty() ) {
+			return false;
+		}
+		if( this->resolvableNames.count( identifierName ) > 0 ) {
+			return true;
+		}
+		if( this->typeRegistry != nullptr && this->typeRegistry->lookupType( identifierName ) != nullptr ) {
+			return true;
+		}
+		if( this->currentModule != nullptr ) {
+			for( const std::shared_ptr<MIRFunctionDefinition>& functionDefinition : this->currentModule->functionDefinitions ) {
+				if( functionDefinition == nullptr ) {
+					continue;
+				}
+				if( functionDefinition->functionName == identifierName || functionDefinition->mangledFunctionName == identifierName ) {
+					return true;
+				}
+				if( functionDefinition->ownerClassQualifiedName.empty() == false &&
+					fmt::format( "{}.{}", functionDefinition->ownerClassQualifiedName, functionDefinition->functionName ) == identifierName ) {
+					return true;
+				}
+			}
+			if( this->currentModule->globalVariables.count( identifierName ) > 0 ) {
+				return true;
+			}
+			if( this->currentModule->moduleConstants.count( identifierName ) > 0 ) {
+				return true;
+			}
+			for( const MIRExternFunction& externFunction : this->currentModule->externFunctions ) {
+				if( externFunction.functionName == identifierName || externFunction.linkageName == identifierName ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+	
+	MIRVariableIdentifier MIRLowering::lowerImplicitFieldAddress( const std::string& fieldName, const semantic::TypeSharedPointer& fieldType, const lookup::SourceSharedPointer& sourceLocation ) {
+		if( this->currentClassName.empty() || this->typeRegistry == nullptr ) {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
+		std::unordered_map<std::string, MIRVariableIdentifier>::iterator selfLookup = this->variableNameMap.find( semantic::qualname::identifier::Self );
+		if( selfLookup == this->variableNameMap.end() ) {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
+		semantic::TypeSharedPointer ownerType = this->typeRegistry->lookupType( this->currentClassName );
+		if( ownerType == nullptr ) {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
+		semantic::FieldInfo* fieldInfo = nullptr;
+		if( ownerType->kind == semantic::Type::Kind::Struct ) {
+			semantic::StructType* structWalker = static_cast<semantic::StructType*>( ownerType.get() );
+			fieldInfo = structWalker->findField( fieldName );
+		}
+		else if( ownerType->kind == semantic::Type::Kind::Class ) {
+			semantic::ClassType* classWalker = static_cast<semantic::ClassType*>( ownerType.get() );
+			while( classWalker != nullptr && fieldInfo == nullptr ) {
+				fieldInfo = classWalker->findField( fieldName );
+				if( fieldInfo == nullptr && classWalker->baseClass != nullptr && classWalker->baseClass->kind == semantic::Type::Kind::Class ) {
+					classWalker = static_cast<semantic::ClassType*>( classWalker->baseClass.get() );
+				}
+				else {
+					classWalker = nullptr;
+				}
+			}
+		}
+		else {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
+		if( fieldInfo == nullptr || fieldInfo->isStatic ) {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
+		int fieldIndex = -1;
+		std::string layoutName = this->currentClassName;
+		size_t bracketPosition = layoutName.find( '<' );
+		if( bracketPosition != std::string::npos ) {
+			layoutName = layoutName.substr( 0, bracketPosition );
+		}
+		if( this->currentModule->typeLayoutTable.count( layoutName ) > 0 ) {
+			const TypeLayoutDescriptor& layout = this->currentModule->typeLayoutTable[layoutName];
+			for( size_t fieldPosition = 0; fieldPosition < layout.fieldNames.size(); fieldPosition++ ) {
+				if( layout.fieldNames[fieldPosition] == fieldName ) {
+					fieldIndex = static_cast<int>( fieldPosition );
+					break;
+				}
+			}
+		}
+		if( fieldIndex < 0 ) {
+			fieldIndex = fieldInfo->index;
+		}
+		if( fieldIndex < 0 ) {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
+		semantic::TypeSharedPointer resolvedFieldType = fieldType != nullptr ? fieldType : fieldInfo->type;
+		MIRInstruction addressInstruction( MIRInstructionKind::ComputeFieldAddress );
+		addressInstruction.sourceOperands.push_back( selfLookup->second );
+		addressInstruction.fieldAccessName = fieldName;
+		addressInstruction.fieldLayoutIndex = fieldIndex;
+		addressInstruction.operandType = resolvedFieldType;
+		addressInstruction.sourceLocation = sourceLocation;
+		addressInstruction.destinationVariable = this->currentFunction->allocateVariable(
+			fmt::format( "_implicit_field_{}", fieldName ), resolvedFieldType, false
+		);
+		return this->emitInstruction( addressInstruction );
+	}
+	
 	MIRVariableIdentifier MIRLowering::lowerExpression( const hir::HIRNodeSharedPointer& hirExpression ) {
 		if( hirExpression == nullptr ) {
 			return INVALID_VARIABLE_IDENTIFIER;
@@ -3368,6 +3571,19 @@ namespace uranite::ir::mir {
 				hir::HIRIdentifier& identifier = static_cast<hir::HIRIdentifier&>( *hirExpression );
 				std::unordered_map<std::string, MIRVariableIdentifier>::iterator variableLookup = this->variableNameMap.find( identifier.identifierName );
 				if( variableLookup == this->variableNameMap.end() ) {
+					MIRVariableIdentifier implicitFieldAddress = this->lowerImplicitFieldAddress(
+						identifier.identifierName, identifier.resolvedType, identifier.sourceLocation
+					);
+					if( implicitFieldAddress != INVALID_VARIABLE_IDENTIFIER ) {
+						MIRInstruction fieldLoad( MIRInstructionKind::LoadVariable );
+						fieldLoad.sourceOperands.push_back( implicitFieldAddress );
+						fieldLoad.operandType = identifier.resolvedType;
+						fieldLoad.sourceLocation = identifier.sourceLocation;
+						fieldLoad.destinationVariable = this->currentFunction->allocateVariable(
+							identifier.identifierName, identifier.resolvedType, false
+						);
+						return this->emitInstruction( fieldLoad );
+					}
 					std::unordered_map<std::string, MIRModuleConstant>::iterator constantLookup = this->currentModule->moduleConstants.find( identifier.identifierName );
 					if( constantLookup != this->currentModule->moduleConstants.end() ) {
 						MIRModuleConstant& moduleConstant = constantLookup->second;
@@ -3407,6 +3623,13 @@ namespace uranite::ir::mir {
 						);
 						loadInstruction.destinationVariable = resultVariable;
 						return this->emitInstruction( loadInstruction );
+					}
+					if( this->isResolvableIdentifierName( identifier.identifierName ) == false ) {
+						this->diagnosticEngine.error(
+							identifier.sourceLocation,
+							fmt::format( "undefined identifier \"{}\"", identifier.identifierName )
+						);
+						return INVALID_VARIABLE_IDENTIFIER;
 					}
 				}
 				MIRInstruction loadInstruction( MIRInstructionKind::LoadVariable );
@@ -5291,6 +5514,54 @@ namespace uranite::ir::mir {
 		return this->emitInstruction( unaryInstruction );
 	}
 	
+	std::string MIRLowering::resolveParentConstructorName( const std::string& parentClassName, size_t argumentCount ) {
+		std::string walkerName = parentClassName;
+		std::unordered_set<std::string> visitedNames;
+		while( walkerName.empty() == false && visitedNames.count( walkerName ) == 0 ) {
+			visitedNames.insert( walkerName );
+			std::string baseName = walkerName;
+			size_t bracketPosition = baseName.find( '<' );
+			if( bracketPosition != std::string::npos ) {
+				baseName = baseName.substr( 0, bracketPosition );
+			}
+			std::string shortName = baseName;
+			size_t lastDotPosition = shortName.rfind( '.' );
+			if( lastDotPosition != std::string::npos ) {
+				shortName = shortName.substr( lastDotPosition + 1 );
+			}
+			if( this->currentModule != nullptr ) {
+				for( const std::shared_ptr<MIRFunctionDefinition>& functionDefinition : this->currentModule->functionDefinitions ) {
+					if( functionDefinition == nullptr ) {
+						continue;
+					}
+					if( functionDefinition->ownerClassQualifiedName != baseName || functionDefinition->functionName != shortName ) {
+						continue;
+					}
+					if( functionDefinition->parameterVariableIdentifiers.size() == argumentCount + 1 ) {
+						return fmt::format( "{}.{}", baseName, shortName );
+					}
+				}
+			}
+			semantic::TypeSharedPointer walkerType = this->typeRegistry != nullptr
+				? this->typeRegistry->lookupType( baseName ) : nullptr;
+			if( walkerType == nullptr || walkerType->kind != semantic::Type::Kind::Class ) {
+				break;
+			}
+			semantic::ClassType* walkerClass = static_cast<semantic::ClassType*>( walkerType.get() );
+			if( walkerClass->baseClass == nullptr || walkerClass->baseClass->kind != semantic::Type::Kind::Class ) {
+				break;
+			}
+			walkerName = walkerClass->baseClass->qualified.empty() == false
+				? walkerClass->baseClass->qualified : walkerClass->baseClass->name;
+		}
+		std::string fallbackShortName = parentClassName;
+		size_t fallbackDotPosition = fallbackShortName.rfind( '.' );
+		if( fallbackDotPosition != std::string::npos ) {
+			fallbackShortName = fallbackShortName.substr( fallbackDotPosition + 1 );
+		}
+		return fmt::format( "{}.{}", parentClassName, fallbackShortName );
+	}
+	
 	MIRVariableIdentifier MIRLowering::lowerFunctionCall( hir::HIRFunctionCall& hirCall ) {
 		std::vector<MIRVariableIdentifier> argumentVariables;
 		for( const hir::HIRNodeSharedPointer& argument : hirCall.callArguments ) {
@@ -5310,12 +5581,9 @@ namespace uranite::ir::mir {
 			}
 			else if( hirCall.calleeExpression->nodeKind == hir::HIRNodeKind::ParentReference ) {
 				if( this->currentParentClassName.empty() == false ) {
-					std::string parentShortName = this->currentParentClassName;
-					size_t lastDotPos = parentShortName.rfind( '.' );
-					if( lastDotPos != std::string::npos ) {
-						parentShortName = parentShortName.substr( lastDotPos + 1 );
-					}
-					callInstruction.calledFunctionQualifiedName = fmt::format( "{}.{}", this->currentParentClassName, parentShortName );
+					callInstruction.calledFunctionQualifiedName = this->resolveParentConstructorName(
+						this->currentParentClassName, hirCall.callArguments.size()
+					);
 					std::unordered_map<std::string, MIRVariableIdentifier>::iterator selfLookup = this->variableNameMap.find( semantic::qualname::identifier::Self );
 					if( selfLookup != this->variableNameMap.end() ) {
 						argumentVariables.insert( argumentVariables.begin(), selfLookup->second );
@@ -5355,6 +5623,9 @@ namespace uranite::ir::mir {
 	
 	MIRVariableIdentifier MIRLowering::lowerMethodCall( hir::HIRMethodCall& hirMethodCall ) {
 		MIRVariableIdentifier receiverVariable = this->lowerExpression( hirMethodCall.receiverObject );
+		if( receiverVariable == INVALID_VARIABLE_IDENTIFIER ) {
+			return INVALID_VARIABLE_IDENTIFIER;
+		}
 		std::vector<MIRVariableIdentifier> argumentVariables;
 		argumentVariables.push_back( receiverVariable );
 		for( const hir::HIRNodeSharedPointer& argument : hirMethodCall.callArguments ) {
