@@ -49,6 +49,15 @@ class FrontendFixesTest : public ::testing::Test {
 			return analyzer.analyze( *program );
 		}
 		
+		bool hasDiagnosticMentioning( const std::string& fragment ) {
+			for( const uranite::diagnostic::Diagnostic& diagnostic : this->diagnostic.diagnostics() ) {
+				if( diagnostic.messages.find( fragment ) != std::string::npos ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		
 		uranite::semantic::Analyzer analyzeWithAnalyzer( uranite::ast::nodes::ProgramSharedPointer program ) {
 			this->diagnostic.setConsolPrintable( false );
 			uranite::semantic::Analyzer analyzer( this->diagnostic );
@@ -387,4 +396,151 @@ TEST_F( FrontendFixesTest, CompletionOnGenericTypeArgument ) {
 	analyzer.setCompletionPosition( completionSource );
 	analyzer.analyze( *program );
 	EXPECT_FALSE( analyzer.completions().empty() );
+}
+
+TEST_F( FrontendFixesTest, UndefinedThisReceiverReportsSemanticError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Foo:\n"
+		"    public function addBits( self, I64 value ) -> Void:\n"
+		"        return\n"
+		"    public function broken( self ) -> Void:\n"
+		"        this.addBits( 1 )\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"this\"" ) );
+}
+
+TEST_F( FrontendFixesTest, UndefinedUnknownReceiverReportsSemanticError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Foo:\n"
+		"    public function addBits( self, I64 value ) -> Void:\n"
+		"        return\n"
+		"    public function broken( self ) -> Void:\n"
+		"        unknownObj.addBits( 1 )\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"unknownObj\"" ) );
+}
+
+TEST_F( FrontendFixesTest, MisspelledSelfReceiverReportsSemanticError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Foo:\n"
+		"    public function addBits( self, I64 value ) -> Void:\n"
+		"        return\n"
+		"    public function broken( self ) -> Void:\n"
+		"        slef.addBits( 1 )\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"slef\"" ) );
+}
+
+TEST_F( FrontendFixesTest, UndefinedReceiverMemberAccessReportsSemanticError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Foo:\n"
+		"    public I64 counter\n"
+		"    public function broken( self ) -> I64:\n"
+		"        return this.counter + unknownObj.counter\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"this\"" ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"unknownObj\"" ) );
+}
+
+TEST_F( FrontendFixesTest, ValidReceiverFormsAnalyzeCleanly ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public enum Color:\n"
+		"    unit Red\n"
+		"    unit Green\n"
+		"public class Base:\n"
+		"    public function Base( self ) -> Void:\n"
+		"        return\n"
+		"    public function baseMethod( self ) -> I64:\n"
+		"        return 7\n"
+		"public class Derived extends Base:\n"
+		"    public function Derived( self ) -> Void:\n"
+		"        parent()\n"
+		"    public function getSelf( self ) -> Derived:\n"
+		"        return self\n"
+		"    public function broken( self ) -> I64:\n"
+		"        return self.getSelf().baseMethod()\n"
+		"public function main() -> Void:\n"
+		"    Derived derived = new Derived()\n"
+		"    derived.broken()\n"
+		"    Color.Green\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_TRUE( this->analyze( program ) );
+}
+
+TEST_F( FrontendFixesTest, PromotedParameterConflictingWithParentFieldReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Parent:\n"
+		"    public I64 x\n"
+		"    public function Parent( self ) -> Void:\n"
+		"        self.x = 1\n"
+		"public class Child extends Parent:\n"
+		"    public function Child( self, public I64 x ) -> Void:\n"
+		"        parent()\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "promoted parameter \"x\" conflicts" ) );
+}
+
+TEST_F( FrontendFixesTest, PromotedParameterConflictingWithDeclaredFieldReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Duplicate:\n"
+		"    public I64 x\n"
+		"    public function Duplicate( self, public I64 x ) -> Void:\n"
+		"        return\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "promoted parameter \"x\" conflicts" ) );
+}
+
+TEST_F( FrontendFixesTest, PromotedParameterInEnumMethodReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public enum Kind:\n"
+		"    unit Alpha\n"
+		"    public function Kind( self, public I64 code ) -> Void:\n"
+		"        return\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "constructor promotion is not allowed in enum method" ) );
+}
+
+TEST_F( FrontendFixesTest, StructConstructorPromotionAnalyzes ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public struct Point:\n"
+		"    public function Point( self, public I64 x, public I64 y ) -> Void:\n"
+		"        return\n"
+		"    public function total( self ) -> I64:\n"
+		"        return x + y\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_TRUE( this->analyze( program ) );
 }
