@@ -1990,6 +1990,13 @@ namespace uranite::semantic {
 				if( constructorFunction.name == declaration.name ) {
 					for( ast::nodes::FunctionParameterSharedPointer& propertyParameter : constructorFunction.parameters ) {
 						if( propertyParameter->isProperty && propertyParameter->type ) {
+							if( this->promotedFieldConflicts( classType, propertyParameter->name ) ) {
+								this->diagnostic.error(
+									propertyParameter->source,
+									fmt::format( "promoted parameter \"{}\" conflicts with an existing field", propertyParameter->name )
+								);
+								continue;
+							}
 							TypeSharedPointer propertyType = this->resolveType( propertyParameter->type );
 							FieldInfo propertyFieldInformation;
 							propertyFieldInformation.name = propertyParameter->name;
@@ -1999,6 +2006,8 @@ namespace uranite::semantic {
 							classType->fields.push_back( propertyFieldInformation );
 							SymbolSharedPointer propertySymbol = std::make_shared<Symbol>( propertyParameter->name, Symbol::Kind::Field, propertyParameter->source, propertyFieldInformation.type );
 							propertySymbol->access = propertyParameter->propertyAccess;
+							// A promoted constructor parameter always initializes its field.
+							propertySymbol->isInitialized = true;
 							this->currentScope->define( propertyParameter->name, propertySymbol );
 						}
 					}
@@ -2334,6 +2343,24 @@ namespace uranite::semantic {
 		this->currentGenericParameterNames = savedCurrentGenericParams;
 	}
 	
+	bool Analyzer::promotedFieldConflicts( const ClassTypeSharedPointer& classType, const std::string& fieldName ) {
+		if( classType == nullptr ) {
+			return false;
+		}
+		if( classType->findField( fieldName ) != nullptr ) {
+			return true;
+		}
+		TypeSharedPointer ancestor = classType->baseClass;
+		while( ancestor != nullptr && ancestor->kind == Type::Kind::Class ) {
+			ClassTypeSharedPointer ancestorClass = std::static_pointer_cast<ClassType>( ancestor );
+			if( ancestorClass->findField( fieldName ) != nullptr ) {
+				return true;
+			}
+			ancestor = ancestorClass->baseClass;
+		}
+		return false;
+	}
+	
 	void Analyzer::analyzeDeclaration( ast::nodes::DeclarationSharedPointer& declaration ) {
 		if( declaration == nullptr ) {
 			return;
@@ -2479,6 +2506,14 @@ namespace uranite::semantic {
 				std::string abstractEnumMethodErrorMessage = fmt::format( "enum method \"{}\" cannot be abstract", enumFunctionDeclaration.name );
 				this->diagnostic.error( enumFunctionDeclaration.source, abstractEnumMethodErrorMessage );
 				continue;
+			}
+			for( ast::nodes::FunctionParameterSharedPointer& enumParameter : enumFunctionDeclaration.parameters ) {
+				if( enumParameter->isProperty ) {
+					this->diagnostic.error(
+						enumParameter->source,
+						fmt::format( "constructor promotion is not allowed in enum method \"{}\"", enumFunctionDeclaration.name )
+					);
+				}
 			}
 			std::vector<TypeSharedPointer> enumMethodParameterTypes;
 			std::vector<std::string> enumMethodParameterNames;
@@ -4962,6 +4997,49 @@ namespace uranite::semantic {
 			fieldInformation.isStatic = fieldDeclaration->isStatic;
 			fieldInformation.index = currentFieldIndex++;
 			structType->fields.push_back( fieldInformation );
+			SymbolSharedPointer fieldSymbol = std::make_shared<Symbol>( fieldDeclaration->name, Symbol::Kind::Field, fieldDeclaration->source, fieldInformation.type );
+			fieldSymbol->access = fieldDeclaration->access;
+			fieldSymbol->isInitialized = true;
+			this->currentScope->define( fieldDeclaration->name, fieldSymbol );
+		}
+		for( ast::nodes::DeclarationSharedPointer& methodDeclaration : declaration.methods ) {
+			if ( methodDeclaration->kind != ast::Node::Kind::FunctionDeclaration ) {
+				continue;
+			}
+			ast::nodes::FunctionDeclaration& constructorFunction = static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration );
+			if( constructorFunction.name != declaration.name ) {
+				continue;
+			}
+			for( ast::nodes::FunctionParameterSharedPointer& propertyParameter : constructorFunction.parameters ) {
+				if( propertyParameter->isProperty == false || propertyParameter->type == nullptr ) {
+					continue;
+				}
+				bool fieldConflict = false;
+				for( const FieldInfo& existingField : structType->fields ) {
+					if( existingField.name == propertyParameter->name ) {
+						fieldConflict = true;
+						break;
+					}
+				}
+				if( fieldConflict ) {
+					this->diagnostic.error(
+						propertyParameter->source,
+						fmt::format( "promoted parameter \"{}\" conflicts with an existing field", propertyParameter->name )
+					);
+					continue;
+				}
+				TypeSharedPointer propertyType = this->resolveType( propertyParameter->type );
+				FieldInfo propertyFieldInformation;
+				propertyFieldInformation.name = propertyParameter->name;
+				propertyFieldInformation.type = propertyType ? propertyType : this->typeRegistry.getError();
+				propertyFieldInformation.access = propertyParameter->propertyAccess;
+				propertyFieldInformation.index = currentFieldIndex++;
+				structType->fields.push_back( propertyFieldInformation );
+				SymbolSharedPointer propertySymbol = std::make_shared<Symbol>( propertyParameter->name, Symbol::Kind::Field, propertyParameter->source, propertyFieldInformation.type );
+				propertySymbol->access = propertyParameter->propertyAccess;
+				propertySymbol->isInitialized = true;
+				this->currentScope->define( propertyParameter->name, propertySymbol );
+			}
 		}
 		for( ast::nodes::DeclarationSharedPointer& methodDeclaration : declaration.methods ) {
 			if( methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration ) {
