@@ -24,6 +24,7 @@
 #include <memory>
 #include <stack>
 #include <string>
+#include <unordered_set>
 
 #include "uranite/diagnostic/diagnostic.hpp"
 #include "uranite/ir/hir.hpp"
@@ -68,6 +69,20 @@ namespace uranite::ir::mir {
 		
 		// Expression lowering — returns variable holding result
 		MIRVariableIdentifier lowerExpression( const hir::HIRNodeSharedPointer& hirExpression );
+		// Returns true when a bare identifier names a type, function, global
+		// or module constant that can be resolved without a local binding.
+		bool isResolvableIdentifierName( const std::string& identifierName );
+		// Resolves a bare identifier that names an instance field of the
+		// current class to its address (self.field), or INVALID when it
+		// does not name a field.
+		MIRVariableIdentifier lowerImplicitFieldAddress( const std::string& fieldName, const semantic::TypeSharedPointer& fieldType, const lookup::SourceSharedPointer& sourceLocation );
+		// Registers every top-level name of the HIR module so identifiers that
+		// reference not-yet-lowered declarations are still recognized.
+		void collectResolvableNames( hir::HIRModule& hirModule );
+		// Registers a function (and its nested functions) by name and owner.
+		void collectFunctionNames( const std::shared_ptr<hir::HIRFunctionDefinition>& functionDefinition );
+		// Names declared anywhere in the HIR module.
+		std::unordered_set<std::string> resolvableNames;
 		MIRVariableIdentifier lowerBinaryOperation( hir::HIRBinaryOperation& hirBinaryOp );
 		// Short-circuiting lowering for logical and/or.
 		MIRVariableIdentifier lowerLogicalOperation( hir::HIRBinaryOperation& hirBinaryOp );
@@ -75,6 +90,9 @@ namespace uranite::ir::mir {
 		MIRVariableIdentifier normalizeBooleanValue( MIRVariableIdentifier valueVariable );
 		MIRVariableIdentifier lowerUnaryOperation( hir::HIRUnaryOperation& hirUnaryOp );
 		MIRVariableIdentifier lowerFunctionCall( hir::HIRFunctionCall& hirCall );
+		// Walks the ancestor chain to find the nearest class declaring a
+		// constructor of the given arity for a parent(...) call.
+		std::string resolveParentConstructorName( const std::string& parentClassName, size_t argumentCount );
 		MIRVariableIdentifier lowerMethodCall( hir::HIRMethodCall& hirMethodCall );
 		MIRVariableIdentifier lowerFieldAccess( hir::HIRFieldAccess& hirFieldAccess );
 		MIRVariableIdentifier lowerIndexAccess( hir::HIRIndexAccess& hirIndexAccess );
