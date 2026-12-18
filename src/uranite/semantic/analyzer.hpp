@@ -411,6 +411,13 @@ namespace uranite::semantic {
 			 */
 			void pushScope( Scope::Kind kind );
 			
+			/*
+			 * Returns true when a promoted constructor parameter would
+			 * duplicate a field of the class, a trait-provided field, or an
+			 * inherited field from any ancestor class.
+			 */
+			bool promotedFieldConflicts( const ClassTypeSharedPointer& classType, const std::string& fieldName );
+			
 			/**
 			 * @brief Performs the first pass registration of type declarations.
 			 * @param declaration The declaration shared pointer.
