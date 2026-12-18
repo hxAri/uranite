@@ -1411,6 +1411,10 @@ namespace uranite::compiler {
 			}
 			ir::mir::MIRLowering mirLoweringPass( this->diagnostic, &semanticAnalyzer.types() );
 			std::shared_ptr<ir::mir::MIRModuleDefinition> mirModule = mirLoweringPass.lower( *hirModule );
+			if( this->diagnostic.hasErrors() ) {
+				fmt::print( stderr, "compilation failed during MIR lowering.\n" );
+				return 1;
+			}
 			if( this->options.verbose ) {
 				size_t totalBlocks = 0;
 				for( const std::shared_ptr<ir::mir::MIRFunctionDefinition>& mirFunction : mirModule->functionDefinitions ) {
