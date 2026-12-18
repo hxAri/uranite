@@ -419,6 +419,12 @@ namespace uranite::semantic {
 			bool promotedFieldConflicts( const ClassTypeSharedPointer& classType, const std::string& fieldName );
 			
 			/**
+			 * @brief Reports an error for every promoted parameter declared outside a constructor.
+			 * @param declaration The function declaration whose parameters are validated.
+			 */
+			void validateConstructorPromotion( ast::nodes::FunctionDeclaration& declaration );
+			
+			/**
 			 * @brief Performs the first pass registration of type declarations.
 			 * @param declaration The declaration shared pointer.
 			 */
