@@ -544,3 +544,33 @@ TEST_F( FrontendFixesTest, StructConstructorPromotionAnalyzes ) {
 	ASSERT_NE( program, nullptr );
 	EXPECT_TRUE( this->analyze( program ) );
 }
+
+TEST_F( FrontendFixesTest, PromotedParameterInRegularMethodReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Regular:\n"
+		"    public function Regular( self ) -> Void:\n"
+		"        return\n"
+		"    public function update( self, public I64 value ) -> Void:\n"
+		"        return\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "constructor promotion is not allowed in method \"update\"" ) );
+}
+
+TEST_F( FrontendFixesTest, PromotedParameterInRegularStructMethodReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public struct Pair:\n"
+		"    public function Pair( self ) -> Void:\n"
+		"        return\n"
+		"    public function update( self, public I64 value ) -> Void:\n"
+		"        return\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "constructor promotion is not allowed in method \"update\"" ) );
+}
