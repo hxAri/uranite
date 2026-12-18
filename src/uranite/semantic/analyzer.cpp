@@ -2138,6 +2138,12 @@ namespace uranite::semantic {
 					this->diagnostic.error( methodDeclaration->source, methodVisibilityErrorMessage );
 				}
 			}
+			if( methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration ) {
+				ast::nodes::FunctionDeclaration& promotionMethod = static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration );
+				if( promotionMethod.name != declaration.name ) {
+					this->validateConstructorPromotion( promotionMethod );
+				}
+			}
 			std::vector<std::pair<std::string, TypeSharedPointer>> savedClassGenericsForStatic;
 			if( methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration &&
 				static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration ).isStatic ) {
@@ -2359,6 +2365,19 @@ namespace uranite::semantic {
 			ancestor = ancestorClass->baseClass;
 		}
 		return false;
+	}
+	
+	void Analyzer::validateConstructorPromotion( ast::nodes::FunctionDeclaration& declaration ) {
+		for( ast::nodes::FunctionParameterSharedPointer& parameter : declaration.parameters ) {
+			if( parameter->isProperty == false ) {
+				continue;
+			}
+			std::string promotionErrorMessage = fmt::format(
+				"constructor promotion is not allowed in method \"{}\"; promotion is only allowed in constructor parameters",
+				declaration.name
+			);
+			this->diagnostic.error( parameter->source, promotionErrorMessage );
+		}
 	}
 	
 	void Analyzer::analyzeDeclaration( ast::nodes::DeclarationSharedPointer& declaration ) {
@@ -3225,6 +3244,9 @@ namespace uranite::semantic {
 	}
 	
 	void Analyzer::analyzeFunctionDeclaration( ast::nodes::FunctionDeclaration& declaration ) {
+		if( this->currentScope->classType == nullptr ) {
+			this->validateConstructorPromotion( declaration );
+		}
 		this->validateReservedMetadataName( declaration.name, declaration.source );
 		std::unordered_set<std::string> savedCurrentGenericParams = this->currentGenericParameterNames;
 		for( ast::nodes::GenericParameterSharedPointer& gp : declaration.genericParameters ) {
@@ -3601,6 +3623,9 @@ namespace uranite::semantic {
 		this->pushScope( Scope::Kind::Class );
 		this->currentScope->classType = targetType;
 		for( ast::nodes::DeclarationSharedPointer& methodDeclaration : declaration.methods ) {
+			if( methodDeclaration != nullptr && methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration ) {
+				this->validateConstructorPromotion( static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration ) );
+			}
 			this->analyzeDeclaration( methodDeclaration );
 		}
 		this->popScope();
@@ -3779,6 +3804,9 @@ namespace uranite::semantic {
 		this->pushScope( Scope::Kind::Class );
 		this->currentScope->classType = interfaceType;
 		for( ast::nodes::DeclarationSharedPointer& methodDeclaration : declaration.methods ) {
+			if( methodDeclaration != nullptr && methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration ) {
+				this->validateConstructorPromotion( static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration ) );
+			}
 			this->analyzeDeclaration( methodDeclaration );
 			if( isAlreadyPreRegistered == false && methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration ) {
 				ast::nodes::FunctionDeclaration& functionDeclaration = static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration );
@@ -5062,6 +5090,12 @@ namespace uranite::semantic {
 							break;
 						}
 					}
+				}
+			}
+			if( methodDeclaration->kind == ast::Node::Kind::FunctionDeclaration ) {
+				ast::nodes::FunctionDeclaration& promotionMethod = static_cast<ast::nodes::FunctionDeclaration&>( *methodDeclaration );
+				if( promotionMethod.name != declaration.name ) {
+					this->validateConstructorPromotion( promotionMethod );
 				}
 			}
 			this->analyzeDeclaration( methodDeclaration );
