@@ -2,7 +2,7 @@
 # 
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/n-body.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -30,163 +30,471 @@ from uranite.language.double import Double
 from uranite.language.int import Int
 from uranite.math.math import sqrt
 from uranite.memory.memory import Memory
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqF64,
+    assertEqI64,
+    assertTrue
+}
 
 public function advance(
-        Int n, 
-        Memory<Double> x, 
-        Memory<Double> y, 
-        Memory<Double> z, 
-        Memory<Double> vx, 
-        Memory<Double> vy, 
-        Memory<Double> vz, 
+        Int bodyCount, 
+        Memory<Double> positionX, 
+        Memory<Double> positionY, 
+        Memory<Double> positionZ, 
+        Memory<Double> velocityX, 
+        Memory<Double> velocityY, 
+        Memory<Double> velocityZ, 
         Memory<Double> mass, 
-        Double dt
+        Double timeStep
     ) -> Void:
-    for Int i = 0; i < n; i++:
-        for Int j = i + 1; j < n; j++:
-            Double dx = x.get( i ) - x.get( j )
-            Double dy = y.get( i ) - y.get( j )
-            Double dz = z.get( i ) - z.get( j )
-            Double dSquared = dx * dx + dy * dy + dz * dz
-            Double distance = sqrt( dSquared )
-            Double mag = dt / ( dSquared * distance )
-            Double massI = mass.get( i )
-            Double massJ = mass.get( j )
-            vx.set( i, vx.get( i ) - dx * massJ * mag )
-            vy.set( i, vy.get( i ) - dy * massJ * mag )
-            vz.set( i, vz.get( i ) - dz * massJ * mag )
-            vx.set( j, vx.get( j ) + dx * massI * mag )
-            vy.set( j, vy.get( j ) + dy * massI * mag )
-            vz.set( j, vz.get( j ) + dz * massI * mag )
-    for Int i = 0; i < n; i++:
-        x.set( i, x.get( i ) + dt * vx.get( i ) )
-        y.set( i, y.get( i ) + dt * vy.get( i ) )
-        z.set( i, z.get( i ) + dt * vz.get( i ) )
+    
+    """
+    Advance all bodies by one simulation step using pairwise gravitational interaction.
+    
+    Parameters:
+        bodyCount:
+            Number of bodies stored in each structure-of-arrays buffer.
+        positionX:
+            X-axis positions for each body.
+        positionY:
+            Y-axis positions for each body.
+        positionZ:
+            Z-axis positions for each body.
+        velocityX:
+            X-axis velocities for each body.
+        velocityY:
+            Y-axis velocities for each body.
+        velocityZ:
+            Z-axis velocities for each body.
+        mass:
+            Mass value for each body.
+        timeStep:
+            Simulation time delta applied to each update.
+    
+    Complexity:
+        Time: O(bodyCount * bodyCount)
+        Space: O(1)
+    """
+    
+    for Int firstBodyIndex = 0; firstBodyIndex < bodyCount; firstBodyIndex++:
+        for Int secondBodyIndex = firstBodyIndex + 1; secondBodyIndex < bodyCount; secondBodyIndex++:
+            Double deltaX = positionX.get( firstBodyIndex ) - positionX.get( secondBodyIndex )
+            Double deltaY = positionY.get( firstBodyIndex ) - positionY.get( secondBodyIndex )
+            Double deltaZ = positionZ.get( firstBodyIndex ) - positionZ.get( secondBodyIndex )
+            Double distanceSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ
+            Double distance = sqrt( distanceSquared )
+            Double magnitude = timeStep / ( distanceSquared * distance )
+            Double firstBodyMass = mass.get( firstBodyIndex )
+            Double secondBodyMass = mass.get( secondBodyIndex )
+            velocityX.set( firstBodyIndex, velocityX.get( firstBodyIndex ) - deltaX * secondBodyMass * magnitude )
+            velocityY.set( firstBodyIndex, velocityY.get( firstBodyIndex ) - deltaY * secondBodyMass * magnitude )
+            velocityZ.set( firstBodyIndex, velocityZ.get( firstBodyIndex ) - deltaZ * secondBodyMass * magnitude )
+            velocityX.set( secondBodyIndex, velocityX.get( secondBodyIndex ) + deltaX * firstBodyMass * magnitude )
+            velocityY.set( secondBodyIndex, velocityY.get( secondBodyIndex ) + deltaY * firstBodyMass * magnitude )
+            velocityZ.set( secondBodyIndex, velocityZ.get( secondBodyIndex ) + deltaZ * firstBodyMass * magnitude )
+    for Int bodyIndex = 0; bodyIndex < bodyCount; bodyIndex++:
+        positionX.set( bodyIndex, positionX.get( bodyIndex ) + timeStep * velocityX.get( bodyIndex ) )
+        positionY.set( bodyIndex, positionY.get( bodyIndex ) + timeStep * velocityY.get( bodyIndex ) )
+        positionZ.set( bodyIndex, positionZ.get( bodyIndex ) + timeStep * velocityZ.get( bodyIndex ) )
 
-function offsetMomentum( Int n, Memory<Double> vx, Memory<Double> vy, Memory<Double> vz, Memory<Double> mass ) -> Void:
-    Double px = 0.0
-    Double py = 0.0
-    Double pz = 0.0
-    for Int i = 0; i < n; i++:
-        px = px + vx.get( i ) * mass.get( i )
-        py = py + vy.get( i ) * mass.get( i )
-        pz = pz + vz.get( i ) * mass.get( i )
+function offsetMomentum( Int bodyCount, Memory<Double> velocityX, Memory<Double> velocityY, Memory<Double> velocityZ, Memory<Double> mass ) -> Void:
+    
+    """
+    Offset the first body's velocity so total system momentum is zero.
+    
+    Parameters:
+        bodyCount:
+            Number of bodies stored in each structure-of-arrays buffer.
+        velocityX:
+            X-axis velocities for each body.
+        velocityY:
+            Y-axis velocities for each body.
+        velocityZ:
+            Z-axis velocities for each body.
+        mass:
+            Mass value for each body.
+    
+    Complexity:
+        Time: O(bodyCount)
+        Space: O(1)
+    """
+    
+    Double momentumX = 0.0
+    Double momentumY = 0.0
+    Double momentumZ = 0.0
+    for Int bodyIndex = 0; bodyIndex < bodyCount; bodyIndex++:
+        momentumX = momentumX + velocityX.get( bodyIndex ) * mass.get( bodyIndex )
+        momentumY = momentumY + velocityY.get( bodyIndex ) * mass.get( bodyIndex )
+        momentumZ = momentumZ + velocityZ.get( bodyIndex ) * mass.get( bodyIndex )
     Double solarMass = mass.get( 0 )
-    vx.set( 0, -px / solarMass )
-    vy.set( 0, -py / solarMass )
-    vz.set( 0, -pz / solarMass )
+    velocityX.set( 0, -momentumX / solarMass )
+    velocityY.set( 0, -momentumY / solarMass )
+    velocityZ.set( 0, -momentumZ / solarMass )
 
-function calculateSystemEnergy( Int n, Memory<Double> x, Memory<Double> y, Memory<Double> z, Memory<Double> vx, Memory<Double> vy, Memory<Double> vz, Memory<Double> mass ) -> Double:
-    Double energy = 0.0
-    for Int i = 0; i < n; i++:
-        Double vxi = vx.get( i )
-        Double vyi = vy.get( i )
-        Double vzi = vz.get( i )
-        Double massI = mass.get( i )
-        energy = energy + 0.5 * massI * ( vxi * vxi + vyi * vyi + vzi * vzi )
-        for Int j = i + 1; j < n; j++:
-            Double dx = x.get( i ) - x.get( j )
-            Double dy = y.get( i ) - y.get( j )
-            Double dz = z.get( i ) - z.get( j )
-            Double distance = sqrt( dx * dx + dy * dy + dz * dz )
-            Double massJ = mass.get( j )
-            energy = energy - ( massI * massJ ) / distance
-    return energy
+function calculateSystemEnergy( Int bodyCount, Memory<Double> positionX, Memory<Double> positionY, Memory<Double> positionZ, Memory<Double> velocityX, Memory<Double> velocityY, Memory<Double> velocityZ, Memory<Double> mass ) -> Double:
+    
+    """
+    Calculate total kinetic and potential energy for the body system.
+    
+    Parameters:
+        bodyCount:
+            Number of bodies stored in each structure-of-arrays buffer.
+        positionX:
+            X-axis positions for each body.
+        positionY:
+            Y-axis positions for each body.
+        positionZ:
+            Z-axis positions for each body.
+        velocityX:
+            X-axis velocities for each body.
+        velocityY:
+            Y-axis velocities for each body.
+        velocityZ:
+            Z-axis velocities for each body.
+        mass:
+            Mass value for each body.
+    
+    Returns:
+        Double:
+            Total system energy.
+    
+    Complexity:
+        Time: O(bodyCount * bodyCount)
+        Space: O(1)
+    """
+    
+    Double totalEnergy = 0.0
+    for Int firstBodyIndex = 0; firstBodyIndex < bodyCount; firstBodyIndex++:
+        Double bodyVelocityX = velocityX.get( firstBodyIndex )
+        Double bodyVelocityY = velocityY.get( firstBodyIndex )
+        Double bodyVelocityZ = velocityZ.get( firstBodyIndex )
+        Double bodyMass = mass.get( firstBodyIndex )
+        totalEnergy = totalEnergy + 0.5 * bodyMass * ( bodyVelocityX * bodyVelocityX + bodyVelocityY * bodyVelocityY + bodyVelocityZ * bodyVelocityZ )
+        for Int secondBodyIndex = firstBodyIndex + 1; secondBodyIndex < bodyCount; secondBodyIndex++:
+            Double deltaX = positionX.get( firstBodyIndex ) - positionX.get( secondBodyIndex )
+            Double deltaY = positionY.get( firstBodyIndex ) - positionY.get( secondBodyIndex )
+            Double deltaZ = positionZ.get( firstBodyIndex ) - positionZ.get( secondBodyIndex )
+            Double distance = sqrt( deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ )
+            Double otherBodyMass = mass.get( secondBodyIndex )
+            totalEnergy = totalEnergy - ( bodyMass * otherBodyMass ) / distance
+    return totalEnergy
 
-function initializeBodies( Memory<Double> x, Memory<Double> y, Memory<Double> z, Memory<Double> vx, Memory<Double> vy, Memory<Double> vz, Memory<Double> mass ) -> Void:
-    x.set( 0, 0.0 )
-    y.set( 0, 0.0 )
-    z.set( 0, 0.0 )
-    vx.set( 0, 0.0 )
-    vy.set( 0, 0.0 )
-    vz.set( 0, 0.0 )
+function initializeBodies( Memory<Double> positionX, Memory<Double> positionY, Memory<Double> positionZ, Memory<Double> velocityX, Memory<Double> velocityY, Memory<Double> velocityZ, Memory<Double> mass ) -> Void:
+    
+    """
+    Initialize the solar-system body fixture used by the benchmark.
+    
+    Parameters:
+        positionX:
+            X-axis positions for each body.
+        positionY:
+            Y-axis positions for each body.
+        positionZ:
+            Z-axis positions for each body.
+        velocityX:
+            X-axis velocities for each body.
+        velocityY:
+            Y-axis velocities for each body.
+        velocityZ:
+            Z-axis velocities for each body.
+        mass:
+            Mass value for each body.
+    
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+    
+    positionX.set( 0, 0.0 )
+    positionY.set( 0, 0.0 )
+    positionZ.set( 0, 0.0 )
+    velocityX.set( 0, 0.0 )
+    velocityY.set( 0, 0.0 )
+    velocityZ.set( 0, 0.0 )
     mass.set( 0, 1.0 )
-    x.set( 1, 4.84143144246472090e+00 )
-    y.set( 1, -1.16032004402742839e+00 )
-    z.set( 1, -1.03622044471123109e-01 )
-    vx.set( 1, 1.66007664274403694e-03 * 365.24 )
-    vy.set( 1, 7.69901118419740425e-03 * 365.24 )
-    vz.set( 1, -6.90460016972063023e-05 * 365.24 )
+    positionX.set( 1, 4.84143144246472090e+00 )
+    positionY.set( 1, -1.16032004402742839e+00 )
+    positionZ.set( 1, -1.03622044471123109e-01 )
+    velocityX.set( 1, 1.66007664274403694e-03 * 365.24 )
+    velocityY.set( 1, 7.69901118419740425e-03 * 365.24 )
+    velocityZ.set( 1, -6.90460016972063023e-05 * 365.24 )
     mass.set( 1, 9.54791938424326609e-04 )
-    x.set( 2, 8.34336671824457987e+00 )
-    y.set( 2, 4.12479856412430479e+00 )
-    z.set( 2, -4.03523417114321381e-01 )
-    vx.set( 2, -2.76742510726862411e-03 * 365.24 )
-    vy.set( 2, 4.99852801234917238e-03 * 365.24 )
-    vz.set( 2, 2.30417297573763929e-05 * 365.24 )
+    positionX.set( 2, 8.34336671824457987e+00 )
+    positionY.set( 2, 4.12479856412430479e+00 )
+    positionZ.set( 2, -4.03523417114321381e-01 )
+    velocityX.set( 2, -2.76742510726862411e-03 * 365.24 )
+    velocityY.set( 2, 4.99852801234917238e-03 * 365.24 )
+    velocityZ.set( 2, 2.30417297573763929e-05 * 365.24 )
     mass.set( 2, 2.85885980666130812e-04 )
-    x.set( 3, 1.28943695621391310e+01 )
-    y.set( 3, -1.51111514016986312e+01 )
-    z.set( 3, -2.23307578892655734e-01 )
-    vx.set( 3, 2.96460137564761618e-03 * 365.24 )
-    vy.set( 3, 2.37847173959480950e-03 * 365.24 )
-    vz.set( 3, -2.96589568540237556e-05 * 365.24 )
+    positionX.set( 3, 1.28943695621391310e+01 )
+    positionY.set( 3, -1.51111514016986312e+01 )
+    positionZ.set( 3, -2.23307578892655734e-01 )
+    velocityX.set( 3, 2.96460137564761618e-03 * 365.24 )
+    velocityY.set( 3, 2.37847173959480950e-03 * 365.24 )
+    velocityZ.set( 3, -2.96589568540237556e-05 * 365.24 )
     mass.set( 3, 4.36624404335156298e-05 )
-    x.set( 4, 1.53796971148509165e+01 )
-    y.set( 4, -2.59193146099879641e+01 )
-    z.set( 4, 1.79258772950371181e-01 )
-    vx.set( 4, 2.68067772490389322e-03 * 365.24 )
-    vy.set( 4, 1.62824170038242295e-03 * 365.24 )
-    vz.set( 4, -9.51592254519715870e-05 * 365.24 )
+    positionX.set( 4, 1.53796971148509165e+01 )
+    positionY.set( 4, -2.59193146099879641e+01 )
+    positionZ.set( 4, 1.79258772950371181e-01 )
+    velocityX.set( 4, 2.68067772490389322e-03 * 365.24 )
+    velocityY.set( 4, 1.62824170038242295e-03 * 365.24 )
+    velocityZ.set( 4, -9.51592254519715870e-05 * 365.24 )
     mass.set( 4, 5.15138902046611451e-05 )
 
-function runOrbitalSimulation( Int iterations, Int n, Memory<Double> x, Memory<Double> y, Memory<Double> z, Memory<Double> vx, Memory<Double> vy, Memory<Double> vz, Memory<Double> mass, Double dt ) -> Void:
-    for Int i = 0; i < iterations; i++:
-        advance( n, x, y, z, vx, vy, vz, mass, dt )
+function runOrbitalSimulation( Int iterations, Int bodyCount, Memory<Double> positionX, Memory<Double> positionY, Memory<Double> positionZ, Memory<Double> velocityX, Memory<Double> velocityY, Memory<Double> velocityZ, Memory<Double> mass, Double timeStep ) -> Void:
+    
+    """
+    Run the N-body simulation for the requested number of iterations.
+    
+    Parameters:
+        iterations:
+            Number of simulation steps to execute.
+        bodyCount:
+            Number of bodies stored in each structure-of-arrays buffer.
+        positionX:
+            X-axis positions for each body.
+        positionY:
+            Y-axis positions for each body.
+        positionZ:
+            Z-axis positions for each body.
+        velocityX:
+            X-axis velocities for each body.
+        velocityY:
+            Y-axis velocities for each body.
+        velocityZ:
+            Z-axis velocities for each body.
+        mass:
+            Mass value for each body.
+        timeStep:
+            Simulation time delta applied to each update.
+    
+    Complexity:
+        Time: O(iterations * bodyCount * bodyCount)
+        Space: O(1)
+    """
+    
+    for Int iterationIndex = 0; iterationIndex < iterations; iterationIndex++:
+        advance( bodyCount, positionX, positionY, positionZ, velocityX, velocityY, velocityZ, mass, timeStep )
+
+public class NBodyBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the N-body benchmark.
+    
+    The harness preserves the original simulation workload and prints the original output style
+    while asserting deterministic energy and position values.
+    """
+    
+    public Int bodyCount
+    """ Number of bodies in the solar-system fixture """
+    
+    public Int iterations
+    """ Number of simulation iterations executed by the benchmark """
+    
+    public Double timeStep
+    """ Simulation time delta used for each advance call """
+    
+    public Memory<Double> positionX
+    """ X-axis positions for each body """
+    
+    public Memory<Double> positionY
+    """ Y-axis positions for each body """
+    
+    public Memory<Double> positionZ
+    """ Z-axis positions for each body """
+    
+    public Memory<Double> velocityX
+    """ X-axis velocities for each body """
+    
+    public Memory<Double> velocityY
+    """ Y-axis velocities for each body """
+    
+    public Memory<Double> velocityZ
+    """ Z-axis velocities for each body """
+    
+    public Memory<Double> mass
+    """ Mass value for each body """
+    
+    public HashSet<Memory<Double>> ownedBuffers
+    """ Owned memory buffers that must be freed during tearDown """
+    
+    public Double initialEnergy
+    """ Total system energy measured before the simulation phase """
+    
+    public Double finalEnergy
+    """ Total system energy measured after the simulation phase """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function NBodyBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the N-body benchmark test case with initialized fixture state.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.bodyCount = 5
+        self.iterations = 1000000
+        self.timeStep = 0.01
+        self.positionX = new Memory<Double>( 5 )
+        self.positionY = new Memory<Double>( 5 )
+        self.positionZ = new Memory<Double>( 5 )
+        self.velocityX = new Memory<Double>( 5 )
+        self.velocityY = new Memory<Double>( 5 )
+        self.velocityZ = new Memory<Double>( 5 )
+        self.mass = new Memory<Double>( 5 )
+        self.ownedBuffers = new HashSet<>()
+        self.initialEnergy = 0.0
+        self.finalEnergy = 0.0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Allocate and reset benchmark buffers before the benchmark case runs.
+        
+        Complexity:
+            Time: O(bodyCount)
+            Space: O(bodyCount)
+        """
+        
+        self.setUpCount++
+        self.bodyCount = 5
+        self.iterations = 1000000
+        self.timeStep = 0.01
+        self.positionX = new Memory<Double>( self.bodyCount )
+        self.positionY = new Memory<Double>( self.bodyCount )
+        self.positionZ = new Memory<Double>( self.bodyCount )
+        self.velocityX = new Memory<Double>( self.bodyCount )
+        self.velocityY = new Memory<Double>( self.bodyCount )
+        self.velocityZ = new Memory<Double>( self.bodyCount )
+        self.mass = new Memory<Double>( self.bodyCount )
+        self.ownedBuffers = new HashSet<>()
+        self.ownedBuffers.add( self.positionX )
+        self.ownedBuffers.add( self.positionY )
+        self.ownedBuffers.add( self.positionZ )
+        self.ownedBuffers.add( self.velocityX )
+        self.ownedBuffers.add( self.velocityY )
+        self.ownedBuffers.add( self.velocityZ )
+        self.ownedBuffers.add( self.mass )
+        self.initialEnergy = 0.0
+        self.finalEnergy = 0.0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Release owned benchmark buffers after the benchmark case runs.
+        
+        Complexity:
+            Time: O(bodyCount)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+        for Memory<Double> ownedBuffer in self.ownedBuffers:
+            ownedBuffer.free()
+        delete self.ownedBuffers
+    
+    public function runSimulationPhases( self ) -> Void:
+        
+        """
+        Execute initialization, simulation, and energy evaluation phases.
+        
+        Raises:
+            AssertionError: When deterministic energy or position checks fail.
+        
+        Complexity:
+            Time: O(iterations * bodyCount * bodyCount)
+            Space: O(1)
+        """
+        
+        puts( "             Starting Advanced N-Body Benchmark ({} iterations, SoA)".format( self.iterations ) )
+        I64 startTotal = clock()
+        I64 startInit = clock()
+        initializeBodies( self.positionX, self.positionY, self.positionZ, self.velocityX, self.velocityY, self.velocityZ, self.mass )
+        I64 endInit = clock()
+        Double elapsedInit = ( endInit - startInit ) / 1000000.0
+        puts( "             [0] Initialization elapsed: ", elapsedInit, " seconds" )
+        I64 startMomentum = clock()
+        offsetMomentum( self.bodyCount, self.velocityX, self.velocityY, self.velocityZ, self.mass )
+        I64 endMomentum = clock()
+        Double elapsedMomentum = ( endMomentum - startMomentum ) / 1000000.0
+        puts( "             [1] Momentum Offset elapsed: ", elapsedMomentum, " seconds" )
+        I64 startEnergyIn = clock()
+        self.initialEnergy = calculateSystemEnergy( self.bodyCount, self.positionX, self.positionY, self.positionZ, self.velocityX, self.velocityY, self.velocityZ, self.mass )
+        I64 endEnergyIn = clock()
+        Double elapsedEnergyIn = ( endEnergyIn - startEnergyIn ) / 1000000.0
+        puts( "             [2] Initial Energy Eval elapsed: ", elapsedEnergyIn, " seconds" )
+        puts( "             System Initial Energy: ", self.initialEnergy )
+        I64 startSim = clock()
+        runOrbitalSimulation( self.iterations, self.bodyCount, self.positionX, self.positionY, self.positionZ, self.velocityX, self.velocityY, self.velocityZ, self.mass, self.timeStep )
+        I64 endSim = clock()
+        Double elapsedSim = ( endSim - startSim ) / 1000000.0
+        puts( "             [3] Orbital Simulation elapsed: ", elapsedSim, " seconds" )
+        I64 startEnergyOut = clock()
+        self.finalEnergy = calculateSystemEnergy( self.bodyCount, self.positionX, self.positionY, self.positionZ, self.velocityX, self.velocityY, self.velocityZ, self.mass )
+        I64 endEnergyOut = clock()
+        Double elapsedEnergyOut = ( endEnergyOut - startEnergyOut ) / 1000000.0
+        puts( "             [4] Final Energy Eval elapsed: ", elapsedEnergyOut, " seconds" )
+        puts( "             System Final Energy: ", self.finalEnergy )
+        I64 endTotal = clock()
+        Double elapsedTotal = ( endTotal - startTotal ) / 1000000.0
+        puts( "             Final pos of body 1: ", self.positionX.get( 1 ), ", ", self.positionY.get( 1 ), ", ", self.positionZ.get( 1 ) )
+        puts( "             Total Elapsed time: ", elapsedTotal, " seconds" )
+        puts( "             Advanced N-Body test PASSED" )
+        assertEqF64( 0.00442815, self.initialEnergy, 0.0000005, "Initial N-body energy matches the reference output" )
+        assertEqF64( 0.00442817, self.finalEnergy, 0.0000005, "Final N-body energy matches the reference output" )
+        assertEqF64( 5218.14, self.positionX.get( 1 ), 0.5, "Final body 1 X position matches the reference output" )
+        assertEqF64( 27572.5, self.positionY.get( 1 ), 0.5, "Final body 1 Y position matches the reference output" )
+        assertEqF64( -231.083, self.positionZ.get( 1 ), 0.05, "Final body 1 Z position matches the reference output" )
+        assertTrue( elapsedTotal >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the N-body benchmark phases in the original order.
+        
+        Raises:
+            AssertionError: When any benchmark phase assertion fails.
+        
+        Complexity:
+            Time: O(iterations * bodyCount * bodyCount)
+            Space: O(1)
+        """
+        
+        self.runSimulationPhases()
 
 public function main() -> I32:
-    Int n = 5
-    Int iterations = 1000000
-    puts( "Starting Advanced N-Body Benchmark ({} iterations, SoA)".format( iterations ) )
-    HashSet<Memory<Double>> sets = new HashSet<>()
-    Memory<Double> x = new Memory<Double>( n )
-    sets.add( x )
-    Memory<Double> y = new Memory<Double>( n )
-    sets.add( y )
-    Memory<Double> z = new Memory<Double>( n )
-    sets.add( z )
-    Memory<Double> vx = new Memory<Double>( n )
-    sets.add( vx )
-    Memory<Double> vy = new Memory<Double>( n )
-    sets.add( vy )
-    Memory<Double> vz = new Memory<Double>( n )
-    sets.add( vz )
-    Memory<Double> mass = new Memory<Double>( n )
-    sets.add( mass )
-    I64 startTotal = clock()
-    I64 startInit = clock()
-    initializeBodies( x, y, z, vx, vy, vz, mass )
-    I64 endInit = clock()
-    Double elapsedInit = ( endInit - startInit ) / 1000000.0
-    puts( "- Initialization elapsed: ", elapsedInit, " seconds" )
-    I64 startMomentum = clock()
-    offsetMomentum( n, vx, vy, vz, mass )
-    I64 endMomentum = clock()
-    Double elapsedMomentum = ( endMomentum - startMomentum ) / 1000000.0
-    puts( "- Momentum Offset elapsed: ", elapsedMomentum, " seconds" )
-    I64 startEnergyIn = clock()
-    Double initialEnergy = calculateSystemEnergy( n, x, y, z, vx, vy, vz, mass )
-    I64 endEnergyIn = clock()
-    Double elapsedEnergyIn = ( endEnergyIn - startEnergyIn ) / 1000000.0
-    puts( "- Initial Energy Eval elapsed: ", elapsedEnergyIn, " seconds" )
-    puts( "System Initial Energy: ", initialEnergy )
-    I64 startSim = clock()
-    runOrbitalSimulation( iterations, n, x, y, z, vx, vy, vz, mass, 0.01 )
-    I64 endSim = clock()
-    Double elapsedSim = ( endSim - startSim ) / 1000000.0
-    puts( "- Orbital Simulation elapsed: ", elapsedSim, " seconds" )
-    I64 startEnergyOut = clock()
-    Double finalEnergy = calculateSystemEnergy( n, x, y, z, vx, vy, vz, mass )
-    I64 endEnergyOut = clock()
-    Double elapsedEnergyOut = ( endEnergyOut - startEnergyOut ) / 1000000.0
-    puts( "- Final Energy Eval elapsed: ", elapsedEnergyOut, " seconds" )
-    puts( "System Final Energy: ", finalEnergy )
-    I64 endTotal = clock()
-    Double elapsedTotal = ( endTotal - startTotal ) / 1000000.0
-    puts( "Final pos of body 1: ", x.get( 1 ), ", ", y.get( 1 ), ", ", z.get( 1 ) )
-    puts( "Total Elapsed time: ", elapsedTotal, " seconds" )
-    puts( "Advanced N-Body test PASSED" )
-    for Memory<Double> item in sets:
-        item.free()
-    delete sets
-    return 0
+    
+    """
+    Execute the N-body benchmark test harness.
+    
+    Returns:
+        I32:
+            Zero when the benchmark assertions pass, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match expectations.
+    
+    Complexity:
+        Time: O(iterations * bodyCount * bodyCount)
+        Space: O(bodyCount)
+    """
+    
+    NBodyBenchmarkTest benchmarkFixture = new NBodyBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "n-body benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the n-body benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the n-body benchmark" )
+    return benchmarkSuite.exitCode()
