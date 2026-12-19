@@ -1735,6 +1735,9 @@ namespace uranite::ir::hir {
 				if( objectType == nullptr ) {
 					objectType = this->inferExpressionType( memberAccess.object );
 				}
+				if( objectType != nullptr && objectType->kind == semantic::Type::Kind::Optional ) {
+					objectType = std::static_pointer_cast<semantic::OptionalType>( objectType )->inner;
+				}
 				if( objectType != nullptr ) {
 					semantic::MethodInfo* methodInfo = nullptr;
 					bool hasField = false;
