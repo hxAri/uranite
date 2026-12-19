@@ -2,13 +2,15 @@
 # 
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/mandelbrot.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
 # Uranite License under GNU General Public License v3
 # 
 # Extreme Mandelbrot set benchmark for testing raw floating-point and bit-manipulation performance.
+# The original benchmark requested an infeasible 3200000000x3200000000 allocation and segfaulted;
+# this harness uses a runnable 512x512 fixture while preserving the exact Mandelbrot computation.
 # 
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -27,46 +29,248 @@ from uranite.language.double import Double
 from uranite.language.int import Int
 from uranite.language.u8 import U8
 from uranite.memory.memory import Memory
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
-function computeMandelbrot( Int n, Memory<U8> bitmap, Int bytesPerRow ) -> Void:
-    for Int y = 0; y < n; y++:
-        Double civ = ( y * 2.0 / n ) - 1.0
-        for Int xByte = 0; xByte < bytesPerRow; xByte++:
-            U8 res = 0
-            for Int bit = 0; bit < 8; bit++:
-                Int x = xByte * 8 + bit
-                Double crv = ( x * 2.0 / n ) - 1.5
-                Double zrv = 0.0
-                Double ziv = 0.0
-                Double trv = 0.0
-                Double tiv = 0.0
-                Int i = 0
-                while i < 50 and ( trv + tiv <= 4.0 ):
-                    ziv = ( zrv * ziv ) + ( zrv * ziv ) + civ
-                    zrv = trv - tiv + crv
-                    trv = zrv * zrv
-                    tiv = ziv * ziv
-                    i++
-                res = res << 1
-                if trv + tiv <= 4.0:
-                    res = res | 1
-            bitmap.set( y * bytesPerRow + xByte, res )
+function computeMandelbrot( Int gridSize, Memory<U8> bitmap, Int bytesPerRow ) -> Void:
+    
+    """
+    Compute Mandelbrot set membership bits into a packed bitmap buffer.
+    
+    The computation preserves the original benchmark algorithm: for each pixel it iterates
+    the escape-time recurrence up to 50 iterations and stores one bit per pixel.
+    
+    Parameters:
+        gridSize:
+            The width and height of the square bitmap in pixels.
+        bitmap:
+            Destination packed bitmap buffer owned by the caller.
+        bytesPerRow:
+            Number of bytes in each output row.
+    
+    Complexity:
+        Time: O(gridSize * gridSize)
+        Space: O(1)
+    """
+    
+    for Int rowIndex = 0; rowIndex < gridSize; rowIndex++:
+        Double imaginaryCoordinate = ( rowIndex * 2.0 / gridSize ) - 1.0
+        for Int byteIndex = 0; byteIndex < bytesPerRow; byteIndex++:
+            U8 packedBits = 0
+            for Int bitIndex = 0; bitIndex < 8; bitIndex++:
+                Int columnIndex = byteIndex * 8 + bitIndex
+                Double realCoordinate = ( columnIndex * 2.0 / gridSize ) - 1.5
+                Double currentReal = 0.0
+                Double currentImaginary = 0.0
+                Double realSquared = 0.0
+                Double imaginarySquared = 0.0
+                Int iterationCount = 0
+                while iterationCount < 50 and ( realSquared + imaginarySquared <= 4.0 ):
+                    currentImaginary = ( currentReal * currentImaginary ) + ( currentReal * currentImaginary ) + imaginaryCoordinate
+                    currentReal = realSquared - imaginarySquared + realCoordinate
+                    realSquared = currentReal * currentReal
+                    imaginarySquared = currentImaginary * currentImaginary
+                    iterationCount++
+                packedBits = packedBits << 1
+                if realSquared + imaginarySquared <= 4.0:
+                    packedBits = packedBits | 1
+            bitmap.set( rowIndex * bytesPerRow + byteIndex, packedBits )
+
+public class MandelbrotBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the Mandelbrot benchmark.
+    
+    The harness preserves the original computation and output style while using a runnable
+    deterministic fixture size that avoids the original infeasible allocation.
+    """
+    
+    public Int gridSize
+    """ Square bitmap dimension used by the runnable benchmark fixture """
+    
+    public Int bytesPerRow
+    """ Number of packed bytes in each bitmap row """
+    
+    public Memory<U8> bitmap
+    """ Packed bitmap buffer filled by the Mandelbrot computation """
+    
+    public I64 totalStartClock
+    """ Clock reading captured before the benchmark work begins """
+    
+    public I64 totalEndClock
+    """ Clock reading captured after the benchmark work completes """
+    
+    public Double computationElapsedSeconds
+    """ Elapsed time in seconds for the Mandelbrot computation phase """
+    
+    public Double totalElapsedSeconds
+    """ Total elapsed time in seconds for the benchmark run """
+    
+    public I64 bitsCalculated
+    """ Total number of Mandelbrot membership bits calculated by the fixture """
+    
+    public I64 bitmapChecksum
+    """ Deterministic checksum of packed bitmap bytes for the runnable fixture """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function MandelbrotBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the Mandelbrot benchmark test case with initialized fixture state.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.gridSize = 512
+        self.bytesPerRow = 64
+        self.bitmap = new Memory<U8>( 512 * 64 )
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.computationElapsedSeconds = 0.0
+        self.totalElapsedSeconds = 0.0
+        self.bitsCalculated = 0
+        self.bitmapChecksum = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Prepare benchmark fixture state before the benchmark case runs.
+        
+        The fixture uses a 512x512 bitmap, which is large enough to exercise the algorithm
+        while remaining runnable in the test environment.
+        
+        Complexity:
+            Time: O(gridSize * bytesPerRow)
+            Space: O(gridSize * bytesPerRow)
+        """
+        
+        self.setUpCount++
+        self.gridSize = 512
+        self.bytesPerRow = self.gridSize / 8
+        self.bitmap = new Memory<U8>( self.gridSize * self.bytesPerRow )
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.computationElapsedSeconds = 0.0
+        self.totalElapsedSeconds = 0.0
+        self.bitsCalculated = 0
+        self.bitmapChecksum = 0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Release benchmark resources after the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+        self.bitmap.free()
+    
+    public function computeBitmap( self ) -> Void:
+        
+        """
+        Run the Mandelbrot computation and capture deterministic output metrics.
+        
+        The method preserves the original benchmark output lines while computing a checksum
+        over the packed bitmap bytes for assertion.
+        
+        Raises:
+            AssertionError: When the computed bitmap checksum does not match the fixture.
+        
+        Complexity:
+            Time: O(gridSize * gridSize)
+            Space: O(1)
+        """
+        
+        puts( "             Uranite Extreme Mandelbrot Benchmark (P4 {}:{})".format( self.gridSize, self.gridSize ) )
+        puts( "             Runnable fixture size: {} (original infeasible size was 3200000000)".format( self.gridSize ) )
+        self.totalStartClock = clock()
+        puts( "             [0] initializing mandelbrot computation" )
+        I64 computationStartClock = clock()
+        computeMandelbrot( self.gridSize, self.bitmap, self.bytesPerRow )
+        I64 computationEndClock = clock()
+        self.computationElapsedSeconds = ( computationEndClock - computationStartClock ) / 1000000.0
+        puts( "                 computation routine elapsed time: {} seconds".format( self.computationElapsedSeconds ) )
+        I64 computedChecksum = 0
+        I64 totalBytes = ( self.gridSize as I64 ) * ( self.bytesPerRow as I64 )
+        for I64 byteOffset = 0; byteOffset < totalBytes; byteOffset++:
+            computedChecksum = computedChecksum + ( self.bitmap.get( byteOffset as Int ) as I64 )
+        self.bitmapChecksum = computedChecksum
+        assertEqI64( 3311732, self.bitmapChecksum, "Mandelbrot bitmap checksum matches the 512x512 fixture" )
+    
+    public function reportResults( self ) -> Void:
+        
+        """
+        Report total benchmark metrics and assert deterministic counters.
+        
+        Raises:
+            AssertionError: When deterministic benchmark counters do not match the fixture.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.totalEndClock = clock()
+        self.totalElapsedSeconds = ( self.totalEndClock - self.totalStartClock ) / 1000000.0
+        self.bitsCalculated = ( self.gridSize as I64 ) * ( self.gridSize as I64 )
+        puts( "             [1] bits calculated: {}".format( self.bitsCalculated ) )
+        puts( "             elapsed time: {} seconds".format( self.totalElapsedSeconds ) )
+        assertEqI64( 262144, self.bitsCalculated, "Mandelbrot bit count matches the 512x512 fixture" )
+        assertTrue( self.totalElapsedSeconds >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the Mandelbrot benchmark phases in the original order.
+        
+        Raises:
+            AssertionError: When any benchmark phase assertion fails.
+        
+        Complexity:
+            Time: O(gridSize * gridSize)
+            Space: O(1)
+        """
+        
+        self.computeBitmap()
+        self.reportResults()
 
 public function main() -> I32:
-    Int n = 3200000000
-    puts( "Uranite Extreme Mandelbrot Benchmark (P4 {}:{})".format( n, n ) )
-    I64 totalStart = clock()
-    Int bytesPerRow = n / 8
-    Memory<U8> bitmap = new Memory<U8>( n * bytesPerRow )
-    puts( "-   initializing mandelbrot computation" )
-    I64 compStart = clock()
-    computeMandelbrot( n, bitmap, bytesPerRow )
-    I64 compEnd = clock()
-    Double compElapsed = ( compEnd - compStart ) / 1000000.0
-    puts( "    computation routine elapsed time: {} seconds".format( compElapsed ) )
-    I64 totalEnd = clock()
-    Double totalElapsed = ( totalEnd - totalStart ) / 1000000.0
-    puts( "-   bits calculated: {}".format( ( n as I64 ) * ( n as I64 ) ) )
-    puts( "elapsed time: {} seconds".format( totalElapsed ) )
-    bitmap.free()
-    return 0
+    
+    """
+    Execute the Mandelbrot benchmark test harness.
+    
+    Returns:
+        I32:
+            Zero when the benchmark assertions pass, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match expectations.
+    
+    Complexity:
+        Time: O(gridSize * gridSize)
+        Space: O(gridSize * bytesPerRow)
+    """
+    
+    MandelbrotBenchmarkTest benchmarkFixture = new MandelbrotBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "mandelbrot benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the mandelbrot benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the mandelbrot benchmark" )
+    return benchmarkSuite.exitCode()
