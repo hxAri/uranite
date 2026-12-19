@@ -96,6 +96,38 @@ TEST_F( HIRLoweringTest, LowersClassWithMethodsAndFields ) {
     EXPECT_GE( hirModule->classDefinitions[0]->methodDefinitions.size(), 1 );
 }
 
+TEST_F( HIRLoweringTest, LowersPropertyAccessThroughOptionalAsMethodCall ) {
+    std::shared_ptr<uranite::ir::hir::HIRModule> hirModule = this->lowerSource(
+        "class Node:\n"
+        "    public ?Node child\n"
+        "    public function Node( self, ?Node child=None ) -> Void:\n"
+        "        self.child = child\n"
+        "    public property count( self ) -> I64:\n"
+        "        if self.child is not None:\n"
+        "            return self.child.count\n"
+        "        return 1\n"
+    );
+    ASSERT_NE( hirModule, nullptr );
+    ASSERT_EQ( hirModule->classDefinitions.size(), 1 );
+    std::shared_ptr<uranite::ir::hir::HIRFunctionDefinition> countMethod = nullptr;
+    for( const std::shared_ptr<uranite::ir::hir::HIRFunctionDefinition>& method : hirModule->classDefinitions[0]->methodDefinitions ) {
+        if( method->functionName == "count" ) {
+            countMethod = method;
+        }
+    }
+    ASSERT_NE( countMethod, nullptr );
+    ASSERT_NE( countMethod->functionBody, nullptr );
+    ASSERT_GE( countMethod->functionBody->blockStatements.size(), 1 );
+    ASSERT_EQ( countMethod->functionBody->blockStatements[0]->nodeKind, uranite::ir::hir::HIRNodeKind::If );
+    uranite::ir::hir::HIRIf& ifNode = static_cast<uranite::ir::hir::HIRIf&>( *countMethod->functionBody->blockStatements[0] );
+    ASSERT_NE( ifNode.thenBranch, nullptr );
+    ASSERT_GE( ifNode.thenBranch->blockStatements.size(), 1 );
+    ASSERT_EQ( ifNode.thenBranch->blockStatements[0]->nodeKind, uranite::ir::hir::HIRNodeKind::Return );
+    uranite::ir::hir::HIRReturn& returnNode = static_cast<uranite::ir::hir::HIRReturn&>( *ifNode.thenBranch->blockStatements[0] );
+    ASSERT_NE( returnNode.returnValueExpression, nullptr );
+    EXPECT_EQ( returnNode.returnValueExpression->nodeKind, uranite::ir::hir::HIRNodeKind::MethodCall );
+}
+
 TEST_F( HIRLoweringTest, LowersDeferStatement ) {
     std::shared_ptr<uranite::ir::hir::HIRModule> hirModule = this->lowerSource(
         "function cleanup() -> Void:\n"
