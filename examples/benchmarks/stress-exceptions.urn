@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/stress-exceptions.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -17,98 +17,363 @@
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
 # any later version.
-# 
+#
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
-# 
+#
 
 package uranite.examples.benchmarks.stress-exceptions
 
-from uranite.convert.convert import intToString
 from uranite.errors.error import Error
 from uranite.functions.externs import clock
-from uranite.io.console import putsln
+from uranite.io.console import puts
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
 public class TestError extends Error:
     
-    public function TestError( self, String message, I64 code, ?Error cause ) -> Void:
-        parent( message, code, cause )
+    """ Error raised by the deep call-stack stress phases when recursion reaches zero """
 
 public class NestedError extends Error:
     
-    public function NestedError( self, String message, I64 code, ?Error cause ) -> Void:
-        parent( message, code, cause )
+    """ Error raised by the nested exception stress phase when recursion reaches zero """
 
 function throwAtDepth( I64 depth ) -> I64:
+    
+    """
+    Recursively descend to the requested depth and raise TestError at zero.
+    
+    Parameters:
+        depth (I64):
+            Number of recursive calls to make before raising.
+    
+    Returns:
+        I64:
+            Never returns normally; every path ends by raising TestError.
+    
+    Raises:
+        TestError:
+            Always raised once depth reaches zero or below.
+    
+    Complexity:
+        Time: O(depth)
+        Space: O(depth)
+    """
+    
     if depth <= 0:
         raise new TestError( "depth reached zero", 0, None )
     return throwAtDepth( depth - 1 )
 
 function throwNestedAtDepth( I64 depth ) -> I64:
+    
+    """
+    Recursively descend to the requested depth and raise NestedError at zero.
+    
+    Parameters:
+        depth (I64):
+            Number of recursive calls to make before raising.
+    
+    Returns:
+        I64:
+            Never returns normally; every path ends by raising NestedError.
+    
+    Raises:
+        NestedError:
+            Always raised once depth reaches zero or below.
+    
+    Complexity:
+        Time: O(depth)
+        Space: O(depth)
+    """
+    
     if depth <= 0:
         raise new NestedError( "nested depth reached zero", 1, None )
     return throwNestedAtDepth( depth - 1 )
 
 function runDeepCallStacks() -> I64:
+    
+    """
+    Catch a TestError raised from a fifty-frame call stack five thousand times.
+    
+    Returns:
+        I64:
+            Number of caught TestError instances.
+    
+    Complexity:
+        Time: O(250000)
+        Space: O(50)
+    """
+    
     I64 caught = 0
-    I64 i = 0
-    while i < 5000:
+    I64 iterationIndex = 0
+    while iterationIndex < 5000:
         try:
             I64 result = throwAtDepth( 50 )
-        except TestError as e:
+        except TestError as caughtError:
             caught = caught + 1
-        i = i + 1
+        iterationIndex = iterationIndex + 1
     return caught
 
 function runNestedExceptions() -> I64:
+    
+    """
+    Drive nested try-catch blocks around a twenty-five-frame NestedError two thousand times.
+    
+    Returns:
+        I64:
+            Number of caught exceptions across both handler levels.
+    
+    Complexity:
+        Time: O(50000)
+        Space: O(25)
+    """
+    
     I64 caught = 0
-    I64 i = 0
-    while i < 2000:
+    I64 iterationIndex = 0
+    while iterationIndex < 2000:
         try:
             try:
                 I64 result = throwNestedAtDepth( 25 )
-            except TestError as te:
+            except TestError as caughtTestError:
                 caught = caught + 1
-        except NestedError as ne:
+        except NestedError as caughtNestedError:
             caught = caught + 1
-        i = i + 1
+        iterationIndex = iterationIndex + 1
     return caught
 
 function runVariableDepth() -> I64:
+    
+    """
+    Catch TestError raised from depths derived from five thousand iteration indices.
+    
+    Returns:
+        I64:
+            Number of caught TestError instances.
+    
+    Complexity:
+        Time: O(75000)
+        Space: O(31)
+    """
+    
     I64 caught = 0
-    I64 i = 1
-    while i <= 5000:
-        I64 currentDepth = ( i % 30 ) + 1
+    I64 iterationIndex = 1
+    while iterationIndex <= 5000:
+        I64 currentDepth = ( iterationIndex % 30 ) + 1
         try:
             I64 result = throwAtDepth( currentDepth )
-        except TestError as e:
+        except TestError as caughtError:
             caught = caught + 1
-        i = i + 1
+        iterationIndex = iterationIndex + 1
     return caught
 
+public class StressExceptionsBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the advanced exception-handling stress benchmark.
+    
+    The fixture records caught counts and elapsed time for each unwinding phase and asserts
+    the deterministic results produced by the original exception workloads.
+    """
+    
+    public I64 deepCaught
+    """ Number of TestError instances caught by the deep call-stack phase """
+    
+    public I64 nestedCaught
+    """ Number of exceptions caught by the nested exception phase """
+    
+    public I64 variableDepthCaught
+    """ Number of TestError instances caught by the variable-depth phase """
+    
+    public I64 totalStartClock
+    """ Clock reading captured before the first benchmark phase starts """
+    
+    public I64 totalEndClock
+    """ Clock reading captured after the last benchmark phase completes """
+    
+    public Double totalElapsedSeconds
+    """ Total elapsed time in seconds across all three benchmark phases """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function StressExceptionsBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the exceptions stress fixture with zeroed counters and elapsed-time fields.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.deepCaught = 0
+        self.nestedCaught = 0
+        self.variableDepthCaught = 0
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.totalElapsedSeconds = 0.0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Reset caught counts and elapsed-time fields before the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.setUpCount++
+        self.deepCaught = 0
+        self.nestedCaught = 0
+        self.variableDepthCaught = 0
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.totalElapsedSeconds = 0.0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Record the teardown after the benchmark case runs.
+        
+        The stress phases allocate no fixture-owned buffers, so only the lifecycle counter changes.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+    
+    public function testDeepCallStacks( self ) -> Void:
+        
+        """
+        Run the deep call-stack stress phase and print its caught count and elapsed time.
+        
+        Raises:
+            AssertionError: When the deep caught count differs from the reference result.
+        
+        Complexity:
+            Time: O(250000)
+            Space: O(50)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.deepCaught = runDeepCallStacks()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [0] Deep Call Stacks caught: {} in {} seconds".format( self.deepCaught, elapsedSeconds ) )
+        assertEqI64( 5000, self.deepCaught, "Deep call stacks caught count matches the reference workload" )
+    
+    public function testNestedExceptions( self ) -> Void:
+        
+        """
+        Run the nested exception stress phase and print its caught count and elapsed time.
+        
+        Raises:
+            AssertionError: When the nested caught count differs from the reference result.
+        
+        Complexity:
+            Time: O(50000)
+            Space: O(25)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.nestedCaught = runNestedExceptions()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [1] Nested Exceptions caught: {} in {} seconds".format( self.nestedCaught, elapsedSeconds ) )
+        assertEqI64( 2000, self.nestedCaught, "Nested exceptions caught count matches the reference workload" )
+    
+    public function testVariableDepth( self ) -> Void:
+        
+        """
+        Run the variable-depth stress phase and print its caught count and elapsed time.
+        
+        Raises:
+            AssertionError: When the variable-depth caught count differs from the reference result.
+        
+        Complexity:
+            Time: O(75000)
+            Space: O(31)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.variableDepthCaught = runVariableDepth()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [2] Variable Depth caught: {} in {} seconds".format( self.variableDepthCaught, elapsedSeconds ) )
+        assertEqI64( 5000, self.variableDepthCaught, "Variable depth caught count matches the reference workload" )
+    
+    public function reportTotalElapsed( self ) -> Void:
+        
+        """
+        Report total benchmark elapsed time after all exception stress phases complete.
+        
+        Raises:
+            AssertionError: When the measured total elapsed time is negative.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.totalEndClock = clock()
+        self.totalElapsedSeconds = ( self.totalEndClock - self.totalStartClock ) / 1000000.0
+        puts( "             Total Elapsed time: {} seconds".format( self.totalElapsedSeconds ) )
+        puts( "             Advanced stress exceptions test PASSED" )
+        assertTrue( self.totalElapsedSeconds >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the exception stress phases in the original benchmark order.
+        
+        Raises:
+            AssertionError: When any stress phase produces an unexpected deterministic caught count.
+        
+        Complexity:
+            Time: O(375000)
+            Space: O(50)
+        """
+        
+        puts( "             Starting Advanced Exceptions Stress Benchmark..." )
+        self.totalStartClock = clock()
+        self.testDeepCallStacks()
+        self.testNestedExceptions()
+        self.testVariableDepth()
+        self.reportTotalElapsed()
+
 public function main() -> I32:
-    putsln( "Starting Advanced Exceptions Stress Benchmark..." )
-    I64 startTotal = clock()
-    I64 startDeep = clock()
-    I64 caughtDeep = runDeepCallStacks()
-    I64 endDeep = clock()
-    Double elapsedDeep = ( endDeep - startDeep ) / 1000000.0
-    String caughtDeepStr = intToString( caughtDeep )
-    putsln( "- Deep Call Stacks caught: " + caughtDeepStr + " in ", elapsedDeep, " seconds" )
-    I64 startNested = clock()
-    I64 caughtNested = runNestedExceptions()
-    I64 endNested = clock()
-    Double elapsedNested = ( endNested - startNested ) / 1000000.0
-    String caughtNestedStr = intToString( caughtNested )
-    putsln( "- Nested Exceptions caught: " + caughtNestedStr + " in ", elapsedNested, " seconds" )
-    I64 startVar = clock()
-    I64 caughtVar = runVariableDepth()
-    I64 endVar = clock()
-    Double elapsedVar = ( endVar - startVar ) / 1000000.0
-    String caughtVarStr = intToString( caughtVar )
-    putsln( "- Variable Depth caught: " + caughtVarStr + " in ", elapsedVar, " seconds" )
-    I64 endTotal = clock()
-    Double elapsedTotal = ( endTotal - startTotal ) / 1000000.0
-    putsln( "Total Elapsed time: ", elapsedTotal, " seconds" )
-    putsln( "Advanced stress exceptions test PASSED" )
-    return 0
+    
+    """
+    Execute the exception stress benchmark as a TestCase-backed suite.
+    
+    Returns:
+        I32:
+            Zero when every benchmark assertion passes, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match the expected single case run.
+    
+    Complexity:
+        Time: O(375000)
+        Space: O(50)
+    """
+    
+    StressExceptionsBenchmarkTest benchmarkFixture = new StressExceptionsBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "stress-exceptions benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the stress-exceptions benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the stress-exceptions benchmark" )
+    return benchmarkSuite.exitCode()
