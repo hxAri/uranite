@@ -2,7 +2,7 @@
 # 
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/spectral-norm.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -24,81 +24,347 @@
 package uranite.examples.benchmarks.spectral-norm
 
 from uranite.functions.externs import clock, sqrt
-from uranite.io.console import puts, putsln
+from uranite.io.console import puts
 from uranite.language.double import Double
 from uranite.language.int import Int
 from uranite.memory.memory import Memory
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqF64,
+    assertEqI64,
+    assertTrue
+}
 
-function evaluateMatrixA( Int i, Int j ) -> Double:
-    Int sum = i + j
-    return 1.0 / ( sum * ( sum + 1 ) / 2 + i + 1 )
+function evaluateMatrixA( Int rowIndex, Int columnIndex ) -> Double:
+    
+    """
+    Evaluate the infinite matrix A value for the given row and column.
+    
+    Parameters:
+        rowIndex:
+            Zero-based row index in matrix A.
+        columnIndex:
+            Zero-based column index in matrix A.
+    
+    Returns:
+        Double:
+            The matrix value A(rowIndex, columnIndex).
+    
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+    
+    Int indexSum = rowIndex + columnIndex
+    return 1.0 / ( indexSum * ( indexSum + 1 ) / 2 + rowIndex + 1 )
 
-function multiplyAv( Int n, Memory<Double> v, Memory<Double> resultAv ) -> Void:
-    for Int i = 0; i < n; i++:
-        Double sum = 0.0
-        for Int j = 0; j < n; j++:
-            sum+= evaluateMatrixA( i, j ) * v.get( j )
-        resultAv.set( i, sum )
+function multiplyAv( Int vectorSize, Memory<Double> inputVector, Memory<Double> resultVector ) -> Void:
+    
+    """
+    Multiply matrix A by an input vector.
+    
+    Parameters:
+        vectorSize:
+            Number of elements in the vectors.
+        inputVector:
+            Input vector values.
+        resultVector:
+            Destination vector receiving the multiplication result.
+    
+    Complexity:
+        Time: O(vectorSize * vectorSize)
+        Space: O(1)
+    """
+    
+    for Int rowIndex = 0; rowIndex < vectorSize; rowIndex++:
+        Double rowSum = 0.0
+        for Int columnIndex = 0; columnIndex < vectorSize; columnIndex++:
+            rowSum+= evaluateMatrixA( rowIndex, columnIndex ) * inputVector.get( columnIndex )
+        resultVector.set( rowIndex, rowSum )
 
-function multiplyAtv( Int n, Memory<Double> v, Memory<Double> resultAtv ) -> Void:
-    for Int i = 0; i < n; i++:
-        Double sum = 0.0
-        for Int j = 0; j < n; j++:
-            sum+= evaluateMatrixA( j, i ) * v.get( j )
-        resultAtv.set( i, sum )
+function multiplyAtv( Int vectorSize, Memory<Double> inputVector, Memory<Double> resultVector ) -> Void:
+    
+    """
+    Multiply transposed matrix A by an input vector.
+    
+    Parameters:
+        vectorSize:
+            Number of elements in the vectors.
+        inputVector:
+            Input vector values.
+        resultVector:
+            Destination vector receiving the multiplication result.
+    
+    Complexity:
+        Time: O(vectorSize * vectorSize)
+        Space: O(1)
+    """
+    
+    for Int rowIndex = 0; rowIndex < vectorSize; rowIndex++:
+        Double rowSum = 0.0
+        for Int columnIndex = 0; columnIndex < vectorSize; columnIndex++:
+            rowSum+= evaluateMatrixA( columnIndex, rowIndex ) * inputVector.get( columnIndex )
+        resultVector.set( rowIndex, rowSum )
 
-function multiplyAtAv( Int n, Memory<Double> v, Memory<Double> resultAtAv, Memory<Double> tmpBuffer ) -> Void:
-    multiplyAv( n, v, tmpBuffer )
-    multiplyAtv( n, tmpBuffer, resultAtAv )
+function multiplyAtAv( Int vectorSize, Memory<Double> inputVector, Memory<Double> resultVector, Memory<Double> temporaryBuffer ) -> Void:
+    
+    """
+    Multiply A-transpose-times-A by an input vector.
+    
+    Parameters:
+        vectorSize:
+            Number of elements in the vectors.
+        inputVector:
+            Input vector values.
+        resultVector:
+            Destination vector receiving the multiplication result.
+        temporaryBuffer:
+            Scratch vector used for the intermediate Av product.
+    
+    Complexity:
+        Time: O(vectorSize * vectorSize)
+        Space: O(1)
+    """
+    
+    multiplyAv( vectorSize, inputVector, temporaryBuffer )
+    multiplyAtv( vectorSize, temporaryBuffer, resultVector )
 
-function initializeVectors( Int n, Memory<Double> u, Memory<Double> v ) -> Void:
-    for Int i = 0; i < n; i++:
-        u.set( i, 1.0 )
-        v.set( i, 0.0 )
+function initializeVectors( Int vectorSize, Memory<Double> leftVector, Memory<Double> rightVector ) -> Void:
+    
+    """
+    Initialize vectors used by the spectral-norm power iteration.
+    
+    Parameters:
+        vectorSize:
+            Number of elements in the vectors.
+        leftVector:
+            Vector initialized to ones.
+        rightVector:
+            Vector initialized to zeros.
+    
+    Complexity:
+        Time: O(vectorSize)
+        Space: O(1)
+    """
+    
+    for Int elementIndex = 0; elementIndex < vectorSize; elementIndex++:
+        leftVector.set( elementIndex, 1.0 )
+        rightVector.set( elementIndex, 0.0 )
 
-function runPowerIterations( Int n, Memory<Double> u, Memory<Double> v, Memory<Double> tmpBuffer ) -> Void:
-    for Int iter = 0; iter < 10; iter++:
-        multiplyAtAv( n, u, v, tmpBuffer )
-        multiplyAtAv( n, v, u, tmpBuffer )
+function runPowerIterations( Int vectorSize, Memory<Double> leftVector, Memory<Double> rightVector, Memory<Double> temporaryBuffer ) -> Void:
+    
+    """
+    Run the fixed 10 power iterations for the spectral-norm benchmark.
+    
+    Parameters:
+        vectorSize:
+            Number of elements in the vectors.
+        leftVector:
+            Mutable vector updated during iterations.
+        rightVector:
+            Mutable vector updated during iterations.
+        temporaryBuffer:
+            Scratch vector used by multiplication.
+    
+    Complexity:
+        Time: O(vectorSize * vectorSize)
+        Space: O(1)
+    """
+    
+    for Int iterationIndex = 0; iterationIndex < 10; iterationIndex++:
+        multiplyAtAv( vectorSize, leftVector, rightVector, temporaryBuffer )
+        multiplyAtAv( vectorSize, rightVector, leftVector, temporaryBuffer )
 
-function calculateEigenvalue( Int n, Memory<Double> u, Memory<Double> v ) -> Double:
-    Double vBv = 0.0
-    Double vv = 0.0
-    for Int i = 0; i < n; i++:
-        Double ui = u.get( i )
-        Double vi = v.get( i )
-        vBv+= ui * vi
-        vv+= vi * vi
-    return sqrt( vBv / vv )
+function calculateEigenvalue( Int vectorSize, Memory<Double> leftVector, Memory<Double> rightVector ) -> Double:
+    
+    """
+    Calculate the spectral-norm approximation from the iterated vectors.
+    
+    Parameters:
+        vectorSize:
+            Number of elements in the vectors.
+        leftVector:
+            Left vector from the power iteration.
+        rightVector:
+            Right vector from the power iteration.
+    
+    Returns:
+        Double:
+            The approximated spectral norm.
+    
+    Complexity:
+        Time: O(vectorSize)
+        Space: O(1)
+    """
+    
+    Double dotProductVbv = 0.0
+    Double dotProductVv = 0.0
+    for Int elementIndex = 0; elementIndex < vectorSize; elementIndex++:
+        Double leftValue = leftVector.get( elementIndex )
+        Double rightValue = rightVector.get( elementIndex )
+        dotProductVbv+= leftValue * rightValue
+        dotProductVv+= rightValue * rightValue
+    return sqrt( dotProductVbv / dotProductVv )
+
+public class SpectralNormBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the spectral-norm benchmark.
+    
+    The harness preserves the original benchmark workload and output style while asserting the
+    deterministic final spectral-norm result.
+    """
+    
+    public Int vectorSize
+    """ Vector size used by the spectral-norm benchmark """
+    
+    public Memory<Double> leftVector
+    """ Left vector used by the power iteration """
+    
+    public Memory<Double> rightVector
+    """ Right vector used by the power iteration """
+    
+    public Memory<Double> temporaryBuffer
+    """ Scratch vector used by matrix multiplication """
+    
+    public Double spectralNormResult
+    """ Final spectral-norm result computed by the benchmark """
+    
+    public Double totalElapsedSeconds
+    """ Total elapsed time in seconds for the benchmark run """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function SpectralNormBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the spectral-norm benchmark test case with initialized fixture state.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.vectorSize = 5500
+        self.leftVector = new Memory<Double>( 5500 )
+        self.rightVector = new Memory<Double>( 5500 )
+        self.temporaryBuffer = new Memory<Double>( 5500 )
+        self.spectralNormResult = 0.0
+        self.totalElapsedSeconds = 0.0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Allocate and reset benchmark vectors before the benchmark case runs.
+        
+        Complexity:
+            Time: O(vectorSize)
+            Space: O(vectorSize)
+        """
+        
+        self.setUpCount++
+        self.vectorSize = 5500
+        self.leftVector = new Memory<Double>( self.vectorSize )
+        self.rightVector = new Memory<Double>( self.vectorSize )
+        self.temporaryBuffer = new Memory<Double>( self.vectorSize )
+        self.spectralNormResult = 0.0
+        self.totalElapsedSeconds = 0.0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Release benchmark vectors after the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+        self.leftVector.free()
+        self.rightVector.free()
+        self.temporaryBuffer.free()
+    
+    public function runBenchmarkPhases( self ) -> Void:
+        
+        """
+        Execute initialization, power iteration, and evaluation phases.
+        
+        Raises:
+            AssertionError: When the spectral-norm result does not match the reference.
+        
+        Complexity:
+            Time: O(vectorSize * vectorSize)
+            Space: O(1)
+        """
+        
+        puts( "             Starting Advanced Spectral Norm Benchmark (n=", self.vectorSize, ")" )
+        I64 startTotal = clock()
+        I64 startInit = clock()
+        initializeVectors( self.vectorSize, self.leftVector, self.rightVector )
+        I64 endInit = clock()
+        Double elapsedInit = ( endInit - startInit ) / 1000000.0
+        puts( "             [0] Initialization elapsed: ", elapsedInit, " seconds" )
+        I64 startIters = clock()
+        runPowerIterations( self.vectorSize, self.leftVector, self.rightVector, self.temporaryBuffer )
+        I64 endIters = clock()
+        Double elapsedIters = ( endIters - startIters ) / 1000000.0
+        puts( "             [1] Power Iterations elapsed: ", elapsedIters, " seconds" )
+        I64 startEval = clock()
+        self.spectralNormResult = calculateEigenvalue( self.vectorSize, self.leftVector, self.rightVector )
+        I64 endEval = clock()
+        Double elapsedEval = ( endEval - startEval ) / 1000000.0
+        puts( "             [2] Eigenvalue Evaluation elapsed: ", elapsedEval, " seconds" )
+        I64 endTotal = clock()
+        self.totalElapsedSeconds = ( endTotal - startTotal ) / 1000000.0
+        puts( "             Final Result: ", self.spectralNormResult )
+        puts( "             Total Elapsed time: ", self.totalElapsedSeconds, " seconds" )
+        assertEqF64( 1.27422, self.spectralNormResult, 0.0005, "Spectral norm result matches the reference output" )
+        assertTrue( self.totalElapsedSeconds >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the spectral-norm benchmark phases in the original order.
+        
+        Raises:
+            AssertionError: When any benchmark phase assertion fails.
+        
+        Complexity:
+            Time: O(vectorSize * vectorSize)
+            Space: O(1)
+        """
+        
+        self.runBenchmarkPhases()
 
 public function main() -> I32:
-    Int n = 5500
-    putsln( "Starting Advanced Spectral Norm Benchmark (n=", n, ")" )
-    Memory<Double> u = new Memory<Double>( n )
-    Memory<Double> v = new Memory<Double>( n )
-    Memory<Double> tmpBuffer = new Memory<Double>( n )
-    I64 startTotal = clock()
-    I64 startInit = clock()
-    initializeVectors( n, u, v )
-    I64 endInit = clock()
-    Double elapsedInit = ( endInit - startInit ) / 1000000.0
-    putsln( "- Initialization elapsed: ", elapsedInit, " seconds" )
-    I64 startIters = clock()
-    runPowerIterations( n, u, v, tmpBuffer )
-    I64 endIters = clock()
-    Double elapsedIters = ( endIters - startIters ) / 1000000.0
-    putsln( "- Power Iterations elapsed: ", elapsedIters, " seconds" )
-    I64 startEval = clock()
-    Double result = calculateEigenvalue( n, u, v )
-    I64 endEval = clock()
-    Double elapsedEval = ( endEval - startEval ) / 1000000.0
-    putsln( "- Eigenvalue Evaluation elapsed: ", elapsedEval, " seconds" )
-    I64 endTotal = clock()
-    Double elapsedTotal = ( endTotal - startTotal ) / 1000000.0
-    putsln( "Final Result: ", result )
-    putsln( "Total Elapsed time: ", elapsedTotal, " seconds" )
-    u.free()
-    v.free()
-    tmpBuffer.free()
-    putsln( "Advanced spectral norm test PASSED" )
-    return 0
+    
+    """
+    Execute the spectral-norm benchmark test harness.
+    
+    Returns:
+        I32:
+            Zero when the benchmark assertions pass, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match expectations.
+    
+    Complexity:
+        Time: O(vectorSize * vectorSize)
+        Space: O(vectorSize)
+    """
+    
+    SpectralNormBenchmarkTest benchmarkFixture = new SpectralNormBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "spectral-norm benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the spectral-norm benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the spectral-norm benchmark" )
+    return benchmarkSuite.exitCode()
