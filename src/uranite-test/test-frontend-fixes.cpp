@@ -545,6 +545,49 @@ TEST_F( FrontendFixesTest, StructConstructorPromotionAnalyzes ) {
 	EXPECT_TRUE( this->analyze( program ) );
 }
 
+TEST_F( FrontendFixesTest, StructUninitializedFieldReadReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public struct Point:\n"
+		"    public I64 x\n"
+		"    public function Point( self ) -> Void:\n"
+		"        return\n"
+		"    public function get( self ) -> I64:\n"
+		"        return self.x\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "use of uninitialized field \"x\"" ) );
+}
+
+TEST_F( FrontendFixesTest, StructAssignedFieldReadAnalyzes ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public struct Point:\n"
+		"    public I64 x\n"
+		"    public function Point( self ) -> Void:\n"
+		"        self.x = 1\n"
+		"    public function get( self ) -> I64:\n"
+		"        return self.x\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_TRUE( this->analyze( program ) );
+}
+
+TEST_F( FrontendFixesTest, DeclaredIdentifierNamedThisIsAccepted ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Foo:\n"
+		"    public function broken( self, I64 this ) -> I64:\n"
+		"        return this\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_TRUE( this->analyze( program ) );
+}
+
 TEST_F( FrontendFixesTest, PromotedParameterInRegularMethodReportsError ) {
 	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
 		"package testing\n"
