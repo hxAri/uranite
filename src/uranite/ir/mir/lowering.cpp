@@ -3877,7 +3877,6 @@ namespace uranite::ir::mir {
 				constantInstruction.destinationVariable = resultVariable;
 				return this->emitInstruction( constantInstruction );
 			}
-
 			case hir::HIRNodeKind::MatchExpression: {
 				hir::HIRMatchExpression& matchExpression = static_cast<hir::HIRMatchExpression&>( *hirExpression );
 				MIRVariableIdentifier subjectVariable = this->lowerExpression( matchExpression.matchSubject );
