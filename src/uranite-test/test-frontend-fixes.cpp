@@ -576,6 +576,95 @@ TEST_F( FrontendFixesTest, StructAssignedFieldReadAnalyzes ) {
 	EXPECT_TRUE( this->analyze( program ) );
 }
 
+TEST_F( FrontendFixesTest, PropertyCalledWithParenthesesReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Counter:\n"
+		"    public function Counter( self ) -> Void:\n"
+		"        return\n"
+		"    public property value( self ) -> I64:\n"
+		"        return 1\n"
+		"public function main() -> Void:\n"
+		"    Counter counter = new Counter()\n"
+		"    counter.value()\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "property \"value\" cannot be called" ) );
+}
+
+TEST_F( FrontendFixesTest, StructPropertyCalledWithParenthesesReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public struct Point:\n"
+		"    public I64 x\n"
+		"    public function Point( self ) -> Void:\n"
+		"        self.x = 1\n"
+		"    public property doubled( self ) -> I64:\n"
+		"        return self.x\n"
+		"public function main() -> Void:\n"
+		"    Point point = new Point()\n"
+		"    point.doubled()\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "property \"doubled\" cannot be called" ) );
+}
+
+TEST_F( FrontendFixesTest, EnumPropertyCalledWithParenthesesReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public enum Kind:\n"
+		"    unit Alpha\n"
+		"    public property code( self ) -> I64:\n"
+		"        return 1\n"
+		"public function main() -> Void:\n"
+		"    Kind kind = Kind.Alpha\n"
+		"    kind.code()\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "property \"code\" cannot be called" ) );
+}
+
+TEST_F( FrontendFixesTest, InterfacePropertyCalledWithParenthesesReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public interface Valued:\n"
+		"    public property value( self ) -> I64\n"
+		"public class Item implements Valued:\n"
+		"    public function Item( self ) -> Void:\n"
+		"        return\n"
+		"    public property value( self ) -> I64:\n"
+		"        return 7\n"
+		"public function main() -> Void:\n"
+		"    Valued valued = new Item()\n"
+		"    valued.value()\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "property \"value\" cannot be called" ) );
+}
+
+TEST_F( FrontendFixesTest, PropertyWithParametersReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Indexed:\n"
+		"    public function Indexed( self ) -> Void:\n"
+		"        return\n"
+		"    public property at( self, I64 index ) -> I64:\n"
+		"        return index\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "property \"at\" must not declare parameters" ) );
+}
+
 TEST_F( FrontendFixesTest, DeclaredIdentifierNamedThisIsAccepted ) {
 	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
 		"package testing\n"
