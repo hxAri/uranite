@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/stress-memory.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -24,87 +24,326 @@
 
 package uranite.examples.benchmarks.stress-memory
 
-from uranite.convert.convert import intToString
 from uranite.functions.externs import clock
-from uranite.io.console import putsln
+from uranite.io.console import puts
 from uranite.memory.allocator import alloc, dealloc
 from uranite.os.arch.native.memory import readByteAt, writeByteAt
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
-function runRapidCycles() -> I32:
-    I64 i = 0
-    while i < 250000:
-        I64 size = ( i % 1024 ) + 16
-        I64 ptr = alloc( size )
-        writeByteAt( ptr, 0, 170 )
-        writeByteAt( ptr, size / 2, 85 )
-        writeByteAt( ptr, size - 1, 255 )
-        I64 v1 = readByteAt( ptr, size / 2 )
-        dealloc( ptr )
-        i = i + 1
-    return 0
+function runRapidCycles() -> I64:
+    
+    """
+    Allocate, write, read, and free two hundred fifty thousand variable-sized blocks.
+    
+    Returns:
+        I64:
+            Deterministic checksum accumulated from the first, middle, and last byte of every block.
+    
+    Complexity:
+        Time: O(250000)
+        Space: O(1040)
+    """
+    
+    I64 checksum = 0
+    I64 iterationIndex = 0
+    while iterationIndex < 250000:
+        I64 blockSize = ( iterationIndex % 1024 ) + 16
+        I64 memoryAddress = alloc( blockSize )
+        writeByteAt( memoryAddress, 0, 170 )
+        writeByteAt( memoryAddress, blockSize / 2, 85 )
+        writeByteAt( memoryAddress, blockSize - 1, 255 )
+        I64 firstByte = readByteAt( memoryAddress, 0 )
+        I64 middleByte = readByteAt( memoryAddress, blockSize / 2 )
+        I64 lastByte = readByteAt( memoryAddress, blockSize - 1 )
+        checksum = checksum + firstByte + middleByte + lastByte
+        dealloc( memoryAddress )
+        iterationIndex = iterationIndex + 1
+    return checksum
 
-function runFragmentationPattern() -> I32:
-    I64 i = 0
-    while i < 5000:
+function runFragmentationPattern() -> I64:
+    
+    """
+    Run five thousand rounds of interleaved allocations and frees with a fragmentation pattern.
+    
+    Returns:
+        I64:
+            Deterministic checksum accumulated from the five written marker bytes in each round.
+    
+    Complexity:
+        Time: O(5000)
+        Space: O(1984)
+    """
+    
+    I64 checksum = 0
+    I64 iterationIndex = 0
+    while iterationIndex < 5000:
         I64 chunkA = alloc( 128 )
         I64 chunkB = alloc( 256 )
         I64 chunkC = alloc( 512 )
         writeByteAt( chunkA, 127, 1 )
         writeByteAt( chunkB, 255, 2 )
         writeByteAt( chunkC, 511, 3 )
+        checksum = checksum + readByteAt( chunkA, 127 ) + readByteAt( chunkB, 255 ) + readByteAt( chunkC, 511 )
         dealloc( chunkB )
         I64 chunkD = alloc( 1024 )
         I64 chunkE = alloc( 64 )
         writeByteAt( chunkD, 0, 4 )
         writeByteAt( chunkE, 0, 5 )
+        checksum = checksum + readByteAt( chunkD, 0 ) + readByteAt( chunkE, 0 )
         dealloc( chunkA )
         dealloc( chunkD )
         dealloc( chunkC )
         dealloc( chunkE )
-        i = i + 1
-    return 0
+        iterationIndex = iterationIndex + 1
+    return checksum
 
-function runDeepNesting() -> I32:
-    I64 outer = 0
-    while outer < 1000:
-        I64 p1 = alloc( 2048 )
-        writeByteAt( p1, 0, 10 )
-        I64 mid = 0
-        while mid < 25:
-            I64 p2 = alloc( 128 )
-            writeByteAt( p2, 0, 20 )
-            I64 inner = 0
-            while inner < 15:
-                I64 p3 = alloc( 32 )
-                writeByteAt( p3, 31, 30 )
-                dealloc( p3 )
-                inner = inner + 1
-            dealloc( p2 )
-            mid = mid + 1
-        dealloc( p1 )
-        outer = outer + 1
-    return 0
+function runDeepNesting() -> I64:
+    
+    """
+    Run one thousand rounds of nested block allocations with marker bytes at every depth.
+    
+    Returns:
+        I64:
+            Deterministic checksum accumulated from the marker byte written at each allocation depth.
+    
+    Complexity:
+        Time: O(390000)
+        Space: O(2208)
+    """
+    
+    I64 checksum = 0
+    I64 outerIndex = 0
+    while outerIndex < 1000:
+        I64 outerBlock = alloc( 2048 )
+        writeByteAt( outerBlock, 0, 10 )
+        checksum = checksum + readByteAt( outerBlock, 0 )
+        I64 middleIndex = 0
+        while middleIndex < 25:
+            I64 middleBlock = alloc( 128 )
+            writeByteAt( middleBlock, 0, 20 )
+            checksum = checksum + readByteAt( middleBlock, 0 )
+            I64 innerIndex = 0
+            while innerIndex < 15:
+                I64 innerBlock = alloc( 32 )
+                writeByteAt( innerBlock, 31, 30 )
+                checksum = checksum + readByteAt( innerBlock, 31 )
+                dealloc( innerBlock )
+                innerIndex = innerIndex + 1
+            dealloc( middleBlock )
+            middleIndex = middleIndex + 1
+        dealloc( outerBlock )
+        outerIndex = outerIndex + 1
+    return checksum
+
+public class StressMemoryBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the advanced raw-memory stress benchmark.
+    
+    The fixture records a checksum for each alloc/read/write/dealloc phase, reports elapsed
+    time in the original output style, and asserts the deterministic checksums.
+    """
+    
+    public I64 rapidCyclesChecksum
+    """ Checksum accumulated from rapid variable-sized allocation cycles """
+    
+    public I64 fragmentationChecksum
+    """ Checksum accumulated from the interleaved fragmentation pattern """
+    
+    public I64 deepNestingChecksum
+    """ Checksum accumulated from deeply nested scoped allocations """
+    
+    public I64 totalStartClock
+    """ Clock reading captured before the first benchmark phase starts """
+    
+    public I64 totalEndClock
+    """ Clock reading captured after the last benchmark phase completes """
+    
+    public Double totalElapsedSeconds
+    """ Total elapsed time in seconds across all three benchmark phases """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function StressMemoryBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the memory stress fixture with zeroed checksums and elapsed-time fields.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.rapidCyclesChecksum = 0
+        self.fragmentationChecksum = 0
+        self.deepNestingChecksum = 0
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.totalElapsedSeconds = 0.0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Reset checksums and elapsed-time fields before the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.setUpCount++
+        self.rapidCyclesChecksum = 0
+        self.fragmentationChecksum = 0
+        self.deepNestingChecksum = 0
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.totalElapsedSeconds = 0.0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Record the teardown after the benchmark case runs.
+        
+        Each stress phase frees its own raw blocks before returning, so no fixture buffers remain owned.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+    
+    public function testRapidCycles( self ) -> Void:
+        
+        """
+        Run the rapid allocation cycles and print their checksum and elapsed time.
+        
+        Raises:
+            AssertionError: When the rapid-cycle checksum differs from the reference result.
+        
+        Complexity:
+            Time: O(250000)
+            Space: O(1040)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.rapidCyclesChecksum = runRapidCycles()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [0] Rapid Cycles checksum: {} elapsed: {} seconds".format( self.rapidCyclesChecksum, elapsedSeconds ) )
+        assertEqI64( 127500000, self.rapidCyclesChecksum, "Rapid cycles checksum matches the reference workload" )
+    
+    public function testFragmentationPattern( self ) -> Void:
+        
+        """
+        Run the fragmentation pattern and print its checksum and elapsed time.
+        
+        Raises:
+            AssertionError: When the fragmentation checksum differs from the reference result.
+        
+        Complexity:
+            Time: O(5000)
+            Space: O(1984)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.fragmentationChecksum = runFragmentationPattern()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [1] Fragmentation checksum: {} elapsed: {} seconds".format( self.fragmentationChecksum, elapsedSeconds ) )
+        assertEqI64( 75000, self.fragmentationChecksum, "Fragmentation checksum matches the reference workload" )
+    
+    public function testDeepNesting( self ) -> Void:
+        
+        """
+        Run the deeply nested allocations and print their checksum and elapsed time.
+        
+        Raises:
+            AssertionError: When the deep nesting checksum differs from the reference result.
+        
+        Complexity:
+            Time: O(390000)
+            Space: O(2208)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.deepNestingChecksum = runDeepNesting()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [2] Deep Nesting checksum: {} elapsed: {} seconds".format( self.deepNestingChecksum, elapsedSeconds ) )
+        assertEqI64( 11760000, self.deepNestingChecksum, "Deep nesting checksum matches the reference workload" )
+    
+    public function reportTotalElapsed( self ) -> Void:
+        
+        """
+        Report total benchmark elapsed time after all memory stress phases complete.
+        
+        Raises:
+            AssertionError: When the measured total elapsed time is negative.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.totalEndClock = clock()
+        self.totalElapsedSeconds = ( self.totalEndClock - self.totalStartClock ) / 1000000.0
+        puts( "             Total Elapsed time: {} seconds".format( self.totalElapsedSeconds ) )
+        puts( "             Advanced stress memory test PASSED" )
+        assertTrue( self.totalElapsedSeconds >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the memory stress phases in the original benchmark order.
+        
+        Raises:
+            AssertionError: When any memory stress phase produces an unexpected checksum.
+        
+        Complexity:
+            Time: O(645000)
+            Space: O(2208)
+        """
+        
+        puts( "             Starting Advanced Memory Stress Benchmark..." )
+        self.totalStartClock = clock()
+        self.testRapidCycles()
+        self.testFragmentationPattern()
+        self.testDeepNesting()
+        self.reportTotalElapsed()
 
 public function main() -> I32:
-    putsln( "Starting Advanced Memory Stress Benchmark..." )
-    I64 startTotal = clock()
-    I64 startRapid = clock()
-    runRapidCycles()
-    I64 endRapid = clock()
-    Double elapsedRapid = ( endRapid - startRapid ) / 1000000.0
-    putsln( "- Rapid Cycles elapsed: ", elapsedRapid, " seconds" )
-    I64 startFrag = clock()
-    runFragmentationPattern()
-    I64 endFrag = clock()
-    Double elapsedFrag = ( endFrag - startFrag ) / 1000000.0
-    putsln( "- Fragmentation elapsed: ", elapsedFrag, " seconds" )
-    I64 startNest = clock()
-    runDeepNesting()
-    I64 endNest = clock()
-    Double elapsedNest = ( endNest - startNest ) / 1000000.0
-    putsln( "- Deep Nesting elapsed: ", elapsedNest, " seconds" )
-    I64 endTotal = clock()
-    Double elapsedTotal = ( endTotal - startTotal ) / 1000000.0
-    putsln( "Total Elapsed time: ", elapsedTotal, " seconds" )
-    putsln( "Advanced stress memory test PASSED" )
-    return 0
+    
+    """
+    Execute the memory stress benchmark as a TestCase-backed suite.
+    
+    Returns:
+        I32:
+            Zero when every benchmark assertion passes, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match the expected single case run.
+    
+    Complexity:
+        Time: O(645000)
+        Space: O(2208)
+    """
+    
+    StressMemoryBenchmarkTest benchmarkFixture = new StressMemoryBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "stress-memory benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the stress-memory benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the stress-memory benchmark" )
+    return benchmarkSuite.exitCode()
