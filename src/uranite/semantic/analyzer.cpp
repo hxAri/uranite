@@ -2314,6 +2314,31 @@ namespace uranite::semantic {
 		}
 	}
 	
+	void Analyzer::validatePropertyDeclaration( ast::nodes::FunctionDeclaration& declaration ) {
+		for( ast::nodes::FunctionParameterSharedPointer& parameter : declaration.parameters ) {
+			if( parameter->isSelf ) {
+				continue;
+			}
+			std::string propertyParameterErrorMessage = fmt::format(
+				"property \"{}\" must not declare parameters; properties are accessed without parentheses",
+				declaration.name
+			);
+			this->diagnostic.error( parameter->source, propertyParameterErrorMessage );
+		}
+	}
+	
+	bool Analyzer::rejectPropertyCall( const MethodInfo& methodInformation, const std::string& methodName, const lookup::SourceSharedPointer& source ) {
+		if( methodInformation.isProperty == false ) {
+			return false;
+		}
+		std::string propertyCallErrorMessage = fmt::format(
+			"property \"{}\" cannot be called; access it without parentheses as \".{}\"",
+			methodName, methodName
+		);
+		this->diagnostic.error( source, propertyCallErrorMessage );
+		return true;
+	}
+	
 	void Analyzer::collectConstructorInitializedFields( ast::nodes::FunctionDeclaration& constructor, std::unordered_set<std::string>& initializedFieldNames ) {
 		for( ast::nodes::FunctionParameterSharedPointer& parameter : constructor.parameters ) {
 			if( parameter->isProperty ) {
@@ -3252,6 +3277,9 @@ namespace uranite::semantic {
 			this->validateConstructorPromotion( declaration );
 		}
 		this->validateReservedMetadataName( declaration.name, declaration.source );
+		if( declaration.isProperty ) {
+			this->validatePropertyDeclaration( declaration );
+		}
 		std::unordered_set<std::string> savedCurrentGenericParams = this->currentGenericParameterNames;
 		for( ast::nodes::GenericParameterSharedPointer& gp : declaration.genericParameters ) {
 			this->currentGenericParameterNames.insert( gp->name );
@@ -4544,6 +4572,9 @@ namespace uranite::semantic {
 					methodInformation = filteredCandidates[0];
 				}
 			}
+			if( methodInformation != nullptr && this->rejectPropertyCall( *methodInformation, expression.method, expression.source ) ) {
+				return this->typeRegistry.getError();
+			}
 			if( methodInformation != nullptr && methodInformation->type != nullptr && methodInformation->type->kind == Type::Kind::Function ) {
 				FunctionTypeSharedPointer functionType = std::static_pointer_cast<FunctionType>( methodInformation->type );
 				TypeSharedPointer returnType = functionType->returnType;
@@ -4637,6 +4668,9 @@ namespace uranite::semantic {
 			StructTypeSharedPointer structType = std::static_pointer_cast<StructType>( resolvedObjectType );
 			std::vector<MethodInfo*> structMethodCandidates = structType->findAllMethods( expression.method );
 			if( structMethodCandidates.size() == 1 && structMethodCandidates[0]->type && structMethodCandidates[0]->type->kind == Type::Kind::Function ) {
+				if( this->rejectPropertyCall( *structMethodCandidates[0], expression.method, expression.source ) ) {
+					return this->typeRegistry.getError();
+				}
 				return std::static_pointer_cast<FunctionType>( structMethodCandidates[0]->type )->returnType;
 			}
 			else if( structMethodCandidates.size() > 1 ) {
@@ -4688,10 +4722,16 @@ namespace uranite::semantic {
 					}
 				}
 				if( bestMethod != nullptr && bestMethod->type && bestMethod->type->kind == Type::Kind::Function ) {
+					if( this->rejectPropertyCall( *bestMethod, expression.method, expression.source ) ) {
+						return this->typeRegistry.getError();
+					}
 					return std::static_pointer_cast<FunctionType>( bestMethod->type )->returnType;
 				}
 			}
 			if( structMethodCandidates.empty() == false && structMethodCandidates[0]->type && structMethodCandidates[0]->type->kind == Type::Kind::Function ) {
+				if( this->rejectPropertyCall( *structMethodCandidates[0], expression.method, expression.source ) ) {
+					return this->typeRegistry.getError();
+				}
 				return std::static_pointer_cast<FunctionType>( structMethodCandidates[0]->type )->returnType;
 			}
 		}
@@ -4706,6 +4746,9 @@ namespace uranite::semantic {
 			);
 			if( methodIterator != enumType->methods.end() && methodIterator->type != nullptr &&
 				methodIterator->type->kind == Type::Kind::Function ) {
+				if( this->rejectPropertyCall( *methodIterator, expression.method, expression.source ) ) {
+					return this->typeRegistry.getError();
+				}
 				return std::static_pointer_cast<FunctionType>( methodIterator->type )->returnType;
 			}
 			for( EnumVariantInfo& variantInformation : enumType->variants ) {
@@ -4718,6 +4761,9 @@ namespace uranite::semantic {
 				);
 				if( variantMethodIterator != variantInformation.methods.end() && variantMethodIterator->type != nullptr &&
 					variantMethodIterator->type->kind == Type::Kind::Function ) {
+					if( this->rejectPropertyCall( *variantMethodIterator, expression.method, expression.source ) ) {
+						return this->typeRegistry.getError();
+					}
 					return std::static_pointer_cast<FunctionType>( variantMethodIterator->type )->returnType;
 				}
 			}
@@ -4737,6 +4783,9 @@ namespace uranite::semantic {
 					typesToCheck.pop_back();
 					for( MethodInfo& methodInformation : currentInterface->methods ) {
 						if( methodInformation.name == expression.method && methodInformation.type && methodInformation.type->kind == Type::Kind::Function ) {
+							if( this->rejectPropertyCall( methodInformation, expression.method, expression.source ) ) {
+								return this->typeRegistry.getError();
+							}
 							FunctionTypeSharedPointer functionType = std::static_pointer_cast<FunctionType>( methodInformation.type );
 							return functionType->returnType;
 						}
@@ -4758,6 +4807,9 @@ namespace uranite::semantic {
 				typesToCheck.pop_back();
 				for( MethodInfo& methodInformation : currentInterface->methods ) {
 					if( methodInformation.name == expression.method && methodInformation.type && methodInformation.type->kind == Type::Kind::Function ) {
+						if( this->rejectPropertyCall( methodInformation, expression.method, expression.source ) ) {
+							return this->typeRegistry.getError();
+						}
 						return std::static_pointer_cast<FunctionType>( methodInformation.type )->returnType;
 					}
 				}
@@ -4774,6 +4826,9 @@ namespace uranite::semantic {
 				ClassTypeSharedPointer noneClassType = std::static_pointer_cast<ClassType>( noneTypeResolved );
 				MethodInfo* methodInformation = noneClassType->findMethod( expression.method );
 				if( methodInformation != nullptr && methodInformation->type != nullptr && methodInformation->type->kind == Type::Kind::Function ) {
+					if( this->rejectPropertyCall( *methodInformation, expression.method, expression.source ) ) {
+						return this->typeRegistry.getError();
+					}
 					return std::static_pointer_cast<FunctionType>( methodInformation->type )->returnType;
 				}
 			}
@@ -5221,7 +5276,11 @@ namespace uranite::semantic {
 				methodInformation.isOverride = false;
 				methodInformation.isStatic = functionDeclaration.isStatic;
 				methodInformation.isFinal = false;
+				methodInformation.isProperty = functionDeclaration.isProperty;
 				methodInformation.virtualTableIndex = -1;
+				if( functionDeclaration.isProperty ) {
+					this->validatePropertyDeclaration( functionDeclaration );
+				}
 				traitType->methods.push_back( methodInformation );
 			}
 		}
