@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/colorize.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -46,20 +46,66 @@ from uranite.framework.colorize import {
 from uranite.functions.builtin import enumerate
 from uranite.functions.externs import clock
 from uranite.io.console import puts
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
 private final class Benchmark:
     
-    private static function colorFromIndex( I64 index ) -> I32:
-        I32 derived = index
-        I32 redChannel = ( derived * 37 + 13 ) & 255
-        I32 greenChannel = ( derived * 73 + 29 ) & 255
-        I32 blueChannel = ( derived * 113 + 47 ) & 255
+    """
+    Static benchmark operations for the Colorize library.
+    
+    The methods preserve the original benchmark computations and return deterministic checksums.
+    """
+    
+    private static function colorFromIndex( I64 colorIndex ) -> I32:
+        
+        """
+        Derive a deterministic RGB color value from an iteration index.
+        
+        Parameters:
+            colorIndex:
+                Iteration index used to derive channel values.
+        
+        Returns:
+            I32:
+                Packed RGB color value.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        I32 derivedValue = colorIndex
+        I32 redChannel = ( derivedValue * 37 + 13 ) & 255
+        I32 greenChannel = ( derivedValue * 73 + 29 ) & 255
+        I32 blueChannel = ( derivedValue * 113 + 47 ) & 255
         return ( redChannel << 16 ) | ( greenChannel << 8 ) | blueChannel
     
     public static function conversions( I64 iterations ) -> I64:
+        
+        """
+        Exercise color struct and converter round trips.
+        
+        Parameters:
+            iterations:
+                Number of conversion iterations to execute.
+        
+        Returns:
+            I64:
+                Deterministic checksum of conversion results.
+        
+        Complexity:
+            Time: O(iterations)
+            Space: O(1)
+        """
+        
         I64 checksum = 0
-        for I64 step = 0; step < iterations; step++:
-            I32 hexColor = Benchmark.colorFromIndex( step )
+        for I64 stepIndex = 0; stepIndex < iterations; stepIndex++:
+            I32 hexColor = Benchmark.colorFromIndex( stepIndex )
             I32 redChannel = ( hexColor >> 16 ) & 255
             I32 greenChannel = ( hexColor >> 8 ) & 255
             I32 blueChannel = hexColor & 255
@@ -111,43 +157,60 @@ private final class Benchmark:
         return checksum
     
     public static function colorApi( I64 iterations ) -> I64:
+        
+        """
+        Exercise the Color class API surface.
+        
+        Parameters:
+            iterations:
+                Number of API iterations to execute.
+        
+        Returns:
+            I64:
+                Deterministic checksum of Color API results.
+        
+        Complexity:
+            Time: O(iterations)
+            Space: O(1)
+        """
+        
         I64 checksum = 0
-        for I64 step = 0; step < iterations; step++:
-            I32 hexColor = Benchmark.colorFromIndex( step )
-            Color color = new Color( hexColor )
-            checksum+= color.red + color.green + color.blue + color.hexValue
-            RGB colorRgb = color.toRgb
+        for I64 stepIndex = 0; stepIndex < iterations; stepIndex++:
+            I32 hexColor = Benchmark.colorFromIndex( stepIndex )
+            Color colorValue = new Color( hexColor )
+            checksum+= colorValue.red + colorValue.green + colorValue.blue + colorValue.hexValue
+            RGB colorRgb = colorValue.toRgb
             checksum+= colorRgb.red + colorRgb.green + colorRgb.blue
-            HSL colorHsl = color.toHsl
+            HSL colorHsl = colorValue.toHsl
             if colorHsl.hue >= 0.0:
                 checksum++
-            HSV colorHsv = color.toHsv
+            HSV colorHsv = colorValue.toHsv
             if colorHsv.value >= 0.0:
                 checksum++
-            CMYK colorCmyk = color.toCmyk
+            CMYK colorCmyk = colorValue.toCmyk
             if colorCmyk.key >= 0.0:
                 checksum++
-            String cssHexStr = color.cssHex
-            String cssRgbStr = color.cssRgb
-            String cssHslStr = color.cssHsl
-            String ansiFgStr = color.ansiForeground
-            String ansiBgStr = color.ansiBackground
-            String colorizedText = color.ansiColorize( "benchmark" )
-            Color complement = color.complementary
+            String cssHexStr = colorValue.cssHex
+            String cssRgbStr = colorValue.cssRgb
+            String cssHslStr = colorValue.cssHsl
+            String ansiFgStr = colorValue.ansiForeground
+            String ansiBgStr = colorValue.ansiBackground
+            String colorizedText = colorValue.ansiColorize( "benchmark" )
+            Color complement = colorValue.complementary
             checksum+= complement.hexValue
-            Color webSafeColor = color.webSafe
+            Color webSafeColor = colorValue.webSafe
             checksum+= webSafeColor.hexValue
-            Color otherColor = new Color( Benchmark.colorFromIndex( step + 1000 ) )
-            F64 perceptualDistance = color.distanceTo( otherColor )
+            Color otherColor = new Color( Benchmark.colorFromIndex( stepIndex + 1000 ) )
+            F64 perceptualDistance = colorValue.distanceTo( otherColor )
             if perceptualDistance >= 0.0:
                 checksum++
             delete otherColor
             Color sameColor = new Color( hexColor )
-            if color.equals( sameColor ):
+            if colorValue.equals( sameColor ):
                 checksum++
             delete sameColor
-            String colorRepr = color.toString()
-            delete color
+            String colorRepr = colorValue.toString()
+            delete colorValue
             Color fromRgbColor = Color.fromRgb( 200, 100, 50 )
             checksum+= fromRgbColor.red
             Color fromHslColor = Color.fromHsl( 120.0, 0.8, 0.5 )
@@ -159,10 +222,27 @@ private final class Benchmark:
         return checksum
     
     public static function distanceAndPalettes( I64 iterations ) -> I64:
+        
+        """
+        Exercise distance computation and palette generation.
+        
+        Parameters:
+            iterations:
+                Number of iterations to execute.
+        
+        Returns:
+            I64:
+                Deterministic checksum of distance and palette results.
+        
+        Complexity:
+            Time: O(iterations)
+            Space: O(1)
+        """
+        
         I64 checksum = 0
-        for I64 step = 0; step < iterations; step++:
-            I32 firstHex = Benchmark.colorFromIndex( step )
-            I32 secondHex = Benchmark.colorFromIndex( step + 500 )
+        for I64 stepIndex = 0; stepIndex < iterations; stepIndex++:
+            I32 firstHex = Benchmark.colorFromIndex( stepIndex )
+            I32 secondHex = Benchmark.colorFromIndex( stepIndex + 500 )
             I32 firstRed = ( firstHex >> 16 ) & 255
             I32 firstGreen = ( firstHex >> 8 ) & 255
             I32 firstBlue = firstHex & 255
@@ -178,8 +258,8 @@ private final class Benchmark:
             delete secondRgb
             if euclideanDist >= 0.0 and redmeanDist >= 0.0 and similarityPct >= 0.0:
                 checksum++
-        for I64 step = 0; step < iterations; step++:
-            I32 baseHex = Benchmark.colorFromIndex( step )
+        for I64 stepIndex = 0; stepIndex < iterations; stepIndex++:
+            I32 baseHex = Benchmark.colorFromIndex( stepIndex )
             ColorPalette compPalette = PaletteGenerator.complementary( baseHex )
             checksum+= compPalette.length + compPalette.get( 0 )
             ColorPalette triadicPalette = PaletteGenerator.triadic( baseHex )
@@ -223,9 +303,26 @@ private final class Benchmark:
         return checksum
     
     public static function formattingAndWebSafe( I64 iterations ) -> I64:
+        
+        """
+        Exercise CSS/ANSI formatting and web-safe snapping.
+        
+        Parameters:
+            iterations:
+                Number of formatting iterations to execute.
+        
+        Returns:
+            I64:
+                Deterministic checksum of formatting and web-safe results.
+        
+        Complexity:
+            Time: O(iterations)
+            Space: O(1)
+        """
+        
         I64 checksum = 0
-        for I64 step = 0; step < iterations; step++:
-            I32 hexColor = Benchmark.colorFromIndex( step )
+        for I64 stepIndex = 0; stepIndex < iterations; stepIndex++:
+            I32 hexColor = Benchmark.colorFromIndex( stepIndex )
             I32 redChannel = ( hexColor >> 16 ) & 255
             I32 greenChannel = ( hexColor >> 8 ) & 255
             I32 blueChannel = hexColor & 255
@@ -259,11 +356,24 @@ private final class Benchmark:
         return checksum
     
     public static function database() -> I64:
+        
+        """
+        Exercise color database lookups.
+        
+        Returns:
+            I64:
+                Deterministic checksum of database lookup results.
+        
+        Complexity:
+            Time: O(numberOfDatabaseEntries * probeCount)
+            Space: O(numberOfDatabaseEntries)
+        """
+        
         I64 checksum = 0
         ColorDatabase database = new ColorDatabase()
         I64 entryCount = database.count
         checksum+= entryCount
-        puts( "      Database loaded: {} named colors".format( entryCount ) )
+        puts( "                 Database loaded: {} named colors".format( entryCount ) )
         ColorNameEntry customEntry = new ColorNameEntry( "Benchmark Magenta", 0xFF00FF )
         checksum+= customEntry.hex
         String entryName = customEntry.name
@@ -271,7 +381,7 @@ private final class Benchmark:
         String redName = database.nameForHex( 0xFF0000 )
         String blueName = database.nameForHex( 0x0000FF )
         String greenName = database.nameForHex( 0x008000 )
-        puts( "      Exact lookup: Red={} Blue={} Green={}".format( redName, blueName, greenName ) )
+        puts( "                 Exact lookup: Red={} Blue={} Green={}".format( redName, blueName, greenName ) )
         I32 coralHex = database.hexForName( "Coral" )
         I32 tealHex = database.hexForName( "Teal" )
         I32 goldHex = database.hexForName( "Gold" )
@@ -283,58 +393,213 @@ private final class Benchmark:
             String closestName = database.closestName( probeHex )
             ColorNameEntry closestEntry = database.closestEntry( probeHex )
             checksum+= closestEntry.hex
-        puts( "      Closest-color search: 500 probes completed" )
+        puts( "                 Closest-color search: 500 probes completed" )
         return checksum
 
+public class ColorizeBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the Colorize benchmark.
+    
+    The harness preserves the original benchmark computations and output style while asserting
+    deterministic checksums for each phase.
+    """
+    
+    public ArrayList<HashMap<String,Union<Callable<I64,<I64>>,I64,String>>> benchmarkDefinitions
+    """ Benchmark phase definitions in the original execution order """
+    
+    public I64 conversionChecksum
+    """ Checksum produced by the color conversion phase """
+    
+    public I64 colorApiChecksum
+    """ Checksum produced by the Color API phase """
+    
+    public I64 distanceAndPaletteChecksum
+    """ Checksum produced by the distance and palette phase """
+    
+    public I64 formattingChecksum
+    """ Checksum produced by the formatting and web-safe phase """
+    
+    public I64 databaseChecksum
+    """ Checksum produced by the database phase """
+    
+    public I64 totalChecksum
+    """ Combined checksum across all benchmark phases """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function ColorizeBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the Colorize benchmark test case with initialized fixture state.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.benchmarkDefinitions = []
+        self.conversionChecksum = 0
+        self.colorApiChecksum = 0
+        self.distanceAndPaletteChecksum = 0
+        self.formattingChecksum = 0
+        self.databaseChecksum = 0
+        self.totalChecksum = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Prepare benchmark phase definitions before the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.setUpCount++
+        self.benchmarkDefinitions = [
+            {
+                "name": "Color space struct conversions",
+                "callback": lambda I64 iterations: Benchmark.conversions( iterations ),
+                "iteration": 10000
+            },
+            {
+                "name": "Color class API surface",
+                "callback": lambda I64 iterations: Benchmark.colorApi( iterations ),
+                "iteration": 5000
+            },
+            {
+                "name": "Distance computation & palette generation",
+                "callback": lambda I64 iterations: Benchmark.distanceAndPalettes( iterations ),
+                "iteration": 1000
+            },
+            {
+                "name": "CSS/ANSI formatting & web-safe snapping",
+                "callback": lambda I64 iterations: Benchmark.formattingAndWebSafe( iterations ),
+                "iteration": 5000
+            },
+            {
+                "name": "Color database operations",
+                "callback": lambda I64 iterations: Benchmark.database(),
+                "iteration": 0
+            }
+        ]
+        self.conversionChecksum = 0
+        self.colorApiChecksum = 0
+        self.distanceAndPaletteChecksum = 0
+        self.formattingChecksum = 0
+        self.databaseChecksum = 0
+        self.totalChecksum = 0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Reset benchmark state after the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+        self.benchmarkDefinitions = []
+    
+    public function runBenchmarkPhases( self ) -> Void:
+        
+        """
+        Execute all Colorize benchmark phases in the original order.
+        
+        Raises:
+            AssertionError: When any phase checksum does not match the reference.
+        
+        Complexity:
+            Time: O(totalIterations)
+            Space: O(1)
+        """
+        
+        puts( "             Uranite Colorize Color Library Benchmark" )
+        I64 totalStart = clock()
+        self.totalChecksum = 0
+        for I64 position, HashMap<String,Union<Callable<I64,<I64>>,I64,String>> benchmarkDefinition in enumerate<HashMap<String,Union<Callable<I64,<I64>>,I64,String>>>( self.benchmarkDefinitions ):
+            if "name" in benchmarkDefinition and benchmarkDefinition["name"] instanceof String and \
+               "callback" in benchmarkDefinition and benchmarkDefinition["callback"] instanceof Callable<I64,<I64>> and \
+               "iteration" in benchmarkDefinition and benchmarkDefinition["iteration"] instanceof I64:
+                String benchmarkName = benchmarkDefinition["name"] as String
+                Callable<I64,<I64>> benchmarkCallback = benchmarkDefinition["callback"] as Callable<I64,<I64>>
+                I64 benchmarkIteration = benchmarkDefinition["iteration"] as I64
+                if benchmarkIteration >= 1:
+                    puts( "             [{}] {} ({} iterations)".format( position, benchmarkName, benchmarkIteration ) )
+                else:
+                    puts( "             [{}] {}".format( position, benchmarkName ) )
+                I64 phaseStartClock = clock()
+                I64 phaseChecksum = benchmarkCallback( benchmarkIteration )
+                I64 phaseEndClock = clock()
+                puts( "                 Checksum: {}: Time: {}s".format( phaseChecksum, ( phaseEndClock - phaseStartClock ) / 1000000.0 ) )
+                if position == 0:
+                    self.conversionChecksum = phaseChecksum
+                if position == 1:
+                    self.colorApiChecksum = phaseChecksum
+                if position == 2:
+                    self.distanceAndPaletteChecksum = phaseChecksum
+                if position == 3:
+                    self.formattingChecksum = phaseChecksum
+                if position == 4:
+                    self.databaseChecksum = phaseChecksum
+                self.totalChecksum += phaseChecksum
+        I64 totalEnd = clock()
+        F64 totalElapsedSeconds = ( totalEnd - totalStart ) / 1000000.0
+        puts( "             Total checksum: {}".format( self.totalChecksum ) )
+        puts( "             Total elapsed: {}s".format( totalElapsedSeconds ) )
+        assertEqI64( 251631397152, self.conversionChecksum, "Color conversion checksum matches the reference output" )
+        assertEqI64( 163860212434, self.colorApiChecksum, "Color API checksum matches the reference output" )
+        assertEqI64( 225728892842, self.distanceAndPaletteChecksum, "Distance and palette checksum matches the reference output" )
+        assertEqI64( 41943563924, self.formattingChecksum, "Formatting and web-safe checksum matches the reference output" )
+        assertEqI64( 4314235989, self.databaseChecksum, "Database checksum matches the reference output" )
+        assertEqI64( 687478302341, self.totalChecksum, "Total Colorize checksum matches the reference output" )
+        assertTrue( totalElapsedSeconds >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the Colorize benchmark phases in the original order.
+        
+        Raises:
+            AssertionError: When any benchmark phase assertion fails.
+        
+        Complexity:
+            Time: O(totalIterations)
+            Space: O(1)
+        """
+        
+        self.runBenchmarkPhases()
+
 public function main() -> I32:
-    ArrayList<HashMap<String,Union<Callable<I64,<I64>>,I64,String>>> benchmarks = [
-        {
-            "name": "Color space struct conversions",
-            "callback": lambda I64 iterations: Benchmark.conversions( iterations ),
-            "iteration": 10000
-        },
-        {
-            "name": "Color class API surface",
-            "callback": lambda I64 iterations: Benchmark.colorApi( iterations ),
-            "iteration": 5000
-        },
-        {
-            "name": "Distance computation & palette generation",
-            "callback": lambda I64 iterations: Benchmark.distanceAndPalettes( iterations ),
-            "iteration": 1000
-        },
-        {
-            "name": "CSS/ANSI formatting & web-safe snapping",
-            "callback": lambda I64 iterations: Benchmark.formattingAndWebSafe( iterations ),
-            "iteration": 5000
-        },
-        {
-            "name": "Color database operations",
-            "callback": lambda I64 iterations: Benchmark.database(),
-            "iteration": 0
-        }
-    ]
-    puts( "Uranite Colorize Color Library Benchmark" )
-    I64 totalStart = clock()
-    I64 totalChecksum = 0
-    for I64 position, HashMap<String,Union<Callable<I64,<I64>>,I64,String>> benchmark in enumerate<HashMap<String,Union<Callable<I64,<I64>>,I64,String>>>( benchmarks ):
-        if "name" in benchmark and benchmark["name"] instanceof String and \
-           "callback" in benchmark and benchmark["callback"] instanceof Callable<I64,<I64>> and \
-           "iteration" in benchmark and benchmark["iteration"] instanceof I64:
-            String benchmarkName = benchmark["name"] as String
-            Callable<I64,<I64>> benchmarkCallback = benchmark["callback"] as Callable<I64,<I64>>
-            I64 benchmarkIteration = benchmark["iteration"] as I64
-            if benchmarkIteration >= 1:
-                puts( "  [{}] {} ({} iterations)".format( position, benchmarkName, benchmarkIteration ) )
-            else:
-                puts( "  [{}] {}".format( position, benchmarkName ) )
-            I64 start = clock()
-            I64 checksum = benchmarkCallback( benchmarkIteration )
-            I64 end = clock()
-            puts( "      Checksum: {}: Time: {}s".format( checksum, ( end - start ) / 1000000.0 ) )
-            totalChecksum += checksum
-    I64 totalEnd = clock()
-    F64 totalElapsed = ( totalEnd - totalStart ) / 1000000.0
-    puts( "  Total checksum: {}".format( totalChecksum ) )
-    puts( "  Total elapsed: {}s".format( totalElapsed ) )
-    return 0
+    
+    """
+    Execute the Colorize benchmark test harness.
+    
+    Returns:
+        I32:
+            Zero when the benchmark assertions pass, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match expectations.
+    
+    Complexity:
+        Time: O(totalIterations)
+        Space: O(1)
+    """
+    
+    ColorizeBenchmarkTest benchmarkFixture = new ColorizeBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "colorize benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the colorize benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the colorize benchmark" )
+    return benchmarkSuite.exitCode()
