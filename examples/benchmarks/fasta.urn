@@ -2,7 +2,7 @@
 # 
 # @author hxAri (hxari)
 # @create 2026-05-04 10:45
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/fasta.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -28,85 +28,311 @@ from uranite.language.int import Int
 from uranite.language.string import String
 from uranite.language.u8 import U8
 from uranite.memory.memory import Memory
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
 class Fasta:
     
+    """
+    Deterministic random generator and symbol selector for the FASTA benchmark.
+    
+    The generator uses the same linear congruential parameters as the original
+    benchmark so the generated sequence workload remains stable.
+    """
+    
     private Int last = 42
-    private Int IM = 139968
-    private Int IA = 3877
-    private Int IC = 29573
+    """ Current linear-congruential generator state """
     
-    public function nextRandom( self, Double max ) -> Double:
-        self.last = ( self.last * self.IA + self.IC ) % self.IM
-        return max * self.last / self.IM
+    private Int modulusValue = 139968
+    """ Modulus used by the linear-congruential generator """
     
-    public function makeCumulative( self, Memory<Double> probs, Int count ) -> Void:
-        Double cp = 0.0
-        for Int i = 0; i < count; i++:
-            cp+= probs.get( i )
-            probs.set( i, cp )
+    private Int multiplierValue = 3877
+    """ Multiplier used by the linear-congruential generator """
     
-    public function selectSymbol( self, Memory<Double> probs, Memory<U8> symbols, Int count ) -> U8:
-        Double r = self.nextRandom( 1.0 )
-        for Int i = 0; i < count; i++:
-            if r < probs.get( i ):
-                return symbols.get( i )
+    private Int incrementValue = 29573
+    """ Increment used by the linear-congruential generator """
+    
+    public function nextRandom( self, Double maximumValue ) -> Double:
+        
+        """
+        Generate the next deterministic pseudo-random value.
+        
+        Parameters:
+            maximumValue:
+                Upper bound scaling factor for the generated value.
+        
+        Returns:
+            Double:
+                A deterministic pseudo-random value in the range
+                [0, maximumValue).
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.last = ( self.last * self.multiplierValue + self.incrementValue ) % self.modulusValue
+        return maximumValue * self.last / self.modulusValue
+    
+    public function makeCumulative( self, Memory<Double> probabilities, Int count ) -> Void:
+        
+        """
+        Convert per-symbol probabilities into cumulative probabilities.
+        
+        Parameters:
+            probabilities:
+                Mutable probability buffer to convert in place.
+            count:
+                Number of probability entries to process.
+        
+        Returns:
+            Void:
+                No value is returned.
+        
+        Complexity:
+            Time: O(count)
+            Space: O(1)
+        """
+        
+        Double cumulativeProbability = 0.0
+        for Int index = 0; index < count; index++:
+            cumulativeProbability+= probabilities.get( index )
+            probabilities.set( index, cumulativeProbability )
+    
+    public function selectSymbol( self, Memory<Double> probabilities, Memory<U8> symbols, Int count ) -> U8:
+        
+        """
+        Select a symbol using the cumulative probability buffers.
+        
+        Parameters:
+            probabilities:
+                Cumulative probabilities for each symbol.
+            symbols:
+                Symbol buffer aligned with the probability buffer.
+            count:
+                Number of selectable symbols.
+        
+        Returns:
+            U8:
+                The selected symbol byte.
+        
+        Complexity:
+            Time: O(count)
+            Space: O(1)
+        """
+        
+        Double randomValue = self.nextRandom( 1.0 )
+        for Int index = 0; index < count; index++:
+            if randomValue < probabilities.get( index ):
+                return symbols.get( index )
         return symbols.get( count - 1 )
 
+public class FastaBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the FASTA benchmark.
+    
+    The fixture preserves the original generation workload and cleanup output
+    while asserting the deterministic generated output size.
+    """
+    
+    public Int sequenceLength
+    """ Total number of base pairs to generate """
+    
+    public Int lineLength
+    """ Number of base pairs emitted per generated line """
+    
+    public Int generatedCount
+    """ Number of base pairs generated during the benchmark run """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this fixture """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this fixture """
+    
+    public Fasta fastaGenerator
+    """ Deterministic generator used by the FASTA benchmark """
+    
+    public Memory<U8> iubSymbols
+    """ Symbol buffer allocated for the IUB alphabet slot from the original benchmark """
+    
+    public Memory<Double> iubProbabilities
+    """ Probability buffer allocated for the IUB alphabet slot from the original benchmark """
+    
+    public Memory<U8> homoSapiensSymbols
+    """ Symbol buffer for the Homo sapiens frequency table """
+    
+    public Memory<Double> homoSapiensProbabilities
+    """ Probability buffer for the Homo sapiens frequency table """
+    
+    public Memory<U8> lineBuffer
+    """ Temporary line buffer used during sequence generation """
+    
+    public function FastaBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the FASTA benchmark fixture with default state.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.sequenceLength = 250000000
+        self.lineLength = 60
+        self.generatedCount = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+        self.fastaGenerator = new Fasta()
+        self.iubSymbols = new Memory<U8>( 15 )
+        self.iubProbabilities = new Memory<Double>( 15 )
+        self.homoSapiensSymbols = new Memory<U8>( 4 )
+        self.homoSapiensProbabilities = new Memory<Double>( 4 )
+        self.lineBuffer = new Memory<U8>( self.lineLength + 1 )
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Reset fixture state and allocate fresh buffers before the benchmark runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.setUpCount++
+        self.sequenceLength = 250000000
+        self.lineLength = 60
+        self.generatedCount = 0
+        self.fastaGenerator = new Fasta()
+        self.iubSymbols = new Memory<U8>( 15 )
+        self.iubProbabilities = new Memory<Double>( 15 )
+        self.homoSapiensSymbols = new Memory<U8>( 4 )
+        self.homoSapiensProbabilities = new Memory<Double>( 4 )
+        self.lineBuffer = new Memory<U8>( self.lineLength + 1 )
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Release benchmark buffers and emit the original cleanup output lines.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+        puts( "             cleanup iubSymbols" )
+        self.iubSymbols.free()
+        puts( "             cleanup iubProbs" )
+        self.iubProbabilities.free()
+        puts( "             cleanup homoSymbols" )
+        self.homoSapiensSymbols.free()
+        puts( "             cleanup homoProbs" )
+        self.homoSapiensProbabilities.free()
+        puts( "             cleanup buffer" )
+        self.lineBuffer.free()
+        puts( "             cleanup done" )
+    
+    public function testInitialization( self ) -> Void:
+        
+        """
+        Initialize the FASTA symbol tables used by the generation workload.
+        
+        Raises:
+            AssertionError: When the cumulative probability initialization does
+                not produce a valid terminal probability.
+        """
+        
+        puts( "             Uranite Extreme Fasta Benchmark (n={})".format( self.sequenceLength ) )
+        puts( "             [0] initializing fasta routine" )
+        self.homoSapiensSymbols.set( 0, 'a' as U8 )
+        self.homoSapiensProbabilities.set( 0, 0.3029549426680 )
+        self.homoSapiensSymbols.set( 1, 'c' as U8 )
+        self.homoSapiensProbabilities.set( 1, 0.1979883004921 )
+        self.homoSapiensSymbols.set( 2, 'g' as U8 )
+        self.homoSapiensProbabilities.set( 2, 0.1975473066391 )
+        self.homoSapiensSymbols.set( 3, 't' as U8 )
+        self.homoSapiensProbabilities.set( 3, 0.3015094502008 )
+        puts( "             [1] executing make cumulative routine" )
+        I64 cumulativeStartTime = clock()
+        self.fastaGenerator.makeCumulative( self.homoSapiensProbabilities, 4 )
+        I64 cumulativeEndTime = clock()
+        Double cumulativeElapsedSeconds = ( cumulativeEndTime - cumulativeStartTime ) / 1000000.0
+        puts( "                 make cumulative routine elapsed time: {} seconds".format( cumulativeElapsedSeconds ) )
+        assertTrue( self.homoSapiensProbabilities.get( 3 ) > 0.999999, "cumulative probability ends at one" )
+        assertTrue( cumulativeElapsedSeconds >= 0.0, "cumulative elapsed time is not negative" )
+    
+    public function testGeneration( self ) -> Void:
+        
+        """
+        Generate the FASTA output workload and assert the generated count.
+        
+        Raises:
+            AssertionError: When the generated base-pair count differs from the
+                configured sequence length.
+        """
+        
+        self.generatedCount = 0
+        puts( "             [2] executing main generation sequence" )
+        I64 generationStartTime = clock()
+        while self.generatedCount < self.sequenceLength:
+            Int remainingCount = self.sequenceLength - self.generatedCount
+            Int currentLineLength = self.lineLength
+            if remainingCount < self.lineLength:
+                currentLineLength = remainingCount
+            for Int symbolIndex = 0; symbolIndex < currentLineLength; symbolIndex++:
+                self.lineBuffer.set( symbolIndex, self.fastaGenerator.selectSymbol( self.homoSapiensProbabilities, self.homoSapiensSymbols, 4 ) )
+            self.lineBuffer.set( currentLineLength, '\n' as U8 )
+            self.generatedCount+= currentLineLength
+        I64 generationEndTime = clock()
+        Double generationElapsedSeconds = ( generationEndTime - generationStartTime ) / 1000000.0
+        puts( "                 main generation sequence elapsed time: {} seconds".format( generationElapsedSeconds ) )
+        assertEqI64( self.sequenceLength, self.generatedCount, "generated base-pair count matches the configured sequence length" )
+        assertTrue( generationElapsedSeconds >= 0.0, "generation elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Run the FASTA benchmark phases in their original order.
+        
+        Raises:
+            AssertionError: When the benchmark workload produces an unexpected
+                deterministic result.
+        """
+        
+        I64 totalStartTime = clock()
+        self.testInitialization()
+        self.testGeneration()
+        I64 totalEndTime = clock()
+        Double totalElapsedSeconds = ( totalEndTime - totalStartTime ) / 1000000.0
+        puts( "             generated {} base pairs".format( self.sequenceLength ) )
+        puts( "             elapsed time: {} seconds".format( totalElapsedSeconds ) )
+        assertTrue( totalElapsedSeconds >= 0.0, "total elapsed time is not negative" )
+
 public function main() -> I32:
-    Int n = 250000000
-    puts( "Uranite Extreme Fasta Benchmark (n={})".format( n ) )
-    puts( "-   initializing fasta routine" )
-    I64 totalStart = clock()
-    Fasta fasta = new Fasta()
-    Memory<U8> iubSymbols = new Memory<U8>( 15 )
-    Memory<Double> iubProbs = new Memory<Double>( 15 )
-    Memory<U8> homoSymbols = new Memory<U8>( 4 )
-    Memory<Double> homoProbs = new Memory<Double>( 4 )
-    homoSymbols.set( 0, 'a' as U8 )
-    homoProbs.set( 0, 0.3029549426680 )
-    homoSymbols.set( 1, 'c' as U8 )
-    homoProbs.set( 1, 0.1979883004921 )
-    homoSymbols.set( 2, 'g' as U8 )
-    homoProbs.set( 2, 0.1975473066391 )
-    homoSymbols.set( 3, 't' as U8 )
-    homoProbs.set( 3, 0.3015094502008 )
-    puts( "    executing make cumulative routine" )
-    I64 cumStart = clock()
-    fasta.makeCumulative( homoProbs, 4 )
-    I64 cumEnd = clock()
-    Double cumElapsed = ( cumEnd - cumStart ) / 1000000.0
-    puts( "    make cumulative routine elapsed time: {} seconds".format( cumElapsed ) )
-    Int LINE_LENGTH = 60
-    Memory<U8> buffer = new Memory<U8>( LINE_LENGTH + 1 )
-    defer:
-        puts( "cleanup iubSymbols" )
-        iubSymbols.free()
-        puts( "cleanup iubProbs" )
-        iubProbs.free()
-        puts( "cleanup homoSymbols" )
-        homoSymbols.free()
-        puts( "cleanup homoProbs" )
-        homoProbs.free()
-        puts( "cleanup buffer" )
-        buffer.free()
-    defer puts( "cleanup done" )
-    Int generated = 0
-    puts( "-   executing main generation sequence" )
-    I64 genStart = clock()
-    while generated < n:
-        Int toGenerate = LINE_LENGTH
-        if n - generated < LINE_LENGTH:
-            toGenerate = n - generated
-        for Int i = 0; i < toGenerate; i++:
-            buffer.set( i, fasta.selectSymbol( homoProbs, homoSymbols, 4 ) )
-        buffer.set( toGenerate, '\n' as U8 )
-        generated+= toGenerate
-    I64 genEnd = clock()
-    Double genElapsed = ( genEnd - genStart ) / 1000000.0
-    puts( "    main generation sequence elapsed time: {} seconds".format( genElapsed ) )
-    I64 totalEnd = clock()
-    Double totalElapsed = ( totalEnd - totalStart ) / 1000000.0
-    puts( "generated {} base pairs".format( n ) )
-    puts( "elapsed time: {} seconds".format( totalElapsed ) )
-    return 0
+    
+    """
+    Execute the FASTA benchmark as a TestCase-backed suite.
+    
+    Returns:
+        I32:
+            Zero when the benchmark assertions pass, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match the
+            expected single-case execution.
+    """
+    
+    FastaBenchmarkTest fixture = new FastaBenchmarkTest()
+    Test suite = new Test( fixture.__qualified__ )
+    suite.runCase( "fasta benchmark", fixture, fixture.testBenchmark )
+    assertEqI64( 1, fixture.setUpCount, "setUp runs once for the fasta benchmark case" )
+    assertEqI64( 1, fixture.tearDownCount, "tearDown runs once for the fasta benchmark case" )
+    return suite.exitCode()
