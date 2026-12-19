@@ -425,6 +425,13 @@ namespace uranite::semantic {
 			void validateConstructorPromotion( ast::nodes::FunctionDeclaration& declaration );
 			
 			/**
+			 * @brief Collects the fields a constructor initializes, directly or through control-flow bodies.
+			 * @param constructor The constructor function declaration to scan.
+			 * @param initializedFieldNames Set updated with promoted parameters and `self.field` assignment targets.
+			 */
+			void collectConstructorInitializedFields( ast::nodes::FunctionDeclaration& constructor, std::unordered_set<std::string>& initializedFieldNames );
+			
+			/**
 			 * @brief Performs the first pass registration of type declarations.
 			 * @param declaration The declaration shared pointer.
 			 */
