@@ -875,7 +875,7 @@ namespace uranite::ir::hir {
 		}
 	
 	};
-
+	
 	/**
 	 * @brief First-class method reference expression.
 	 *
