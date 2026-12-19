@@ -2030,73 +2030,7 @@ namespace uranite::semantic {
 				if( constructorMethod->kind == ast::Node::Kind::FunctionDeclaration ) {
 					ast::nodes::FunctionDeclaration& constructorFunction = static_cast<ast::nodes::FunctionDeclaration&>( *constructorMethod );
 					if( constructorFunction.name == declaration.name ) {
-						for( ast::nodes::FunctionParameterSharedPointer& propertyParameter : constructorFunction.parameters ) {
-							if( propertyParameter->isProperty ) {
-								initializedFieldNames.insert( propertyParameter->name );
-							}
-						}
-						std::vector<std::vector<ast::nodes::StatementSharedPointer>*> statementStack;
-						statementStack.push_back( &constructorFunction.body );
-						while( statementStack.empty() == false ) {
-							std::vector<ast::nodes::StatementSharedPointer>* currentStatements = statementStack.back();
-							statementStack.pop_back();
-							for( ast::nodes::StatementSharedPointer& bodyStatement : *currentStatements ) {
-								if( bodyStatement == nullptr ) {
-									continue;
-								}
-								if( bodyStatement->kind == ast::Node::Kind::AssignmentStatement ) {
-									ast::nodes::AssignStatement& assignStatement = static_cast<ast::nodes::AssignStatement&>( *bodyStatement );
-									if( assignStatement.target && assignStatement.target->kind == ast::Node::Kind::MemberAccessExpression ) {
-										ast::nodes::MemberAccessExpression& memberExpression = static_cast<ast::nodes::MemberAccessExpression&>( *assignStatement.target );
-										if( memberExpression.object && memberExpression.object->kind == ast::Node::Kind::SelfExpression ) {
-											initializedFieldNames.insert( memberExpression.member );
-										}
-									}
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::IfStatement ) {
-									ast::nodes::IfStatement& ifStatement = static_cast<ast::nodes::IfStatement&>( *bodyStatement );
-									statementStack.push_back( &ifStatement.thenBody );
-									if( ifStatement.elseBody.empty() == false ) {
-										statementStack.push_back( &ifStatement.elseBody );
-									}
-									for( std::pair<ast::nodes::ExpressionSharedPointer, std::vector<ast::nodes::StatementSharedPointer>>& elifBranch : ifStatement.elifBranches ) {
-										statementStack.push_back( &elifBranch.second );
-									}
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::ForStatement ) {
-									ast::nodes::ForStatement& forStatement = static_cast<ast::nodes::ForStatement&>( *bodyStatement );
-									statementStack.push_back( &forStatement.body );
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::WhileStatement ) {
-									ast::nodes::WhileStatement& whileStatement = static_cast<ast::nodes::WhileStatement&>( *bodyStatement );
-									statementStack.push_back( &whileStatement.body );
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::TryCatchStatement ) {
-									ast::nodes::TryCatchStatement& tryCatchStatement = static_cast<ast::nodes::TryCatchStatement&>( *bodyStatement );
-									statementStack.push_back( &tryCatchStatement.tryBody );
-									if( tryCatchStatement.finallyBody.empty() == false ) {
-										statementStack.push_back( &tryCatchStatement.finallyBody );
-									}
-									for( ast::nodes::ExceptionClause& exceptionClause : tryCatchStatement.exceptionClauses ) {
-										statementStack.push_back( &exceptionClause.body );
-									}
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::BlockStatement ) {
-									ast::nodes::BlockStatement& blockStatement = static_cast<ast::nodes::BlockStatement&>( *bodyStatement );
-									statementStack.push_back( &blockStatement.statements );
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::UnsafeBlock ) {
-									ast::nodes::UnsafeBlockStatement& unsafeBlockStatement = static_cast<ast::nodes::UnsafeBlockStatement&>( *bodyStatement );
-									statementStack.push_back( &unsafeBlockStatement.body );
-								}
-								else if( bodyStatement->kind == ast::Node::Kind::MatchStatement ) {
-									ast::nodes::MatchStatement& matchStatement = static_cast<ast::nodes::MatchStatement&>( *bodyStatement );
-									for( ast::nodes::MatchArmNodeSharedPointer& matchArm : matchStatement.arms ) {
-										statementStack.push_back( &matchArm->body );
-									}
-								}
-							}
-						}
+						this->collectConstructorInitializedFields( constructorFunction, initializedFieldNames );
 					}
 				}
 			}
@@ -2377,6 +2311,76 @@ namespace uranite::semantic {
 				declaration.name
 			);
 			this->diagnostic.error( parameter->source, promotionErrorMessage );
+		}
+	}
+	
+	void Analyzer::collectConstructorInitializedFields( ast::nodes::FunctionDeclaration& constructor, std::unordered_set<std::string>& initializedFieldNames ) {
+		for( ast::nodes::FunctionParameterSharedPointer& parameter : constructor.parameters ) {
+			if( parameter->isProperty ) {
+				initializedFieldNames.insert( parameter->name );
+			}
+		}
+		std::vector<std::vector<ast::nodes::StatementSharedPointer>*> statementStack;
+		statementStack.push_back( &constructor.body );
+		while( statementStack.empty() == false ) {
+			std::vector<ast::nodes::StatementSharedPointer>* currentStatements = statementStack.back();
+			statementStack.pop_back();
+			for( ast::nodes::StatementSharedPointer& bodyStatement : *currentStatements ) {
+				if( bodyStatement == nullptr ) {
+					continue;
+				}
+				if( bodyStatement->kind == ast::Node::Kind::AssignmentStatement ) {
+					ast::nodes::AssignStatement& assignStatement = static_cast<ast::nodes::AssignStatement&>( *bodyStatement );
+					if( assignStatement.target && assignStatement.target->kind == ast::Node::Kind::MemberAccessExpression ) {
+						ast::nodes::MemberAccessExpression& memberExpression = static_cast<ast::nodes::MemberAccessExpression&>( *assignStatement.target );
+						if( memberExpression.object && memberExpression.object->kind == ast::Node::Kind::SelfExpression ) {
+							initializedFieldNames.insert( memberExpression.member );
+						}
+					}
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::IfStatement ) {
+					ast::nodes::IfStatement& ifStatement = static_cast<ast::nodes::IfStatement&>( *bodyStatement );
+					statementStack.push_back( &ifStatement.thenBody );
+					if( ifStatement.elseBody.empty() == false ) {
+						statementStack.push_back( &ifStatement.elseBody );
+					}
+					for( std::pair<ast::nodes::ExpressionSharedPointer, std::vector<ast::nodes::StatementSharedPointer>>& elifBranch : ifStatement.elifBranches ) {
+						statementStack.push_back( &elifBranch.second );
+					}
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::ForStatement ) {
+					ast::nodes::ForStatement& forStatement = static_cast<ast::nodes::ForStatement&>( *bodyStatement );
+					statementStack.push_back( &forStatement.body );
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::WhileStatement ) {
+					ast::nodes::WhileStatement& whileStatement = static_cast<ast::nodes::WhileStatement&>( *bodyStatement );
+					statementStack.push_back( &whileStatement.body );
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::TryCatchStatement ) {
+					ast::nodes::TryCatchStatement& tryCatchStatement = static_cast<ast::nodes::TryCatchStatement&>( *bodyStatement );
+					statementStack.push_back( &tryCatchStatement.tryBody );
+					if( tryCatchStatement.finallyBody.empty() == false ) {
+						statementStack.push_back( &tryCatchStatement.finallyBody );
+					}
+					for( ast::nodes::ExceptionClause& exceptionClause : tryCatchStatement.exceptionClauses ) {
+						statementStack.push_back( &exceptionClause.body );
+					}
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::BlockStatement ) {
+					ast::nodes::BlockStatement& blockStatement = static_cast<ast::nodes::BlockStatement&>( *bodyStatement );
+					statementStack.push_back( &blockStatement.statements );
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::UnsafeBlock ) {
+					ast::nodes::UnsafeBlockStatement& unsafeBlockStatement = static_cast<ast::nodes::UnsafeBlockStatement&>( *bodyStatement );
+					statementStack.push_back( &unsafeBlockStatement.body );
+				}
+				else if( bodyStatement->kind == ast::Node::Kind::MatchStatement ) {
+					ast::nodes::MatchStatement& matchStatement = static_cast<ast::nodes::MatchStatement&>( *bodyStatement );
+					for( ast::nodes::MatchArmNodeSharedPointer& matchArm : matchStatement.arms ) {
+						statementStack.push_back( &matchArm->body );
+					}
+				}
+			}
 		}
 	}
 	
@@ -4089,6 +4093,10 @@ namespace uranite::semantic {
 				}
 			}
 			if( fieldInformation ) {
+				if( this->isAnalyzingAssignTarget_ == false && fieldInformation->isInitialized == false && expression.object && expression.object->kind == ast::Node::Kind::SelfExpression ) {
+					std::string uninitializedFieldErrorMessage = fmt::format( "use of uninitialized field \"{}\" of struct \"{}\"", expression.member, structType->qualified );
+					this->diagnostic.error( expression.source, uninitializedFieldErrorMessage );
+				}
 				TypeSharedPointer fieldType = fieldInformation->type;
 				lookup::SourceSharedPointer memberSource = expression.memberSource ? expression.memberSource : expression.source;
 				SymbolSharedPointer fieldSymbol = std::make_shared<Symbol>( fieldInformation->name, Symbol::Kind::Field, memberSource, fieldType );
@@ -5027,7 +5035,6 @@ namespace uranite::semantic {
 			structType->fields.push_back( fieldInformation );
 			SymbolSharedPointer fieldSymbol = std::make_shared<Symbol>( fieldDeclaration->name, Symbol::Kind::Field, fieldDeclaration->source, fieldInformation.type );
 			fieldSymbol->access = fieldDeclaration->access;
-			fieldSymbol->isInitialized = true;
 			this->currentScope->define( fieldDeclaration->name, fieldSymbol );
 		}
 		for( ast::nodes::DeclarationSharedPointer& methodDeclaration : declaration.methods ) {
@@ -5065,8 +5072,44 @@ namespace uranite::semantic {
 				structType->fields.push_back( propertyFieldInformation );
 				SymbolSharedPointer propertySymbol = std::make_shared<Symbol>( propertyParameter->name, Symbol::Kind::Field, propertyParameter->source, propertyFieldInformation.type );
 				propertySymbol->access = propertyParameter->propertyAccess;
-				propertySymbol->isInitialized = true;
 				this->currentScope->define( propertyParameter->name, propertySymbol );
+			}
+		}
+		if( declaration.isBuiltin ) {
+			for( FieldInfo& fieldInfo : structType->fields ) {
+				fieldInfo.isInitialized = true;
+				SymbolSharedPointer fieldSymbol = this->currentScope->lookupLocal( fieldInfo.name );
+				if( fieldSymbol != nullptr ) {
+					fieldSymbol->isInitialized = true;
+				}
+			}
+		}
+		else {
+			std::unordered_set<std::string> initializedFieldNames;
+			for( FieldInfo& existingField : structType->fields ) {
+				if( existingField.isInitialized ) {
+					initializedFieldNames.insert( existingField.name );
+				}
+			}
+			for( ast::nodes::FieldDeclarationSharedPointer& fieldDeclaration : declaration.fields ) {
+				if( fieldDeclaration->defaultValue != nullptr ) {
+					initializedFieldNames.insert( fieldDeclaration->name );
+				}
+			}
+			for( ast::nodes::DeclarationSharedPointer& constructorMethod : declaration.methods ) {
+				if( constructorMethod->kind == ast::Node::Kind::FunctionDeclaration ) {
+					ast::nodes::FunctionDeclaration& constructorFunction = static_cast<ast::nodes::FunctionDeclaration&>( *constructorMethod );
+					if( constructorFunction.name == declaration.name ) {
+						this->collectConstructorInitializedFields( constructorFunction, initializedFieldNames );
+					}
+				}
+			}
+			for( FieldInfo& fieldInfo : structType->fields ) {
+				fieldInfo.isInitialized = initializedFieldNames.count( fieldInfo.name ) > 0 || ( fieldInfo.type && fieldInfo.type->kind == Type::Kind::Optional );
+				SymbolSharedPointer fieldSymbol = this->currentScope->lookupLocal( fieldInfo.name );
+				if( fieldSymbol != nullptr ) {
+					fieldSymbol->isInitialized = fieldInfo.isInitialized;
+				}
 			}
 		}
 		for( ast::nodes::DeclarationSharedPointer& methodDeclaration : declaration.methods ) {
