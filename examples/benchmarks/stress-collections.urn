@@ -1,26 +1,26 @@
 
-# 
+#
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/stress-collections.urn
-# 
+#
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
 # Uranite License under GNU General Public License v3
-# 
+#
 # Advanced stress test for collection types (ArrayList, HashMap, HashSet).
 # Performs extensive insertions, lookups, and aggregations across massive datasets
 # to benchmark collection resizing, memory throughput, and hashing performance.
 # Includes elapsed time tracking per individual phase.
-# 
+#
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
 # any later version.
-# 
+#
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
-# 
+#
 
 package uranite.examples.benchmarks.stress-collections
 
@@ -29,77 +29,320 @@ from uranite.collection.hash-map import HashMap
 from uranite.collection.hash-set import HashSet
 from uranite.convert.convert import intToString
 from uranite.functions.externs import clock
-from uranite.io.console import putsln
+from uranite.io.console import puts
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
 function runArrayListStress() -> I64:
-    ArrayList<I64> list = new ArrayList<I64>()
-    I64 i = 0
-    while i < 500000:
-        list.add( i )
-        i = i + 1
+    
+    """
+    Insert five hundred thousand I64 values into an ArrayList and sum their last decimal digits.
+    
+    Returns:
+        I64:
+            Deterministic checksum accumulated from every stored value.
+    
+    Complexity:
+        Time: O(500000)
+        Space: O(500000)
+    """
+    
+    ArrayList<I64> stressList = new ArrayList<I64>()
+    I64 insertIndex = 0
+    while insertIndex < 500000:
+        stressList.add( insertIndex )
+        insertIndex = insertIndex + 1
     I64 accumulator = 0
-    i = 0
-    while i < 500000:
-        I64 value = list.get( i )
-        accumulator = accumulator + ( value % 10 )
-        i = i + 1
+    I64 readIndex = 0
+    while readIndex < 500000:
+        I64 storedValue = stressList.get( readIndex )
+        accumulator = accumulator + ( storedValue % 10 )
+        readIndex = readIndex + 1
     return accumulator
 
 function runHashMapStress() -> I64:
-    HashMap<String, I64> map = new HashMap<String, I64>()
-    I64 i = 0
-    while i < 100000:
-        String key = intToString( i )
-        map.put( key, i )
-        i = i + 1
+    
+    """
+    Insert one hundred thousand string-keyed entries into a HashMap and count present lookups.
+    
+    Returns:
+        I64:
+            Number of lookup keys found in the populated HashMap.
+    
+    Complexity:
+        Time: O(150000)
+        Space: O(100000)
+    """
+    
+    HashMap<String, I64> stressMap = new HashMap<String, I64>()
+    I64 insertIndex = 0
+    while insertIndex < 100000:
+        String insertionKey = intToString( insertIndex )
+        stressMap.put( insertionKey, insertIndex )
+        insertIndex = insertIndex + 1
     I64 matchCount = 0
-    i = 0
-    while i < 150000:
-        String lookupKey = intToString( i )
-        if map.containsKey( lookupKey ):
+    I64 lookupIndex = 0
+    while lookupIndex < 150000:
+        String lookupKey = intToString( lookupIndex )
+        if stressMap.containsKey( lookupKey ):
             matchCount = matchCount + 1
-        i = i + 1
+        lookupIndex = lookupIndex + 1
     return matchCount
 
 function runHashSetStress() -> I64:
-    HashSet<String> set = new HashSet<String>()
-    I64 i = 0
-    while i < 100000:
-        String key = intToString( i )
-        set.add( key )
-        i = i + 2
+    
+    """
+    Add every second key up to one hundred thousand to a HashSet and count present lookups.
+    
+    Returns:
+        I64:
+            Number of lookup keys found in the populated HashSet.
+    
+    Complexity:
+        Time: O(100000)
+        Space: O(50000)
+    """
+    
+    HashSet<String> stressSet = new HashSet<String>()
+    I64 insertIndex = 0
+    while insertIndex < 100000:
+        String insertionKey = intToString( insertIndex )
+        stressSet.add( insertionKey )
+        insertIndex = insertIndex + 2
     I64 foundCount = 0
-    i = 0
-    while i < 100000:
-        String lookupKey = intToString( i )
-        if set.exists( lookupKey ):
+    I64 lookupIndex = 0
+    while lookupIndex < 100000:
+        String lookupKey = intToString( lookupIndex )
+        if stressSet.exists( lookupKey ):
             foundCount = foundCount + 1
-        i = i + 1
+        lookupIndex = lookupIndex + 1
     return foundCount
 
+public class StressCollectionsBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the advanced collections stress benchmark.
+    
+    The fixture owns the three collections used by the workload, records elapsed time for
+    each phase, and asserts the deterministic checksum and hit counts produced by the
+    original benchmark computations.
+    """
+    
+    public ArrayList<I64> stressList
+    """ ArrayList fixture populated by the ArrayList stress phase """
+    
+    public HashMap<String, I64> stressMap
+    """ HashMap fixture populated by the HashMap stress phase """
+    
+    public HashSet<String> stressSet
+    """ HashSet fixture populated by the HashSet stress phase """
+    
+    public I64 listChecksum
+    """ Checksum computed from the values stored in the ArrayList fixture """
+    
+    public I64 mapHits
+    """ Number of HashMap lookups that matched an inserted key """
+    
+    public I64 setHits
+    """ Number of HashSet lookups that matched an inserted key """
+    
+    public I64 totalStartClock
+    """ Clock reading captured before the first benchmark phase starts """
+    
+    public I64 totalEndClock
+    """ Clock reading captured after the last benchmark phase completes """
+    
+    public Double totalElapsedSeconds
+    """ Total elapsed time in seconds across all three benchmark phases """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this test case """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this test case """
+    
+    public function StressCollectionsBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the collections stress fixture with freshly allocated collections and zeroed counters.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.stressList = new ArrayList<I64>()
+        self.stressMap = new HashMap<String, I64>()
+        self.stressSet = new HashSet<String>()
+        self.listChecksum = 0
+        self.mapHits = 0
+        self.setHits = 0
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.totalElapsedSeconds = 0.0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Reset fixture collections and recorded metrics before the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.setUpCount++
+        self.stressList = new ArrayList<I64>()
+        self.stressMap = new HashMap<String, I64>()
+        self.stressSet = new HashSet<String>()
+        self.listChecksum = 0
+        self.mapHits = 0
+        self.setHits = 0
+        self.totalStartClock = 0
+        self.totalEndClock = 0
+        self.totalElapsedSeconds = 0.0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Clear owned collections and record the teardown after the benchmark case runs.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+        self.stressList.clear()
+        self.stressMap.clear()
+        self.stressSet.clear()
+    
+    public function testArrayListPhase( self ) -> Void:
+        
+        """
+        Run the ArrayList stress workload and print its checksum and elapsed time.
+        
+        Raises:
+            AssertionError: When the ArrayList checksum differs from the reference result.
+        
+        Complexity:
+            Time: O(500000)
+            Space: O(500000)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.listChecksum = runArrayListStress()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [0] ArrayList completed with checksum: {} in {} seconds".format( self.listChecksum, elapsedSeconds ) )
+        assertEqI64( 2250000, self.listChecksum, "ArrayList checksum matches the reference workload" )
+    
+    public function testHashMapPhase( self ) -> Void:
+        
+        """
+        Run the HashMap stress workload and print its hit count and elapsed time.
+        
+        Raises:
+            AssertionError: When the HashMap hit count differs from the reference result.
+        
+        Complexity:
+            Time: O(150000)
+            Space: O(100000)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.mapHits = runHashMapStress()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [1] HashMap completed with hits: {} in {} seconds".format( self.mapHits, elapsedSeconds ) )
+        assertEqI64( 100000, self.mapHits, "HashMap hit count matches the reference workload" )
+    
+    public function testHashSetPhase( self ) -> Void:
+        
+        """
+        Run the HashSet stress workload and print its hit count and elapsed time.
+        
+        Raises:
+            AssertionError: When the HashSet hit count differs from the reference result.
+        
+        Complexity:
+            Time: O(100000)
+            Space: O(50000)
+        """
+        
+        I64 phaseStartClock = clock()
+        self.setHits = runHashSetStress()
+        I64 phaseEndClock = clock()
+        Double elapsedSeconds = ( phaseEndClock - phaseStartClock ) / 1000000.0
+        puts( "             [2] HashSet completed with hits: {} in {} seconds".format( self.setHits, elapsedSeconds ) )
+        assertEqI64( 50000, self.setHits, "HashSet hit count matches the reference workload" )
+    
+    public function reportTotalElapsed( self ) -> Void:
+        
+        """
+        Report total benchmark elapsed time after all stress phases complete.
+        
+        Raises:
+            AssertionError: When the measured total elapsed time is negative.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.totalEndClock = clock()
+        self.totalElapsedSeconds = ( self.totalEndClock - self.totalStartClock ) / 1000000.0
+        puts( "             Total Elapsed time: {} seconds".format( self.totalElapsedSeconds ) )
+        puts( "             Advanced stress collections test PASSED" )
+        assertTrue( self.totalElapsedSeconds >= 0.0, "Total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Execute the collections stress phases in the original benchmark order.
+        
+        Raises:
+            AssertionError: When any stress phase produces an unexpected deterministic result.
+        
+        Complexity:
+            Time: O(750000)
+            Space: O(500000)
+        """
+        
+        puts( "             Starting Advanced Collections Stress Benchmark..." )
+        self.totalStartClock = clock()
+        self.testArrayListPhase()
+        self.testHashMapPhase()
+        self.testHashSetPhase()
+        self.reportTotalElapsed()
+
 public function main() -> I32:
-    putsln( "Starting Advanced Collections Stress Benchmark..." )
-    I64 startTotal = clock()
-    I64 startArray = clock()
-    I64 arraySum = runArrayListStress()
-    I64 endArray = clock()
-    Double elapsedArray = ( endArray - startArray ) / 1000000.0
-    String arraySumStr = intToString( arraySum )
-    putsln( "- ArrayList completed with checksum: " + arraySumStr + " in ", elapsedArray, " seconds" )
-    I64 startMap = clock()
-    I64 mapHits = runHashMapStress()
-    I64 endMap = clock()
-    Double elapsedMap = ( endMap - startMap ) / 1000000.0
-    String mapHitsStr = intToString( mapHits )
-    putsln( "- HashMap completed with hits: " + mapHitsStr + " in ", elapsedMap, " seconds" )
-    I64 startSet = clock()
-    I64 setHits = runHashSetStress()
-    I64 endSet = clock()
-    Double elapsedSet = ( endSet - startSet ) / 1000000.0
-    String setHitsStr = intToString( setHits )
-    putsln( "- HashSet completed with hits: " + setHitsStr + " in ", elapsedSet, " seconds" )
-    I64 endTotal = clock()
-    Double elapsedTotal = ( endTotal - startTotal ) / 1000000.0
-    putsln( "Total Elapsed time: ", elapsedTotal, " seconds" )
-    putsln( "Advanced stress collections test PASSED" )
-    return 0
+    
+    """
+    Execute the collections stress benchmark as a TestCase-backed suite.
+    
+    Returns:
+        I32:
+            Zero when every benchmark assertion passes, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match the expected single case run.
+    
+    Complexity:
+        Time: O(750000)
+        Space: O(500000)
+    """
+    
+    StressCollectionsBenchmarkTest benchmarkFixture = new StressCollectionsBenchmarkTest()
+    Test benchmarkSuite = new Test( benchmarkFixture.__qualified__ )
+    benchmarkSuite.runCase( "stress-collections benchmark", benchmarkFixture, benchmarkFixture.testBenchmark )
+    assertEqI64( 1, benchmarkFixture.setUpCount, "setUp runs once for the stress-collections benchmark" )
+    assertEqI64( 1, benchmarkFixture.tearDownCount, "tearDown runs once for the stress-collections benchmark" )
+    return benchmarkSuite.exitCode()
