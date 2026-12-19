@@ -8202,7 +8202,6 @@ namespace uranite::ir::mir {
  				break;
  			}
  			llvm::Value* argumentValue = this->loadVariableValue( instruction.sourceOperands[argumentIndex] );
-
  			if( argumentValue == nullptr ) {
  				if( argumentIndex < expectedParamCount ) {
  					arguments.push_back( llvm::Constant::getNullValue( calleeType->getParamType( argumentIndex ) ) );
