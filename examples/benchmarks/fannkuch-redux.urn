@@ -2,7 +2,7 @@
 # 
 # @author hxAri (hxari)
 # @create 2025-02-24 15:15
-# @update 2026-12-04 00:21
+# @update 2026-12-20 00:39
 # @github https://github.com/uranite-lang/uranite/blob/prod/examples/benchmarks/fannkuch-redux.urn
 # 
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -26,70 +26,210 @@ from uranite.functions.externs import clock
 from uranite.io.console import puts
 from uranite.language.int import Int
 from uranite.memory.memory import Memory
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
 
-function fannkuch( Int n ) -> Int:
-    Memory<Int> perm = new Memory<Int>( n )
-    Memory<Int> perm1 = new Memory<Int>( n )
-    Memory<Int> count = new Memory<Int>( n )
-    for Int i = 0; i < n; i++:
-        perm1.set( i, i )
-    Int r = n
-    Int checkSum = 0
-    Int maxFlipsCount = 0
-    Int nperm = 0
-    while True:
-        while r != 1:
-            count.set( r - 1, r )
-            r = r - 1
-        for Int i = 0; i < n; i++:
-            perm.set( i, perm1.get( i ) )
-        Int flipsCount = 0
-        Int k = perm.get( 0 )
-        while k != 0:
-            Int k2 = ( k + 1 ) >> 1
-            for Int i = 0; i < k2; i++:
-                Int temp = perm.get( i )
-                perm.set( i, perm.get( k - i ) )
-                perm.set( k - i, temp )
-            flipsCount++
-            k = perm.get( 0 )
-        if flipsCount > maxFlipsCount:
-            maxFlipsCount = flipsCount
-        if ( nperm % 2 ) == 0:
-            checkSum += flipsCount
-        else:
-            checkSum -= flipsCount
+public class FannkuchReduxBenchmarkTest extends TestCase:
+    
+    """
+    TestCase harness for the fannkuch-redux benchmark.
+    
+    The fixture preserves the original permutation and pancake-flip workload
+    while asserting the deterministic checksum and maximum flip count.
+    """
+    
+    public Int permutationSize
+    """ Input size for the fannkuch-redux permutation workload """
+    
+    public Int checksum
+    """ Deterministic checksum produced by the fannkuch-redux computation """
+    
+    public Int maximumFlipCount
+    """ Maximum number of flips observed for the configured permutation size """
+    
+    public I64 setUpCount
+    """ Number of times setUp has executed for this fixture """
+    
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this fixture """
+    
+    public function FannkuchReduxBenchmarkTest( self ) -> Void:
+        
+        """
+        Create the fannkuch-redux benchmark fixture with default state.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( self.__qualified__ )
+        self.permutationSize = 11
+        self.checksum = 0
+        self.maximumFlipCount = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+    
+    public override function setUp( self ) -> Void:
+        
+        """
+        Reset per-run fixture state before the benchmark case executes.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.setUpCount++
+        self.permutationSize = 11
+        self.checksum = 0
+        self.maximumFlipCount = 0
+    
+    public override function tearDown( self ) -> Void:
+        
+        """
+        Record teardown execution after the benchmark case completes.
+        
+        The benchmark allocates temporary memories inside the computation and
+        releases them before returning, so teardown only tracks lifecycle
+        accounting for the TestCase harness.
+        
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        self.tearDownCount++
+    
+    public function computeFannkuchRedux( self, Int permutationSize ) -> Int:
+        
+        """
+        Compute the fannkuch-redux checksum and maximum flip count.
+        
+        Parameters:
+            permutationSize:
+                The number of elements in each generated permutation.
+        
+        Returns:
+            Int:
+                The maximum number of flips observed for any permutation.
+        
+        Complexity:
+            Time: O(permutationSize! * permutationSize)
+            Space: O(permutationSize)
+        """
+        
+        Memory<Int> permutation = new Memory<Int>( permutationSize )
+        Memory<Int> currentPermutation = new Memory<Int>( permutationSize )
+        Memory<Int> rotationCounts = new Memory<Int>( permutationSize )
+        for Int index = 0; index < permutationSize; index++:
+            currentPermutation.set( index, index )
+        Int rotationSize = permutationSize
+        Int checksumValue = 0
+        Int maximumFlips = 0
+        Int permutationIndex = 0
         while True:
-            if r == n:
-                delete perm
-                delete perm1
-                delete count
-                puts( "    checkSum: {}".format( checkSum ) )
-                return maxFlipsCount
-            Int first = perm1.get( 0 )
-            for Int i = 0; i < r; i++:
-                perm1.set( i, perm1.get( i + 1 ) )
-            perm1.set( r, first )
-            count.set( r, count.get( r ) - 1 )
-            if count.get( r ) > 0:
-                break
-            r++
-        nperm++
+            while rotationSize != 1:
+                rotationCounts.set( rotationSize - 1, rotationSize )
+                rotationSize = rotationSize - 1
+            for Int index = 0; index < permutationSize; index++:
+                permutation.set( index, currentPermutation.get( index ) )
+            Int flipCount = 0
+            Int firstElement = permutation.get( 0 )
+            while firstElement != 0:
+                Int swapUpperBound = ( firstElement + 1 ) >> 1
+                for Int swapIndex = 0; swapIndex < swapUpperBound; swapIndex++:
+                    Int temporaryValue = permutation.get( swapIndex )
+                    permutation.set( swapIndex, permutation.get( firstElement - swapIndex ) )
+                    permutation.set( firstElement - swapIndex, temporaryValue )
+                flipCount++
+                firstElement = permutation.get( 0 )
+            if flipCount > maximumFlips:
+                maximumFlips = flipCount
+            if ( permutationIndex % 2 ) == 0:
+                checksumValue += flipCount
+            else:
+                checksumValue -= flipCount
+            while True:
+                if rotationSize == permutationSize:
+                    delete permutation
+                    delete currentPermutation
+                    delete rotationCounts
+                    puts( "                 checkSum: {}".format( checksumValue ) )
+                    self.checksum = checksumValue
+                    return maximumFlips
+                Int firstPermutationValue = currentPermutation.get( 0 )
+                for Int index = 0; index < rotationSize; index++:
+                    currentPermutation.set( index, currentPermutation.get( index + 1 ) )
+                currentPermutation.set( rotationSize, firstPermutationValue )
+                rotationCounts.set( rotationSize, rotationCounts.get( rotationSize ) - 1 )
+                if rotationCounts.get( rotationSize ) > 0:
+                    break
+                rotationSize++
+            permutationIndex++
+    
+    public function testComputation( self ) -> Void:
+        
+        """
+        Execute the fannkuch-redux computation and assert deterministic results.
+        
+        Raises:
+            AssertionError: When the checksum or maximum flip count differs from
+                the expected deterministic values.
+        """
+        
+        puts( "             Uranite Extreme Fannkuch Redux Benchmark (n={})".format( self.permutationSize ) )
+        puts( "             [0] initializing fannkuch routine" )
+        I64 totalStartTime = clock()
+        puts( "                 executing fannkuch routine..." )
+        I64 functionStartTime = clock()
+        self.maximumFlipCount = self.computeFannkuchRedux( self.permutationSize )
+        I64 functionEndTime = clock()
+        Double functionElapsedSeconds = ( functionEndTime - functionStartTime ) / 1000000.0
+        puts( "                 elapsed time Fannkuch routine: {} seconds".format( functionElapsedSeconds ) )
+        I64 totalEndTime = clock()
+        Double totalElapsedSeconds = ( totalEndTime - totalStartTime ) / 1000000.0
+        puts( "             [1] execution finalized" )
+        puts( "                 max flips: {}".format( self.maximumFlipCount ) )
+        puts( "             elapsed time: {} seconds".format( totalElapsedSeconds ) )
+        assertEqI64( 556355, self.checksum, "fannkuch-redux checksum matches the deterministic result" )
+        assertEqI64( 51, self.maximumFlipCount, "fannkuch-redux maximum flips matches the deterministic result" )
+        assertTrue( functionElapsedSeconds >= 0.0, "fannkuch routine elapsed time is not negative" )
+        assertTrue( totalElapsedSeconds >= 0.0, "total elapsed time is not negative" )
+    
+    public function testBenchmark( self ) -> Void:
+        
+        """
+        Run the fannkuch-redux benchmark phases in their original order.
+        
+        Raises:
+            AssertionError: When the benchmark computation produces unexpected
+                deterministic results.
+        """
+        
+        self.testComputation()
 
 public function main() -> I32:
-    Int n = 11
-    puts( "Uranite Extreme Fannkuch Redux Benchmark (n={})".format( n ) )
-    puts( "-   initializing fannkuch routine" )
-    I64 totalStart = clock()
-    puts( "    executing fannkuch routine..." )
-    I64 funcStart = clock()
-    Int result = fannkuch( n )
-    I64 funcEnd = clock()
-    Double funcElapsed = ( funcEnd - funcStart ) / 1000000.0
-    puts( "    elapsed time Fannkuch routine: {} seconds".format( funcElapsed ) )
-    I64 totalEnd = clock()
-    Double totalElapsed = ( totalEnd - totalStart ) / 1000000.0
-    puts( "-   execution finalized" )
-    puts( "    max flips: {}".format( result ) )
-    puts( "elapsed time: {} seconds".format( totalElapsed ) )
-    return 0
+    
+    """
+    Execute the fannkuch-redux benchmark as a TestCase-backed suite.
+    
+    Returns:
+        I32:
+            Zero when the benchmark assertions pass, otherwise one.
+    
+    Raises:
+        AssertionError: When fixture lifecycle counters do not match the
+            expected single-case execution.
+    """
+    
+    FannkuchReduxBenchmarkTest fixture = new FannkuchReduxBenchmarkTest()
+    Test suite = new Test( fixture.__qualified__ )
+    suite.runCase( "fannkuch-redux benchmark", fixture, fixture.testBenchmark )
+    assertEqI64( 1, fixture.setUpCount, "setUp runs once for the fannkuch-redux benchmark case" )
+    assertEqI64( 1, fixture.tearDownCount, "tearDown runs once for the fannkuch-redux benchmark case" )
+    return suite.exitCode()
