@@ -425,6 +425,21 @@ namespace uranite::semantic {
 			void validateConstructorPromotion( ast::nodes::FunctionDeclaration& declaration );
 			
 			/**
+			 * @brief Reports an error for parameters declared on a property.
+			 * @param declaration The property declaration whose parameters are validated.
+			 */
+			void validatePropertyDeclaration( ast::nodes::FunctionDeclaration& declaration );
+			
+			/**
+			 * @brief Reports an error when a property is invoked with call syntax.
+			 * @param methodInformation The resolved method metadata.
+			 * @param methodName The member name as written at the call site.
+			 * @param source The call source location.
+			 * @return True when the member is a property and a diagnostic was emitted.
+			 */
+			bool rejectPropertyCall( const MethodInfo& methodInformation, const std::string& methodName, const lookup::SourceSharedPointer& source );
+			
+			/**
 			 * @brief Collects the fields a constructor initializes, directly or through control-flow bodies.
 			 * @param constructor The constructor function declaration to scan.
 			 * @param initializedFieldNames Set updated with promoted parameters and `self.field` assignment targets.
@@ -494,7 +509,7 @@ namespace uranite::semantic {
 			
 			/** @brief The expected return type of the function currently being analyzed. */
 			TypeSharedPointer currentReturnType;
-
+			
 			/** @brief Expected type hint used for target-typed expression resolution (e.g. method references). */
 			TypeSharedPointer expectedTypeHint;
 			
