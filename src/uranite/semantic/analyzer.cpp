@@ -203,9 +203,8 @@ namespace uranite::semantic {
 		builtinRegistry.populateSemaTypes( this->typeRegistry );
 	}
 	
-	void Analyzer::setUserImportScope( const std::string& sourceFile, const std::unordered_set<std::string>& importedIdentifiers ) {
-		this->userSourceFile_ = sourceFile;
-		this->userImportedIdentifiers_ = importedIdentifiers;
+	void Analyzer::setModuleImportScopes( const std::unordered_map<std::string, ModuleImportScope>& moduleImportScopes ) {
+		this->moduleImportScopes_ = moduleImportScopes;
 	}
 	
 	void Analyzer::importModuleTypes( const std::unordered_map<std::string, TypeSharedPointer>& types ) {
@@ -1189,7 +1188,8 @@ namespace uranite::semantic {
 		TypeSharedPointer valueType = this->analyzeExpression( statement.value );
 		if( statement.target->kind == ast::Node::Kind::IdentifierExpression ) {
 			ast::nodes::IdentifierExpression& identifierExpression = static_cast<ast::nodes::IdentifierExpression&>( *statement.target );
-			SymbolSharedPointer variableSymbol = this->currentScope->lookup( identifierExpression.name );
+			std::vector<SymbolSharedPointer> variableCandidates = this->preferLocalModuleSymbols( identifierExpression.name, this->currentScope->lookupAll( identifierExpression.name ) );
+			SymbolSharedPointer variableSymbol = variableCandidates.empty() ? nullptr : variableCandidates[0];
 			if( variableSymbol && variableSymbol->isMutable == false ) {
 				std::string immutableErrorMessage = fmt::format( "cannot assign to immutable variable \"{}\"", identifierExpression.name );
 				this->diagnostic.error( statement.source, immutableErrorMessage, "declare with \"mut\" to make it mutable" );
@@ -1524,7 +1524,7 @@ namespace uranite::semantic {
 		}
 		if( expression.callee->kind == ast::Node::Kind::IdentifierExpression ) {
 			ast::nodes::IdentifierExpression& identifierCallee = static_cast<ast::nodes::IdentifierExpression&>( *expression.callee );
-			std::vector<SymbolSharedPointer> overloadCandidates = this->currentScope->lookupAll( identifierCallee.name );
+			std::vector<SymbolSharedPointer> overloadCandidates = this->preferLocalModuleSymbols( identifierCallee.name, this->currentScope->lookupAll( identifierCallee.name ) );
 			if( overloadCandidates.size() > 1 ) {
 				
 				// Determine the preferred source module: if candidates come from different
@@ -2325,6 +2325,17 @@ namespace uranite::semantic {
 			);
 			this->diagnostic.error( parameter->source, propertyParameterErrorMessage );
 		}
+	}
+	
+	void Analyzer::rejectPropertyAssignment( ast::nodes::MemberAccessExpression& expression ) {
+		if( this->isAnalyzingAssignTarget_ == false ) {
+			return;
+		}
+		std::string propertyAssignmentErrorMessage = fmt::format(
+			"cannot assign to property \"{}\"; properties are read-only",
+			expression.member
+		);
+		this->diagnostic.error( expression.source, propertyAssignmentErrorMessage );
 	}
 	
 	bool Analyzer::rejectPropertyCall( const MethodInfo& methodInformation, const std::string& methodName, const lookup::SourceSharedPointer& source ) {
@@ -3453,8 +3464,23 @@ namespace uranite::semantic {
 		this->currentScope->define( declaration.name, functionSymbol );
 		this->pushScope( Scope::Kind::Function );
 		bool savedUserCodeStatus = this->isInUserCode_;
-		if( this->userSourceFile_.empty() == false && declaration.source != nullptr ) {
-			this->isInUserCode_ = ( declaration.source->pathname == this->userSourceFile_ || declaration.source->filename == this->userSourceFile_ );
+		std::unordered_set<std::string> savedImportedIdentifiers = this->userImportedIdentifiers_;
+		std::unordered_map<std::string, std::unordered_set<std::string>> savedImportOrigins = this->currentImportOrigins_;
+		std::string savedSourceFile = this->currentSourceFile_;
+		if( declaration.source != nullptr ) {
+			this->currentSourceFile_ = declaration.source->filename;
+			std::unordered_map<std::string, ModuleImportScope>::iterator importScopeIterator =
+				this->moduleImportScopes_.find( this->currentSourceFile_ );
+			if( importScopeIterator != this->moduleImportScopes_.end() ) {
+				this->isInUserCode_ = true;
+				this->userImportedIdentifiers_ = importScopeIterator->second.identifiers;
+				this->currentImportOrigins_ = importScopeIterator->second.origins;
+			}
+			else {
+				this->isInUserCode_ = false;
+				this->userImportedIdentifiers_.clear();
+				this->currentImportOrigins_.clear();
+			}
 		}
 		TypeSharedPointer bodyReturnType = returnType;
 		if( declaration.isAsync && returnType->kind == Type::Kind::Future ) {
@@ -3557,6 +3583,9 @@ namespace uranite::semantic {
 		this->currentReturnType = nullptr;
 		this->isInsideAsyncFunction = savedAsyncStatus;
 		this->isInUserCode_ = savedUserCodeStatus;
+		this->userImportedIdentifiers_ = savedImportedIdentifiers;
+		this->currentImportOrigins_ = savedImportOrigins;
+		this->currentSourceFile_ = savedSourceFile;
 		this->currentExceptionTypes = savedRaisesTypes;
 		for( const std::pair<std::string, TypeSharedPointer>& saved : savedFunctionGenericTypes ) {
 			if( saved.second != nullptr ) {
@@ -3587,14 +3616,15 @@ namespace uranite::semantic {
 			}
 			return typeFromRegistry;
 		}
-		SymbolSharedPointer variableSymbol = this->currentScope->lookup( expression.name );
+		std::vector<SymbolSharedPointer> variableCandidates = this->preferLocalModuleSymbols( expression.name, this->currentScope->lookupAll( expression.name ) );
+		SymbolSharedPointer variableSymbol = variableCandidates.empty() ? nullptr : variableCandidates[0];
 		if( variableSymbol == nullptr ) {
 			std::string undefinedErrorMessage = fmt::format( "undefined identifier \"{}\"", expression.name );
 			this->diagnostic.error( expression.source, undefinedErrorMessage );
 			return this->typeRegistry.getError();
 		}
 		if( this->isInUserCode_ && this->userImportedIdentifiers_.empty() == false && this->userImportedIdentifiers_.count( expression.name ) == 0 ) {
-			if( variableSymbol->source != nullptr && variableSymbol->source->pathname != this->userSourceFile_ && variableSymbol->source->filename != this->userSourceFile_ ) {
+			if( variableSymbol->source != nullptr && variableSymbol->source->pathname != this->currentSourceFile_ && variableSymbol->source->filename != this->currentSourceFile_ ) {
 				std::string importErrorMessage = fmt::format( "undefined identifier \"{}\"", expression.name );
 				this->diagnostic.error( expression.source, importErrorMessage );
 				return this->typeRegistry.getError();
@@ -4096,6 +4126,7 @@ namespace uranite::semantic {
 				}
 			}
 			if( methodInformation && methodInformation->isProperty ) {
+				this->rejectPropertyAssignment( expression );
 				FunctionTypeSharedPointer functionType = std::dynamic_pointer_cast<FunctionType>( methodInformation->type );
 				if( functionType ) {
 					TypeSharedPointer returnType = functionType->returnType;
@@ -4147,6 +4178,7 @@ namespace uranite::semantic {
 				}
 			}
 			if( methodInformation && methodInformation->isProperty ) {
+				this->rejectPropertyAssignment( expression );
 				FunctionTypeSharedPointer functionType = std::dynamic_pointer_cast<FunctionType>( methodInformation->type );
 				if( functionType ) {
 					TypeSharedPointer returnType = functionType->returnType;
@@ -4200,6 +4232,7 @@ namespace uranite::semantic {
 				}
 			);
 			if( methodIterator != enumType->methods.end() && methodIterator->isProperty ) {
+				this->rejectPropertyAssignment( expression );
 				return this->typeRegistry.getError();
 			}
 			if( methodIterator == enumType->methods.end() ) {
@@ -4217,6 +4250,7 @@ namespace uranite::semantic {
 				typesToCheck.pop_back();
 				for( MethodInfo& methodInformation : currentInterface->methods ) {
 					if( methodInformation.name == expression.member && methodInformation.isProperty ) {
+						this->rejectPropertyAssignment( expression );
 						FunctionTypeSharedPointer functionType = std::dynamic_pointer_cast<FunctionType>( methodInformation.type );
 						if( functionType ) {
 							return functionType->returnType;
@@ -4244,6 +4278,7 @@ namespace uranite::semantic {
 					}
 					MethodInfo* methodInformation = classType->findMethod( expression.member );
 					if( methodInformation && methodInformation->isProperty ) {
+						this->rejectPropertyAssignment( expression );
 						FunctionTypeSharedPointer functionType = std::dynamic_pointer_cast<FunctionType>( methodInformation->type );
 						if( functionType ) {
 							return functionType->returnType;
@@ -6287,6 +6322,51 @@ namespace uranite::semantic {
 			}
 		}
 		return false;
+	}
+	
+	std::vector<SymbolSharedPointer> Analyzer::preferLocalModuleSymbols( const std::string& identifierName, const std::vector<SymbolSharedPointer>& candidates ) const {
+		if( candidates.size() <= 1 || this->currentSourceFile_.empty() ) {
+			return candidates;
+		}
+		std::vector<SymbolSharedPointer> localCandidates;
+		std::unordered_set<std::string> localCandidateKeys;
+		for( const SymbolSharedPointer& candidate : candidates ) {
+			if( candidate != nullptr && candidate->source != nullptr && candidate->source->filename == this->currentSourceFile_ ) {
+				std::string candidateKey = fmt::format( "{}#{}#{}#{}",
+					candidate->name,
+					candidate->source->filename,
+					candidate->source->location != nullptr ? candidate->source->location->line : -1,
+					candidate->typeref != nullptr ? candidate->typeref->toString() : "" );
+				if( localCandidateKeys.insert( candidateKey ).second ) {
+					localCandidates.push_back( candidate );
+				}
+			}
+		}
+		if( localCandidates.empty() == false ) {
+			return localCandidates;
+		}
+		std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = this->currentImportOrigins_.find( identifierName );
+		if( originIterator != this->currentImportOrigins_.end() ) {
+			std::vector<SymbolSharedPointer> importedCandidates;
+			std::unordered_set<std::string> importedCandidateKeys;
+			for( const SymbolSharedPointer& candidate : candidates ) {
+				if( candidate != nullptr && candidate->source != nullptr &&
+					originIterator->second.count( candidate->source->filename ) > 0 ) {
+					std::string candidateKey = fmt::format( "{}#{}#{}#{}",
+						candidate->name,
+						candidate->source->filename,
+						candidate->source->location != nullptr ? candidate->source->location->line : -1,
+						candidate->typeref != nullptr ? candidate->typeref->toString() : "" );
+					if( importedCandidateKeys.insert( candidateKey ).second ) {
+						importedCandidates.push_back( candidate );
+					}
+				}
+			}
+			if( importedCandidates.empty() == false ) {
+				return importedCandidates;
+			}
+		}
+		return candidates;
 	}
 	
 	bool Analyzer::isKnownGenericParameterName( const std::string& name ) const {
