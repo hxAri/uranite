@@ -220,6 +220,7 @@ namespace uranite::compiler {
 			ModuleInfo& moduleInfo = this->modules[canonicalPath];
 			moduleInfo.program = moduleProgram;
 			moduleInfo.canonicalPath = canonicalPath;
+			moduleInfo.sourceFile = filePath;
 			if( moduleProgram->module != nullptr ) {
 				moduleInfo.packageName = moduleProgram->module->name;
 			}
@@ -642,6 +643,104 @@ namespace uranite::compiler {
 			if( this->loadModule( resolvedModulePath, program, importDeclaration.get() ) == false ) {
 				return false;
 			}
+			if( importDeclaration->isFromImport ) {
+				for( const ast::nodes::ImportItem& importItem : importDeclaration->importItems ) {
+					if( importItem.alias.empty() ) {
+						continue;
+					}
+					std::unordered_map<std::string, semantic::TypeSharedPointer>::iterator typeIterator =
+						this->accumulatedModuleTypes_.find( importItem.name );
+					if( typeIterator != this->accumulatedModuleTypes_.end() ) {
+						semantic::TypeSharedPointer aliasedType = typeIterator->second;
+						this->accumulatedModuleTypes_[importItem.alias] = aliasedType;
+					}
+					std::unordered_map<std::string, std::vector<semantic::SymbolSharedPointer>>::iterator symbolIterator =
+						this->accumulatedModuleSymbols_.find( importItem.name );
+					if( symbolIterator != this->accumulatedModuleSymbols_.end() ) {
+						std::vector<semantic::SymbolSharedPointer> aliasedSymbols = symbolIterator->second;
+						this->accumulatedModuleSymbols_[importItem.alias] = aliasedSymbols;
+					}
+				}
+			}
+		}
+		return true;
+	}
+	
+	void Driver::recordImportOrigin( const std::string& identifierName, const std::vector<std::string>& modulePath, semantic::ModuleImportScope& scope ) {
+		scope.identifiers.insert( identifierName );
+		std::string resolvedPath = this->resolveModulePath( modulePath );
+		if( resolvedPath.empty() ) {
+			return;
+		}
+		std::string canonicalPath = resolvedPath;
+		try {
+			canonicalPath = std::filesystem::canonical( resolvedPath ).string();
+		}
+		catch( ... ) {
+		}
+		std::unordered_map<std::string, ModuleInfo>::iterator moduleIterator = this->modules.find( canonicalPath );
+		if( moduleIterator != this->modules.end() && moduleIterator->second.sourceFile.empty() == false ) {
+			scope.origins[identifierName].insert( moduleIterator->second.sourceFile );
+		}
+		else {
+			scope.origins[identifierName].insert( resolvedPath );
+		}
+	}
+	
+	bool Driver::collectModuleImportScope( ast::nodes::Program& moduleProgram, const std::string& sourceFile, semantic::ModuleImportScope& scope ) {
+		bool hasWildcardImport = false;
+		for( ast::nodes::ImportDeclarationSharedPointer& importDeclaration : moduleProgram.imports ) {
+			if( importDeclaration == nullptr ) {
+				continue;
+			}
+			if( importDeclaration->isFromImport ) {
+				if( importDeclaration->importAll ) {
+					hasWildcardImport = true;
+					continue;
+				}
+				for( const ast::nodes::ImportItem& importItem : importDeclaration->importItems ) {
+					this->recordImportOrigin( importItem.alias.empty() ? importItem.name : importItem.alias, importDeclaration->path, scope );
+				}
+			}
+			else if( importDeclaration->alias.empty() == false ) {
+				this->recordImportOrigin( importDeclaration->alias, importDeclaration->path, scope );
+			}
+			else if( importDeclaration->path.empty() == false ) {
+				this->recordImportOrigin( importDeclaration->path.back(), importDeclaration->path, scope );
+			}
+		}
+		if( hasWildcardImport ) {
+			return false;
+		}
+		for( ast::nodes::DeclarationSharedPointer& declaration : moduleProgram.declarations ) {
+			if( declaration == nullptr || declaration->source == nullptr ||
+				declaration->source->filename != sourceFile ) {
+				continue;
+			}
+			if( declaration->kind == ast::Node::Kind::FunctionDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::FunctionDeclaration&>( *declaration ).name );
+			}
+			else if( declaration->kind == ast::Node::Kind::ClassDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::ClassDeclaration&>( *declaration ).name );
+			}
+			else if( declaration->kind == ast::Node::Kind::StructDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::StructDeclaration&>( *declaration ).name );
+			}
+			else if( declaration->kind == ast::Node::Kind::EnumDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::EnumDeclaration&>( *declaration ).name );
+			}
+			else if( declaration->kind == ast::Node::Kind::InterfaceDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name );
+			}
+			else if( declaration->kind == ast::Node::Kind::ConstantDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::ConstantDeclaration&>( *declaration ).name );
+			}
+			else if( declaration->kind == ast::Node::Kind::ExternDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::ExternDeclaration&>( *declaration ).name );
+			}
+		}
+		for( const std::string& builtinName : semantic::qualname::builtinIdentifiers() ) {
+			scope.identifiers.insert( builtinName );
 		}
 		return true;
 	}
@@ -1128,7 +1227,7 @@ namespace uranite::compiler {
 			if( this->options.verbose ) {
 				spdlog::info( "stage 2.5: prelude + module resolution" );
 			}
-			size_t userDeclCount = programRoot->declarations.size();
+
 			if( this->loadPrelude( *programRoot ) == false ) {
 				fmt::print( stderr, "compilation failed during prelude loading.\n" );
 				return 1;
@@ -1265,48 +1364,36 @@ namespace uranite::compiler {
 			semanticAnalyzer.importModuleTypes( this->accumulatedModuleTypes_ );
 			semanticAnalyzer.importModuleSymbols( this->accumulatedModuleSymbols_ );
 			{
-				std::unordered_set<std::string> userImportedIdentifiers;
-				for( const ast::nodes::ImportDeclarationSharedPointer& importDecl : programRoot->imports ) {
-					if( importDecl == nullptr ) {
+				std::unordered_map<std::string, semantic::ModuleImportScope> moduleImportScopes;
+				semantic::ModuleImportScope rootImportScope;
+				if( this->collectModuleImportScope( *programRoot, this->options.output.source, rootImportScope ) ) {
+					moduleImportScopes[this->options.output.source] = rootImportScope;
+				}
+				std::string scopeModulesDirectory = this->findModulesDirectory();
+				std::string canonicalModulesDirectory;
+				if( scopeModulesDirectory.empty() == false ) {
+					try {
+						canonicalModulesDirectory = std::filesystem::weakly_canonical( scopeModulesDirectory ).string();
+					}
+					catch( ... ) {
+						canonicalModulesDirectory = scopeModulesDirectory;
+					}
+				}
+				for( const std::pair<const std::string, ModuleInfo>& moduleEntry : this->modules ) {
+					const ModuleInfo& moduleInfo = moduleEntry.second;
+					if( moduleInfo.program == nullptr || moduleInfo.sourceFile.empty() ) {
 						continue;
 					}
-					if( importDecl->isFromImport && importDecl->importAll == false ) {
-						for( const ast::nodes::ImportItem& importItem : importDecl->importItems ) {
-							userImportedIdentifiers.insert( importItem.name );
-						}
-					}
-				}
-				for( size_t declIndex = 0; declIndex < userDeclCount && declIndex < programRoot->declarations.size(); declIndex++ ) {
-					const ast::nodes::DeclarationSharedPointer& decl = programRoot->declarations[declIndex];
-					if( decl == nullptr ) {
+					if( canonicalModulesDirectory.empty() == false &&
+						moduleInfo.canonicalPath.rfind( canonicalModulesDirectory, 0 ) == 0 ) {
 						continue;
 					}
-					if( decl->kind == ast::Node::Kind::FunctionDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::FunctionDeclaration&>( *decl ).name );
-					}
-					else if( decl->kind == ast::Node::Kind::ClassDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::ClassDeclaration&>( *decl ).name );
-					}
-					else if( decl->kind == ast::Node::Kind::StructDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::StructDeclaration&>( *decl ).name );
-					}
-					else if( decl->kind == ast::Node::Kind::EnumDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::EnumDeclaration&>( *decl ).name );
-					}
-					else if( decl->kind == ast::Node::Kind::InterfaceDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::InterfaceDeclaration&>( *decl ).name );
-					}
-					else if( decl->kind == ast::Node::Kind::ConstantDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::ConstantDeclaration&>( *decl ).name );
-					}
-					else if( decl->kind == ast::Node::Kind::ExternDeclaration ) {
-						userImportedIdentifiers.insert( static_cast<const ast::nodes::ExternDeclaration&>( *decl ).name );
+					semantic::ModuleImportScope moduleScope;
+					if( this->collectModuleImportScope( *moduleInfo.program, moduleInfo.sourceFile, moduleScope ) ) {
+						moduleImportScopes[moduleInfo.sourceFile] = moduleScope;
 					}
 				}
-				for( const std::string& builtinName : semantic::qualname::builtinIdentifiers() ) {
-					userImportedIdentifiers.insert( builtinName );
-				}
-				semanticAnalyzer.setUserImportScope( this->options.output.source, userImportedIdentifiers );
+				semanticAnalyzer.setModuleImportScopes( moduleImportScopes );
 			}
 			if( semanticAnalyzer.analyze( *programRoot ) == false ) {
 				fmt::print( stderr, "compilation failed with {} error(s) during semantic analysis.\n", this->diagnostic.errorCount() );
