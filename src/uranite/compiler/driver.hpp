@@ -114,6 +114,18 @@ namespace uranite::compiler {
 			 */
 			void recordImportOrigin( const std::string& identifierName, const std::vector<std::string>& modulePath, semantic::ModuleImportScope& scope );
 			
+			/**
+			 * @brief Fully analyzes declarations from loaded modules that were not merged into the root program.
+			 *
+			 * Merged declarations are already checked by the root analyzer. Declarations that
+			 * no import pulled into the root program would otherwise only be registered, so
+			 * each module gets one additional analysis pass over its unmerged declarations.
+			 *
+			 * @param rootProgram The merged root program that was already analyzed.
+			 * @param moduleImportScopes Per-source import scopes used by the pass.
+			 */
+			void analyzeUnmergedModuleDeclarations( ast::nodes::Program& rootProgram, const std::unordered_map<std::string, semantic::ModuleImportScope>& moduleImportScopes );
+			
 			/** @brief Resolves a logical module path into an absolute file system path. */
 			std::string resolveModulePath( const std::vector<std::string>& modulePath );
 			
