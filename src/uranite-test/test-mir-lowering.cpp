@@ -104,6 +104,8 @@ TEST_F( MIRLoweringTest, FunctionCallEmitsCallInstruction ) {
 	);
 	ASSERT_NE( mirModule, nullptr );
 	ASSERT_GE( mirModule->functionDefinitions.size(), 2 );
+	std::string greetMangledName = mirModule->functionDefinitions[0]->mangledFunctionName;
+	EXPECT_FALSE( greetMangledName.empty() );
 	std::shared_ptr<uranite::ir::mir::MIRFunctionDefinition>& mainFunction = mirModule->functionDefinitions[1];
 	EXPECT_EQ( mainFunction->functionName, "main" );
 	bool foundCall = false;
@@ -111,7 +113,7 @@ TEST_F( MIRLoweringTest, FunctionCallEmitsCallInstruction ) {
 		for( const uranite::ir::mir::MIRInstruction& instruction : block->blockInstructions ) {
 			if( instruction.instructionKind == uranite::ir::mir::MIRInstructionKind::CallFunction ) {
 				foundCall = true;
-				EXPECT_EQ( instruction.calledFunctionQualifiedName, "greet" );
+				EXPECT_EQ( instruction.calledFunctionQualifiedName, greetMangledName );
 			}
 		}
 	}
