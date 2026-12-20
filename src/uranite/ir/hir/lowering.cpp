@@ -30,7 +30,22 @@ namespace uranite::ir::hir {
 	static std::string deriveModulePath( const std::string& pathname ) {
 		size_t stdlibsPos = pathname.find( "stdlibs/" );
 		if( stdlibsPos == std::string::npos ) {
-			return "";
+			if( pathname.empty() ) {
+				return "";
+			}
+			// Non-stdlib sources have no canonical package root available here, so
+			// derive a stable module identity from the source path itself. This keeps
+			// free-function symbols unique across user modules while matching the
+			// identity used at call sites (both come from the same Source).
+			std::string pathModule = "module";
+			for( char pathChar : pathname ) {
+				bool isIdentifierChar = ( pathChar >= 'a' && pathChar <= 'z' ) ||
+					( pathChar >= 'A' && pathChar <= 'Z' ) ||
+					( pathChar >= '0' && pathChar <= '9' ) ||
+					pathChar == '_';
+				pathModule += isIdentifierChar ? pathChar : '_';
+			}
+			return pathModule;
 		}
 		std::string relative = pathname.substr( stdlibsPos + 8 );
 		size_t extPos = relative.rfind( ".urn" );
@@ -356,7 +371,7 @@ namespace uranite::ir::hir {
 		hirFunction->isNativeMethod = declaration.isNative;
 		hirFunction->isNakedMethod = declaration.isNaked;
 		hirFunction->isPropertyMethod = declaration.isProperty;
-		if( declaration.source != nullptr ) {
+		if( declaration.source != nullptr && declaration.name != "main" ) {
 			std::string modulePath = deriveModulePath( declaration.source->filename );
 			if( modulePath.empty() == false ) {
 				hirFunction->mangledName = fmt::format( "{}.{}", modulePath, declaration.name );
@@ -1459,7 +1474,7 @@ namespace uranite::ir::hir {
 					identifierExpression.resolvedSymbol->source != nullptr ) {
 					std::string modulePath = deriveModulePath( identifierExpression.resolvedSymbol->source->filename );
 					if( modulePath.empty() == false ) {
-						hirIdentifier->qualifiedScopeName = fmt::format( "{}.{}", modulePath, identifierExpression.name );
+						hirIdentifier->qualifiedScopeName = fmt::format( "{}.{}", modulePath, identifierExpression.resolvedSymbol->name );
 					}
 				}
 				return hirIdentifier;
