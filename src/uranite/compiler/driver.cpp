@@ -174,9 +174,11 @@ namespace uranite::compiler {
 			canonicalPath = filePath;
 		}
 		ast::nodes::ProgramSharedPointer moduleProgram;
+		ModuleInfo* loadedModuleInfo = nullptr;
 		std::unordered_map<std::string, ModuleInfo>::iterator cacheIterator = this->modules.find( canonicalPath );
 		if( cacheIterator != this->modules.end() ) {
 			moduleProgram = cacheIterator->second.program;
+			loadedModuleInfo = &cacheIterator->second;
 		}
 		else {
 			std::string moduleSource;
@@ -218,6 +220,7 @@ namespace uranite::compiler {
 				return false;
 			}
 			ModuleInfo& moduleInfo = this->modules[canonicalPath];
+			loadedModuleInfo = &moduleInfo;
 			moduleInfo.program = moduleProgram;
 			moduleInfo.canonicalPath = canonicalPath;
 			moduleInfo.sourceFile = filePath;
@@ -275,6 +278,23 @@ namespace uranite::compiler {
 					}
 				}
 				moduleInfo.state = ModuleInfo::State::Analyzed;
+			}
+		}
+		if( loadedModuleInfo != nullptr && importDeclaration != nullptr &&
+			importDeclaration->isFromImport && importDeclaration->importAll == false ) {
+			for( const ast::nodes::ImportItem& importItem : importDeclaration->importItems ) {
+				std::unordered_map<std::string, semantic::TypeSharedPointer>::iterator typeIterator =
+					loadedModuleInfo->analyzedTypes.find( importItem.name );
+				if( typeIterator != loadedModuleInfo->analyzedTypes.end() &&
+					this->accumulatedModuleTypes_.count( importItem.name ) == 0 ) {
+					this->accumulatedModuleTypes_[importItem.name] = typeIterator->second;
+				}
+				std::unordered_map<std::string, std::vector<semantic::SymbolSharedPointer>>::iterator symbolIterator =
+					loadedModuleInfo->analyzedSymbols.find( importItem.name );
+				if( symbolIterator != loadedModuleInfo->analyzedSymbols.end() &&
+					this->accumulatedModuleSymbols_.count( importItem.name ) == 0 ) {
+					this->accumulatedModuleSymbols_[importItem.name] = symbolIterator->second;
+				}
 			}
 		}
 		std::set<std::string> exportedIdentifiers;
@@ -743,6 +763,53 @@ namespace uranite::compiler {
 			scope.identifiers.insert( builtinName );
 		}
 		return true;
+	}
+	
+	void Driver::analyzeUnmergedModuleDeclarations( ast::nodes::Program& rootProgram, const std::unordered_map<std::string, semantic::ModuleImportScope>& moduleImportScopes ) {
+		std::unordered_set<ast::nodes::Declaration*> rootDeclarations;
+		for( ast::nodes::DeclarationSharedPointer& rootDeclaration : rootProgram.declarations ) {
+			if( rootDeclaration != nullptr ) {
+				rootDeclarations.insert( rootDeclaration.get() );
+			}
+		}
+		std::unordered_set<ast::nodes::Declaration*> modulePassAnalyzed;
+		for( std::unordered_map<std::string, ModuleInfo>::iterator moduleIterator = this->modules.begin(); moduleIterator != this->modules.end(); ++moduleIterator ) {
+			ModuleInfo& moduleInfo = moduleIterator->second;
+			if( moduleInfo.program == nullptr || moduleInfo.sourceFile.empty() ) {
+				continue;
+			}
+			std::vector<ast::nodes::DeclarationSharedPointer> ownDeclarations;
+			bool hasUnmergedDeclaration = false;
+			for( ast::nodes::DeclarationSharedPointer& moduleDeclaration : moduleInfo.program->declarations ) {
+				if( moduleDeclaration == nullptr || moduleDeclaration->source == nullptr ||
+					moduleDeclaration->source->filename != moduleInfo.sourceFile ) {
+					continue;
+				}
+				ownDeclarations.push_back( moduleDeclaration );
+				if( rootDeclarations.count( moduleDeclaration.get() ) == 0 ) {
+					hasUnmergedDeclaration = true;
+				}
+			}
+			if( hasUnmergedDeclaration == false ) {
+				continue;
+			}
+			std::vector<ast::nodes::DeclarationSharedPointer> declarationsToAnalyze;
+			for( ast::nodes::DeclarationSharedPointer& moduleDeclaration : ownDeclarations ) {
+				if( modulePassAnalyzed.insert( moduleDeclaration.get() ).second ) {
+					declarationsToAnalyze.push_back( moduleDeclaration );
+				}
+			}
+			if( declarationsToAnalyze.empty() ) {
+				continue;
+			}
+			ast::nodes::Program moduleProgramCopy = *moduleInfo.program;
+			moduleProgramCopy.declarations = declarationsToAnalyze;
+			semantic::Analyzer moduleAnalyzer( this->diagnostic );
+			moduleAnalyzer.importModuleTypes( this->accumulatedModuleTypes_ );
+			moduleAnalyzer.importModuleSymbols( this->accumulatedModuleSymbols_ );
+			moduleAnalyzer.setModuleImportScopes( moduleImportScopes );
+			moduleAnalyzer.analyze( moduleProgramCopy );
+		}
 	}
 	
 	void Driver::resolveIncludePathPrefixes() {
@@ -1363,8 +1430,8 @@ namespace uranite::compiler {
 			semantic::Analyzer semanticAnalyzer( this->diagnostic );
 			semanticAnalyzer.importModuleTypes( this->accumulatedModuleTypes_ );
 			semanticAnalyzer.importModuleSymbols( this->accumulatedModuleSymbols_ );
+			std::unordered_map<std::string, semantic::ModuleImportScope> moduleImportScopes;
 			{
-				std::unordered_map<std::string, semantic::ModuleImportScope> moduleImportScopes;
 				semantic::ModuleImportScope rootImportScope;
 				if( this->collectModuleImportScope( *programRoot, this->options.output.source, rootImportScope ) ) {
 					moduleImportScopes[this->options.output.source] = rootImportScope;
@@ -1395,7 +1462,9 @@ namespace uranite::compiler {
 				}
 				semanticAnalyzer.setModuleImportScopes( moduleImportScopes );
 			}
-			if( semanticAnalyzer.analyze( *programRoot ) == false ) {
+			this->analyzeUnmergedModuleDeclarations( *programRoot, moduleImportScopes );
+			bool rootAnalysisSucceeded = semanticAnalyzer.analyze( *programRoot );
+			if( rootAnalysisSucceeded == false || this->diagnostic.hasErrors() ) {
 				fmt::print( stderr, "compilation failed with {} error(s) during semantic analysis.\n", this->diagnostic.errorCount() );
 				return 1;
 			}
