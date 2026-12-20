@@ -23,12 +23,26 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "uranite/semantic/symbol.hpp"
 #include "uranite/semantic/typeref.hpp"
 
 namespace uranite::semantic {
+	
+	/**
+	 * @brief Identifiers visible to one source module and where they were imported from.
+	 *
+	 * `identifiers` drives the "undefined identifier" guard. `origins` maps an
+	 * imported name to the source files of the modules it came from, so symbol
+	 * lookup can prefer the declaration a module actually imported when several
+	 * modules define the same short name.
+	 */
+	struct ModuleImportScope {
+		std::unordered_set<std::string> identifiers;
+		std::unordered_map<std::string, std::unordered_set<std::string>> origins;
+	};
 	
 	/**
 	 * @brief Represents a lexical or logical scope within the Uranite compiler.
