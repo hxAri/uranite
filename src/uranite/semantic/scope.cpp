@@ -54,9 +54,12 @@ namespace uranite::semantic {
 							}
 						}
 						if( signatureMatch ) {
-							bool crossModuleDuplicate = ( existingSymbol->source != nullptr && symbol->source != nullptr &&
-								existingSymbol->source->filename != symbol->source->filename );
+							bool crossModuleDuplicate = ( 
+								existingSymbol->source != nullptr && symbol->source != nullptr &&
+								existingSymbol->source->filename != symbol->source->filename 
+							);
 							if( crossModuleDuplicate ) {
+								existingIterator->second.push_back( symbol );
 								return true;
 							}
 							return false;
