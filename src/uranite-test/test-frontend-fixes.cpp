@@ -665,6 +665,77 @@ TEST_F( FrontendFixesTest, PropertyWithParametersReportsError ) {
 	EXPECT_TRUE( this->hasDiagnosticMentioning( "property \"at\" must not declare parameters" ) );
 }
 
+TEST_F( FrontendFixesTest, PropertyAssignmentReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public class Counter:\n"
+		"    public function Counter( self ) -> Void:\n"
+		"        return\n"
+		"    public property value( self ) -> I64:\n"
+		"        return 1\n"
+		"public function main() -> Void:\n"
+		"    Counter counter = new Counter()\n"
+		"    counter.value = 9\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "cannot assign to property \"value\"" ) );
+}
+
+TEST_F( FrontendFixesTest, StructPropertyAssignmentReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public struct Point:\n"
+		"    public I64 x\n"
+		"    public function Point( self ) -> Void:\n"
+		"        self.x = 1\n"
+		"    public property doubled( self ) -> I64:\n"
+		"        return self.x\n"
+		"public function main() -> Void:\n"
+		"    Point point = new Point()\n"
+		"    point.doubled = 2\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "cannot assign to property \"doubled\"" ) );
+}
+
+TEST_F( FrontendFixesTest, ModuleImportScopeRestrictsUnimportedSymbols ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public function main() -> Void:\n"
+		"    allowedHelper()\n"
+		"    hiddenHelper()\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	this->diagnostic.setConsolPrintable( false );
+	uranite::semantic::Analyzer analyzer( this->diagnostic );
+	uranite::semantic::ModuleImportScope importScope;
+	importScope.identifiers.insert( "main" );
+	importScope.identifiers.insert( "allowedHelper" );
+	importScope.identifiers.insert( "Void" );
+	std::unordered_map<std::string, uranite::semantic::ModuleImportScope> moduleImportScopes;
+	moduleImportScopes["test.urn"] = importScope;
+	analyzer.setModuleImportScopes( moduleImportScopes );
+	uranite::lookup::SourceSharedPointer helperSource = std::make_shared<uranite::lookup::Source>();
+	helperSource->filename = "helper.urn";
+	uranite::semantic::TypeSharedPointer helperType = analyzer.types().makeFunction(
+		std::vector<uranite::semantic::TypeSharedPointer>(),
+		analyzer.types().getVoid()
+	);
+	std::unordered_map<std::string, std::vector<uranite::semantic::SymbolSharedPointer>> moduleSymbols;
+	moduleSymbols["allowedHelper"].push_back( std::make_shared<uranite::semantic::Symbol>(
+		"allowedHelper", uranite::semantic::Symbol::Kind::Function, helperSource, helperType ) );
+	moduleSymbols["hiddenHelper"].push_back( std::make_shared<uranite::semantic::Symbol>(
+		"hiddenHelper", uranite::semantic::Symbol::Kind::Function, helperSource, helperType ) );
+	analyzer.importModuleSymbols( moduleSymbols );
+	EXPECT_FALSE( analyzer.analyze( *program ) );
+	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"hiddenHelper\"" ) );
+}
+
 TEST_F( FrontendFixesTest, DeclaredIdentifierNamedThisIsAccepted ) {
 	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
 		"package testing\n"
