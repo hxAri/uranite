@@ -127,7 +127,7 @@ namespace uranite::semantic {
 			
 			void importModuleTypes( const std::unordered_map<std::string, TypeSharedPointer>& types );
 			void importModuleSymbols( const std::unordered_map<std::string, std::vector<SymbolSharedPointer>>& symbols );
-			void setUserImportScope( const std::string& sourceFile, const std::unordered_set<std::string>& importedIdentifiers );
+			void setModuleImportScopes( const std::unordered_map<std::string, ModuleImportScope>& moduleImportScopes );
 			std::unordered_map<std::string, TypeSharedPointer> getRegisteredTypes() const;
 			std::unordered_map<std::string, std::vector<SymbolSharedPointer>> getRegisteredSymbols() const;
 			bool analyzeModuleRegistration( ast::nodes::Program& program );
@@ -431,6 +431,12 @@ namespace uranite::semantic {
 			void validatePropertyDeclaration( ast::nodes::FunctionDeclaration& declaration );
 			
 			/**
+			 * @brief Reports an error when a property is used as an assignment target.
+			 * @param expression The member access used as the assignment target.
+			 */
+			void rejectPropertyAssignment( ast::nodes::MemberAccessExpression& expression );
+			
+			/**
 			 * @brief Reports an error when a property is invoked with call syntax.
 			 * @param methodInformation The resolved method metadata.
 			 * @param methodName The member name as written at the call site.
@@ -534,10 +540,20 @@ namespace uranite::semantic {
 			/** @brief Checks if a name is a known generic parameter of any registered type or function. */
 			bool isKnownGenericParameterName( const std::string& name ) const;
 			
+			/**
+			 * @brief Prefers symbols declared in, or imported by, the module currently being analyzed.
+			 * @param identifierName The identifier being resolved.
+			 * @param candidates All symbols resolved for that identifier name.
+			 * @return The preferred subset when non-empty, otherwise the original candidates.
+			 */
+			std::vector<SymbolSharedPointer> preferLocalModuleSymbols( const std::string& identifierName, const std::vector<SymbolSharedPointer>& candidates ) const;
+			
 			/** @brief The registry containing all known primitive and user-defined types. */
 			Registry typeRegistry;
 			
-			std::string userSourceFile_;
+			std::unordered_map<std::string, ModuleImportScope> moduleImportScopes_;
+			std::string currentSourceFile_;
+			std::unordered_map<std::string, std::unordered_set<std::string>> currentImportOrigins_;
 			std::unordered_set<std::string> userImportedIdentifiers_;
 			bool isInUserCode_ = false;
 			bool isAnalyzingAssignTarget_ = false;
