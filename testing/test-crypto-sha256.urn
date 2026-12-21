@@ -1,54 +1,87 @@
-package testing
+package uranite.testing.test-crypto-sha256
 
-from uranite.crypto.sha256 import Sha256, sha256
-from uranite.encoding.binary import readI8, writeI8
-from uranite.io.console import putsln
+from uranite.crypto.hex import bytesToHex
+from uranite.crypto.sha256 import SHA256_DIGEST_SIZE, Sha256, sha256, sha256Digest
+from uranite.io.syscall import stringLen
 from uranite.memory.allocator import alloc, dealloc
-from uranite.testing.assertions import assertEqualI64, assertNotEqualI64
+from uranite.os.arch.native.memory import stringToPtr
+from uranite.testing import Test, assertEqI64, assertEqStr
+
+public function testSha256DigestEmpty() -> Void:
+
+    """
+    Verify SHA-256 digest for empty string matches known vector.
+
+    Raises:
+        AssertionError: When the digest does not match.
+    """
+
+    String digest = sha256Digest( "" )
+    assertEqStr( "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", digest, "sha256 empty vector" )
+
+public function testSha256DigestAbc() -> Void:
+
+    """
+    Verify SHA-256 digest for "abc" matches known vector.
+
+    Raises:
+        AssertionError: When the digest does not match.
+    """
+
+    String digest = sha256Digest( "abc" )
+    assertEqStr( "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", digest, "sha256 abc vector" )
+
+public function testSha256ClassIncremental() -> Void:
+
+    """
+    Verify Sha256 class supports incremental updates and reset.
+
+    Raises:
+        AssertionError: When digests do not match.
+    """
+
+    Sha256 hasher = new Sha256()
+    hasher.updateString( "ab" )
+    hasher.updateString( "c" )
+    String digest = hasher.hexDigest()
+    assertEqStr( "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", digest, "incremental update produces abc digest" )
+
+    hasher.reset()
+    hasher.updateString( "" )
+    String emptyDigest = hasher.hexDigest()
+    assertEqStr( "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", emptyDigest, "reset allows reuse" )
+    hasher.destroy()
+
+public function testSha256RawFunction() -> Void:
+
+    """
+    Verify raw sha256 function writes a 32-byte digest.
+
+    Raises:
+        AssertionError: When the digest does not match.
+    """
+
+    String source = "abc"
+    I64 output = alloc( SHA256_DIGEST_SIZE )
+    sha256( stringToPtr( source ), stringLen( source ), output )
+    String hex = bytesToHex( output, SHA256_DIGEST_SIZE )
+    assertEqStr( "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hex, "raw sha256 output matches vector" )
+    assertEqI64( 64, hex.length(), "sha256 hex digest length is 64" )
+    dealloc( output )
 
 public function main() -> I32:
-    putsln( "Crypto SHA-256 Tests" )
-    I64 outputAddress = alloc( 32 )
-    sha256( 0, 0, outputAddress )
-    assertEqualI64( -29, readI8( outputAddress, 0 ), "empty hash byte 0 (0xe3)" )
-    assertEqualI64( -80, readI8( outputAddress, 1 ), "empty hash byte 1 (0xb0)" )
-    assertEqualI64( -60, readI8( outputAddress, 2 ), "empty hash byte 2 (0xc4)" )
-    assertEqualI64( 0x42, readI8( outputAddress, 3 ), "empty hash byte 3" )
-    putsln( "empty string hash OK" )
-    I64 abcBuffer = alloc( 3 )
-    writeI8( abcBuffer, 0, 0x61 )
-    writeI8( abcBuffer, 1, 0x62 )
-    writeI8( abcBuffer, 2, 0x63 )
-    sha256( abcBuffer, 3, outputAddress )
-    assertEqualI64( -70, readI8( outputAddress, 0 ), "abc hash byte 0 (0xba)" )
-    assertEqualI64( 0x78, readI8( outputAddress, 1 ), "abc hash byte 1" )
-    assertEqualI64( 0x16, readI8( outputAddress, 2 ), "abc hash byte 2" )
-    assertEqualI64( -65, readI8( outputAddress, 3 ), "abc hash byte 3 (0xbf)" )
-    putsln( "abc hash OK" )
-    I64 secondOutput = alloc( 32 )
-    sha256( abcBuffer, 3, secondOutput )
-    I64 hashIndex = 0
-    while hashIndex < 32:
-        assertEqualI64( readI8( outputAddress, hashIndex ), readI8( secondOutput, hashIndex ), "deterministic" )
-        hashIndex = hashIndex + 1
-    putsln( "deterministic OK" )
-    Sha256 hasher = new Sha256()
-    hasher.update( abcBuffer, 1 )
-    hasher.update( abcBuffer + 1, 2 )
-    I64 incrementalOutput = alloc( 32 )
-    hasher.digest( incrementalOutput )
-    assertEqualI64( -70, readI8( incrementalOutput, 0 ), "incremental byte 0 (0xba)" )
-    assertEqualI64( 0x78, readI8( incrementalOutput, 1 ), "incremental byte 1" )
-    putsln( "incremental update OK" )
-    writeI8( abcBuffer, 0, 0x64 )
-    I64 differentOutput = alloc( 32 )
-    sha256( abcBuffer, 3, differentOutput )
-    assertNotEqualI64( readI8( outputAddress, 0 ), readI8( differentOutput, 0 ), "different input different hash" )
-    putsln( "different inputs differ OK" )
-    dealloc( abcBuffer )
-    dealloc( outputAddress )
-    dealloc( secondOutput )
-    dealloc( incrementalOutput )
-    dealloc( differentOutput )
-    putsln( "All Crypto SHA-256 Tests Passed" )
-    return 0
+
+    """
+    Execute SHA-256 tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CryptoSha256" )
+    suite.run( "digest empty", testSha256DigestEmpty )
+    suite.run( "digest abc", testSha256DigestAbc )
+    suite.run( "incremental and reset", testSha256ClassIncremental )
+    suite.run( "raw function", testSha256RawFunction )
+    return suite.exitCode()
