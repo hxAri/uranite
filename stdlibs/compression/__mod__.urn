@@ -21,10 +21,19 @@
 
 package uranite.compression
 
+from uranite.compression.errors import {
+    CompressionError,
+    DeflateError,
+    GzipError,
+    Lz4Error,
+    SnappyError,
+    ZstdError
+}
 from uranite.compression.gzip import {
     BitReader,
     BitWriter,
     HuffmanTable,
+    deflateDynamic,
     deflateFixed,
     gzipCompress,
     gzipDecompress,
@@ -47,9 +56,16 @@ from uranite.compression.snappy import {
 from uranite.compression.zstd import parseFrameHeader, zstdCompress, zstdDecompress, zstdMaxCompressedSize
 
 export {
+    CompressionError,
+    DeflateError,
+    GzipError,
+    Lz4Error,
+    SnappyError,
+    ZstdError,
     BitReader,
     BitWriter,
     HuffmanTable,
+    deflateDynamic,
     deflateFixed,
     gzipCompress,
     gzipDecompress,
