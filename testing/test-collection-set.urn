@@ -1,0 +1,108 @@
+package uranite.testing.test-collection-set
+
+from uranite.collection.hash-set import HashSet
+from uranite.collection.set import Set
+from uranite.testing import Test, assertEqI64, assertFalse, assertTrue
+
+private function makeSet( I64 first, I64 second, I64 third ) -> HashSet<I64>:
+
+    """
+    Build a HashSet containing three I64 values.
+
+    Parameters:
+        first (I64):
+            First value to add.
+        second (I64):
+            Second value to add.
+        third (I64):
+            Third value to add.
+
+    Returns:
+        HashSet<I64>:
+            Populated set.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    HashSet<I64> values = new HashSet<I64>()
+    values.add( first )
+    values.add( second )
+    values.add( third )
+    return values
+
+public function testSetSubsetSupersetDisjoint() -> Void:
+
+    """
+    Verify Set relation operations through the Set interface.
+
+    Raises:
+        AssertionError: When a relation result is wrong.
+    """
+
+    Set<I64> values = makeSet( 1, 2, 3 )
+    HashSet<I64> subsetValues = new HashSet<I64>()
+    subsetValues.add( 1 )
+    subsetValues.add( 2 )
+    Set<I64> subset = subsetValues
+    HashSet<I64> disjointValues = new HashSet<I64>()
+    disjointValues.add( 10 )
+    disjointValues.add( 11 )
+    Set<I64> disjoint = disjointValues
+
+    assertTrue( subset.isSubsetOf( values ), "subset is subset of larger set" )
+    assertFalse( values.isSubsetOf( subset ), "larger set is not subset of subset" )
+    assertTrue( values.isSupersetOf( subset ), "larger set is superset of subset" )
+    assertFalse( subset.isSupersetOf( values ), "subset is not superset of larger set" )
+    assertTrue( values.isDisjoint( disjoint ), "sets with no shared elements are disjoint" )
+    assertFalse( values.isDisjoint( subset ), "overlapping sets are not disjoint" )
+
+public function testSetAlgebraOperations() -> Void:
+
+    """
+    Verify Set algebra operations return expected elements.
+
+    Raises:
+        AssertionError: When a set operation result is wrong.
+    """
+
+    Set<I64> left = makeSet( 1, 2, 3 )
+    Set<I64> right = makeSet( 2, 3, 4 )
+
+    Set<I64> unionSet = left.union( right )
+    assertEqI64( 4, unionSet.length, "union contains all unique elements" )
+    assertTrue( unionSet.exists( 1 ), "union contains left-only element" )
+    assertTrue( unionSet.exists( 4 ), "union contains right-only element" )
+
+    Set<I64> intersection = left.intersect( right )
+    assertEqI64( 2, intersection.length, "intersection contains shared elements" )
+    assertTrue( intersection.exists( 2 ), "intersection contains 2" )
+    assertTrue( intersection.exists( 3 ), "intersection contains 3" )
+    assertFalse( intersection.exists( 1 ), "intersection excludes left-only element" )
+
+    Set<I64> difference = left.difference( right )
+    assertEqI64( 1, difference.length, "difference contains left-only elements" )
+    assertTrue( difference.exists( 1 ), "difference contains 1" )
+    assertFalse( difference.exists( 2 ), "difference excludes shared element" )
+
+    Set<I64> symmetric = left.symmetricDifference( right )
+    assertEqI64( 2, symmetric.length, "symmetric difference contains non-shared elements" )
+    assertTrue( symmetric.exists( 1 ), "symmetric difference contains left-only element" )
+    assertTrue( symmetric.exists( 4 ), "symmetric difference contains right-only element" )
+    assertFalse( symmetric.exists( 2 ), "symmetric difference excludes shared element" )
+
+public function main() -> I32:
+
+    """
+    Execute Set interface collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "Set" )
+    suite.run( "subset superset disjoint", testSetSubsetSupersetDisjoint )
+    suite.run( "algebra operations", testSetAlgebraOperations )
+    return suite.exitCode()
