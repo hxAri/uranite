@@ -1,0 +1,81 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-18 00:00
+# @update 2026-12-20 00:39
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/compression/errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Compression error hierarchy for the codecs in this package. Every
+# codec-specific error derives from CompressionError, so callers can
+# handle any codec failure with a single catch clause. Frame-level
+# codec entry points raise these errors instead of returning -1.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.compression.errors
+
+from uranite.errors.error import Error
+from uranite.errors.throwable import Throwable
+
+public class CompressionError extends Error:
+
+    """
+    Base error for compression and decompression failures.
+
+    Every codec-specific error in this package uranite.compression.errors
+    caller can catch CompressionError to handle any codec failure.
+    """
+
+public class DeflateError extends CompressionError:
+
+    """
+    Raised when DEFLATE (RFC 1951) encoding or decoding fails, for
+    example on a malformed block or an invalid Huffman table.
+    """
+
+public class GzipError extends CompressionError:
+
+    """
+    Raised when gzip framing (RFC 1952) is invalid or when the CRC-32
+    or ISIZE trailer does not match the decompressed data.
+    """
+
+public class Lz4Error extends CompressionError:
+
+    """
+    Raised when LZ4 block or frame encoding/decoding fails, for example
+    on a truncated stream or an invalid match offset.
+    """
+
+public class SnappyError extends CompressionError:
+
+    """
+    Raised when Snappy or Xerial-framed Snappy encoding/decoding fails,
+    for example on a bad magic header or a truncated block.
+    """
+
+public class ZstdError extends CompressionError:
+
+    """
+    Raised when Zstandard frame encoding or decoding fails, for example
+    on a corrupt frame, unsupported block, or insufficient capacity.
+    """
+
+export {
+    CompressionError,
+    DeflateError,
+    GzipError,
+    Lz4Error,
+    SnappyError,
+    ZstdError
+}
