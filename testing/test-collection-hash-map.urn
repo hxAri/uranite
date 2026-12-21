@@ -1,0 +1,567 @@
+package uranite.testing.test-collection-hash-map
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.collection import Collection
+from uranite.collection.hash-map import HashMap
+from uranite.collection.map import Map
+from uranite.collection.pair import Pair
+from uranite.collection.set import Set
+from uranite.iterators.iterator import Iterator
+from uranite.language.string import String
+from uranite.testing import {
+    Test,
+    assertEqI64,
+    assertEqStr,
+    assertFail,
+    assertFalse,
+    assertTrue
+}
+
+private final class I64SumCollector:
+
+    """
+    Collects key/value pairs by summing integer values.
+
+    Used to verify HashMap.forEach visits every entry.
+    """
+
+    public I64 total
+    """ Accumulated value total. """
+
+    public I64 keyCount
+    """ Number of visited entries. """
+
+    public function I64SumCollector( self ) -> Void:
+
+        """
+        Create an empty collector.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = 0
+        self.keyCount = 0
+
+    public function add( self, String key, I64 value ) -> Void:
+
+        """
+        Add one entry to the collector.
+
+        Parameters:
+            key (String):
+                Entry key. Its presence counts as a visited entry.
+            value (I64):
+                Entry value to accumulate.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.keyCount = self.keyCount + 1
+        self.total = self.total + value
+
+private function doubleI64( I64 value ) -> I64:
+
+    """
+    Double an integer value.
+
+    Parameters:
+        value (I64):
+            Input value.
+
+    Returns:
+        I64:
+            The doubled value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value * 2
+
+private function keyIsTwo( String key, I64 value ) -> Boolean:
+
+    """
+    Check whether a map entry has key "two".
+
+    Parameters:
+        key (String):
+            Entry key.
+        value (I64):
+            Entry value.
+
+    Returns:
+        Boolean:
+            True when key is "two".
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return key == "two"
+
+private function valueIsEven( String key, I64 value ) -> Boolean:
+
+    """
+    Check whether a map entry value is even.
+
+    Parameters:
+        key (String):
+            Entry key.
+        value (I64):
+            Entry value.
+
+    Returns:
+        Boolean:
+            True when value is divisible by 2.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return ( value % 2 ) == 0
+
+private function valueAtLeastTwo( String key, I64 value ) -> Boolean:
+
+    """
+    Check whether a map entry value is at least two.
+
+    Parameters:
+        key (String):
+            Entry key.
+        value (I64):
+            Entry value.
+
+    Returns:
+        Boolean:
+            True when value >= 2.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value >= 2
+
+private function valueAtLeastZero( String key, I64 value ) -> Boolean:
+
+    """
+    Check whether a map entry value is at least zero.
+
+    Parameters:
+        key (String):
+            Entry key.
+        value (I64):
+            Entry value.
+
+    Returns:
+        Boolean:
+            True when value >= 0.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value >= 0
+
+private function computeFortyTwo( String key ) -> I64:
+
+    """
+    Compute a default value for a missing key.
+
+    Parameters:
+        key (String):
+            Missing key.
+
+    Returns:
+        I64:
+            The computed value 42.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return 42
+
+private function makeMap() -> HashMap<String, I64>:
+
+    """
+    Build a small string-keyed map.
+
+    Returns:
+        HashMap<String, I64>:
+            Map containing one=1, two=2, three=3.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    HashMap<String, I64> values = new HashMap<String, I64>()
+    values.put( "one", 1 )
+    values.put( "two", 2 )
+    values.put( "three", 3 )
+    return values
+
+public function testHashMapPutGetAndSize() -> Void:
+
+    """
+    Verify put/get/size/empty behavior.
+
+    Raises:
+        AssertionError: When basic map behavior does not match.
+    """
+
+    HashMap<String, I64> values = new HashMap<String, I64>()
+    assertTrue( values.empty, "new map is empty" )
+    assertTrue( values.isEmpty, "new map isEmpty" )
+    assertFalse( values.isNotEmpty, "new map is not not-empty" )
+    values.put( "one", 1 )
+    values.put( "two", 2 )
+    values.put( "three", 3 )
+    assertEqI64( 3, values.length, "length reflects entries" )
+    assertEqI64( 3, values.size, "size reflects entries" )
+    assertEqI64( 1, values.get( "one" ), "get returns first value" )
+    assertEqI64( 2, values.get( "two" ), "get returns second value" )
+    assertEqI64( 3, values.get( "three" ), "get returns third value" )
+    assertFalse( values.empty, "populated map is not empty" )
+    assertTrue( values.isNotEmpty, "populated map is not-empty" )
+
+public function testHashMapReplaceAndDefaults() -> Void:
+
+    """
+    Verify replacement, getOrDefault, and contains operations.
+
+    Raises:
+        AssertionError: When lookup/update behavior does not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    values.put( "two", 22 )
+    assertEqI64( 22, values.get( "two" ), "put replaces existing key" )
+    assertEqI64( 99, values.getOrDefault( "missing", 99 ), "getOrDefault returns default for missing key" )
+    assertEqI64( 1, values.getOrDefault( "one", 99 ), "getOrDefault returns stored value" )
+    assertTrue( values.containsKey( "one" ), "containsKey finds present key" )
+    assertFalse( values.containsKey( "missing" ), "containsKey rejects missing key" )
+    assertTrue( values.contains( "three" ), "contains is key-based alias" )
+    assertTrue( values.containsValue( 22 ), "containsValue finds present value" )
+    assertTrue( values.exists( 22 ), "exists is value-based alias" )
+    assertFalse( values.containsValue( 999 ), "containsValue rejects missing value" )
+
+public function testHashMapPutIfAbsentAndSet() -> Void:
+
+    """
+    Verify putIfAbsent and set behavior.
+
+    Raises:
+        AssertionError: When conditional insert or set does not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    I64 existing = values.putIfAbsent( "one", 100 )
+    assertEqI64( 1, existing, "putIfAbsent returns existing value" )
+    assertEqI64( 1, values.get( "one" ), "putIfAbsent does not overwrite existing value" )
+    I64 inserted = values.putIfAbsent( "four", 4 )
+    assertEqI64( 4, inserted, "putIfAbsent returns inserted value for missing key" )
+    assertEqI64( 4, values.get( "four" ), "putIfAbsent inserts missing key" )
+
+    values.set( "four", 44 )
+    assertEqI64( 44, values.get( "four" ), "set replaces value through put alias" )
+
+public function testHashMapRemovePopReplace() -> Void:
+
+    """
+    Verify remove, removeEntry, pop, replace, and replaceEntry behavior.
+
+    Raises:
+        AssertionError: When removal/replacement behavior does not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    values.remove( "one" )
+    assertFalse( values.containsKey( "one" ), "remove removes key" )
+    assertEqI64( 2, values.length, "remove updates length" )
+
+    Boolean wrongRemove = values.removeEntry( "two", 999 )
+    assertFalse( wrongRemove, "removeEntry returns false when value does not match" )
+    assertTrue( values.containsKey( "two" ), "removeEntry keeps key when value mismatches" )
+    Boolean rightRemove = values.removeEntry( "two", 2 )
+    assertTrue( rightRemove, "removeEntry removes matching entry" )
+    assertFalse( values.containsKey( "two" ), "removeEntry removed key" )
+
+    values.put( "five", 5 )
+    I64 popped = values.pop( "five" )
+    assertEqI64( 5, popped, "pop returns removed value" )
+    assertFalse( values.containsKey( "five" ), "pop removes key" )
+
+    values.put( "six", 6 )
+    I64 oldValue = values.replace( "six", 66 )
+    assertEqI64( 6, oldValue, "replace returns old value" )
+    assertEqI64( 66, values.get( "six" ), "replace stores new value" )
+
+    Boolean wrongReplace = values.replaceEntry( "six", 1, 7 )
+    assertFalse( wrongReplace, "replaceEntry returns false when old value mismatches" )
+    assertEqI64( 66, values.get( "six" ), "replaceEntry keeps value when mismatch" )
+    Boolean rightReplace = values.replaceEntry( "six", 66, 7 )
+    assertTrue( rightReplace, "replaceEntry returns true when old value matches" )
+    assertEqI64( 7, values.get( "six" ), "replaceEntry stores new value" )
+
+public function testHashMapMissingKeyErrors() -> Void:
+
+    """
+    Verify missing-key operations raise KeyError.
+
+    Raises:
+        AssertionError: When missing-key behavior does not match.
+    """
+
+    HashMap<String, I64> values = new HashMap<String, I64>()
+    values.put( "present", 1 )
+
+    Boolean getRaised = False
+    try:
+        I64 missing = values.get( "missing" )
+        assertEqI64( 0, missing, "get should not return for missing key" )
+    except Error as error:
+        getRaised = True
+    assertTrue( getRaised, "get raises for missing key" )
+
+    Boolean popRaised = False
+    try:
+        I64 popped = values.pop( "missing" )
+        assertEqI64( 0, popped, "pop should not return for missing key" )
+    except Error as error:
+        popRaised = True
+    assertTrue( popRaised, "pop raises for missing key" )
+
+    Boolean replaceRaised = False
+    try:
+        I64 replaced = values.replace( "missing", 9 )
+        assertEqI64( 0, replaced, "replace should not return for missing key" )
+    except Error as error:
+        replaceRaised = True
+    assertTrue( replaceRaised, "replace raises for missing key" )
+
+public function testHashMapBulkOperations() -> Void:
+
+    """
+    Verify putAll, merge, computeIfAbsent, clear, and append.
+
+    Raises:
+        AssertionError: When bulk operations do not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    HashMap<String, I64> other = new HashMap<String, I64>()
+    other.put( "three", 30 )
+    other.put( "four", 4 )
+    values.putAll( other )
+    assertEqI64( 4, values.length, "putAll adds missing keys" )
+    assertEqI64( 30, values.get( "three" ), "putAll overwrites existing key" )
+
+    HashMap<String, I64> merged = new HashMap<String, I64>()
+    merged.put( "four", 400 )
+    merged.put( "five", 5 )
+    values.merge( merged )
+    assertEqI64( 5, values.length, "merge adds missing keys" )
+    assertEqI64( 400, values.get( "four" ), "merge overwrites existing key" )
+    assertEqI64( 5, values.get( "five" ), "merge inserts new key" )
+
+    I64 existing = values.computeIfAbsent( "five", computeFortyTwo )
+    assertEqI64( 5, existing, "computeIfAbsent returns existing value" )
+    I64 computed = values.computeIfAbsent( "six", computeFortyTwo )
+    assertEqI64( 42, computed, "computeIfAbsent returns computed value" )
+    assertEqI64( 42, values.get( "six" ), "computeIfAbsent stores computed value" )
+
+    Map<String, I64> asMap = values
+    Collection<I64> appended = values.append( 999 )
+    assertTrue( appended == values, "append returns same map" )
+    assertEqI64( 6, values.length, "append does not change map entries" )
+    assertTrue( acceptsMapRef( asMap ), "map can be used as Map interface" )
+
+    values.clear()
+    assertEqI64( 0, values.length, "clear empties map" )
+    assertTrue( values.empty, "clear makes map empty" )
+
+private function acceptsMapRef( Map<String, I64> values ) -> Boolean:
+
+    """
+    Accept a Map interface reference.
+
+    Parameters:
+        values (Map<String, I64>):
+            Map reference.
+
+    Returns:
+        Boolean:
+            Always true.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return True
+
+public function testHashMapViewsIterationAndCopy() -> Void:
+
+    """
+    Verify keys/values/entries views, forEach, iterator, copy, and equals.
+
+    Raises:
+        AssertionError: When view or iteration behavior does not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    Set<String> keys = values.keys
+    assertEqI64( 3, keys.length, "keys view has one entry per key" )
+    assertTrue( keys.exists( "one" ), "keys view contains one" )
+    assertTrue( keys.exists( "two" ), "keys view contains two" )
+    assertTrue( keys.exists( "three" ), "keys view contains three" )
+
+    ArrayList<I64> valueList = values.values as ArrayList<I64>
+    assertEqI64( 3, valueList.length, "values view has one entry per value" )
+    assertTrue( valueList.exists( 1 ), "values view contains 1" )
+    assertTrue( valueList.exists( 2 ), "values view contains 2" )
+    assertTrue( valueList.exists( 3 ), "values view contains 3" )
+
+    Set<Pair<String, I64>> entries = values.entries
+    assertEqI64( 3, entries.length, "entries view has one entry per pair" )
+
+    I64SumCollector collector = new I64SumCollector()
+    values.forEach( collector.add )
+    assertEqI64( 3, collector.keyCount, "forEach visits each entry" )
+    assertEqI64( 6, collector.total, "forEach visits expected values" )
+
+    Iterator<Pair<String, I64>> iterator = values.iterator
+    I64 iterCount = 0
+    I64 iterSum = 0
+    while iterator.has:
+        Pair<String, I64> entry = iterator.next
+        iterCount = iterCount + 1
+        iterSum = iterSum + entry.value
+    assertEqI64( 3, iterCount, "iterator visits all entries" )
+    assertEqI64( 6, iterSum, "iterator visits expected values" )
+
+    HashMap<String, I64> copied = values.copy as HashMap<String, I64>
+    assertTrue( copied.equals( values ), "copy equals original" )
+    copied.put( "four", 4 )
+    assertFalse( copied.equals( values ), "copy is independent" )
+    assertTrue( values.containsKey( "one" ), "original unchanged after copy mutation" )
+
+public function testHashMapTransformsAndQueries() -> Void:
+
+    """
+    Verify filter, mapValues, filterEntries, any, all, and toString.
+
+    Raises:
+        AssertionError: When transform/query behavior does not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    HashMap<String, I64> filtered = values.filter( isEvenValue ) as HashMap<String, I64>
+    assertEqI64( 1, filtered.length, "filter keeps matching values" )
+    assertTrue( filtered.containsKey( "two" ), "filter keeps expected key" )
+
+    HashMap<String, I64> mapped = values.mapValues( doubleI64 )
+    assertEqI64( 3, mapped.length, "mapValues preserves entry count" )
+    assertEqI64( 2, mapped.get( "one" ), "mapValues transforms one" )
+    assertEqI64( 4, mapped.get( "two" ), "mapValues transforms two" )
+    assertEqI64( 6, mapped.get( "three" ), "mapValues transforms three" )
+
+    HashMap<String, I64> filteredEntries = values.filterEntries( keyIsTwo )
+    assertEqI64( 1, filteredEntries.length, "filterEntries keeps matching entry" )
+    assertTrue( filteredEntries.containsKey( "two" ), "filterEntries keeps expected key" )
+
+    assertTrue( values.any( valueIsEven ), "any finds matching entry" )
+    assertFalse( values.any( noMatch ), "any returns false when no entry matches" )
+    assertTrue( values.all( valueAtLeastZero ), "all returns true when every entry matches" )
+    assertFalse( values.all( valueAtLeastTwo ), "all returns false when one entry does not match" )
+
+    HashMap<String, I64> empty = new HashMap<String, I64>()
+    assertEqStr( "{}", empty.toString(), "empty map string representation" )
+
+public function testHashMapDestroy() -> Void:
+
+    """
+    Verify destroy can be called on an owned map.
+
+    Raises:
+        AssertionError: When precondition state is unexpected.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    assertEqI64( 3, values.length, "map has entries before destroy" )
+    values.destroy()
+
+private function isEvenValue( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is even.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value is divisible by 2.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return ( value % 2 ) == 0
+
+private function noMatch( String key, I64 value ) -> Boolean:
+
+    """
+    Predicate that never matches.
+
+    Parameters:
+        key (String):
+            Entry key.
+        value (I64):
+            Entry value.
+
+    Returns:
+        Boolean:
+            Always false.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return False
+
+public function main() -> I32:
+
+    """
+    Execute HashMap collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "HashMap" )
+    suite.run( "put get and size", testHashMapPutGetAndSize )
+    suite.run( "replace and defaults", testHashMapReplaceAndDefaults )
+    suite.run( "putIfAbsent and set", testHashMapPutIfAbsentAndSet )
+    suite.run( "remove pop replace", testHashMapRemovePopReplace )
+    suite.run( "missing key errors", testHashMapMissingKeyErrors )
+    suite.run( "bulk operations", testHashMapBulkOperations )
+    suite.run( "views iteration and copy", testHashMapViewsIterationAndCopy )
+    suite.run( "transforms and queries", testHashMapTransformsAndQueries )
+    suite.run( "destroy", testHashMapDestroy )
+    return suite.exitCode()
