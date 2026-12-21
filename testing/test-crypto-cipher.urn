@@ -1,23 +1,74 @@
-package testing
+package uranite.testing.test-crypto-cipher
 
-from uranite.crypto.cipher import AES_128, AES_256, AesCipher
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.crypto.cipher import AesCipher
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import stringToPtr
+from uranite.os.crypto.aes import AES_128, AES_256
+from uranite.testing import Test, assertEqI64, assertTrue
+
+public function testAes128Configuration() -> Void:
+
+    """
+    Verify AES-128 cipher reports expected configuration.
+
+    Raises:
+        AssertionError: When cipher configuration does not match.
+    """
+
+    AesCipher cipher = new AesCipher( AES_128 )
+    assertEqI64( 10, cipher.getRounds(), "AES-128 uses 10 rounds" )
+    assertEqI64( 128, cipher.getKeySize(), "AES-128 key size" )
+    assertTrue( cipher.isInitialized() == False, "cipher starts uninitialized" )
+
+    String key = "0123456789abcdef"
+    cipher.initFromBytes( key )
+    assertTrue( cipher.isInitialized(), "cipher initialized from 16-byte key" )
+    cipher.destroy()
+
+public function testAes256Configuration() -> Void:
+
+    """
+    Verify AES-256 cipher reports expected configuration.
+
+    Raises:
+        AssertionError: When cipher configuration does not match.
+    """
+
+    AesCipher cipher = new AesCipher( AES_256 )
+    assertEqI64( 14, cipher.getRounds(), "AES-256 uses 14 rounds" )
+    assertEqI64( 256, cipher.getKeySize(), "AES-256 key size" )
+
+    String key = "0123456789abcdef0123456789abcdef"
+    cipher.initFromBytes( key )
+    assertTrue( cipher.isInitialized(), "cipher initialized from 32-byte key" )
+    cipher.destroy()
+
+public function testAesInitWords() -> Void:
+
+    """
+    Verify AES cipher can be initialized from raw key words.
+
+    Raises:
+        AssertionError: When cipher is not initialized.
+    """
+
+    AesCipher cipher = new AesCipher( AES_128 )
+    cipher.init( 1, 2, 3, 4 )
+    assertTrue( cipher.isInitialized(), "cipher initialized from words" )
+    cipher.destroy()
 
 public function main() -> I32:
-    putsln( "Crypto Cipher Tests" )
-    AesCipher cipher128 = new AesCipher( AES_128 )
-    assertEqualI64( AES_128, cipher128.getKeySize(), "key size 128" )
-    assertFalse( cipher128.isInitialized(), "not initialized before init" )
-    putsln( "AesCipher 128 constructed OK" )
-    cipher128.init( 1234, 5678, 0, 0 )
-    assertTrue( cipher128.isInitialized(), "initialized after init" )
-    putsln( "AesCipher 128 initialized OK" )
-    AesCipher cipher256 = new AesCipher( AES_256 )
-    assertEqualI64( AES_256, cipher256.getKeySize(), "key size 256" )
-    putsln( "AesCipher 256 constructed OK" )
-    cipher128.destroy()
-    cipher256.destroy()
-    putsln( "destroy OK" )
-    putsln( "All Crypto Cipher Tests Passed" )
-    return 0
+
+    """
+    Execute AES cipher tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CryptoCipher" )
+    suite.run( "AES-128 configuration", testAes128Configuration )
+    suite.run( "AES-256 configuration", testAes256Configuration )
+    suite.run( "init from words", testAesInitWords )
+    return suite.exitCode()
