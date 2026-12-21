@@ -1,0 +1,197 @@
+package uranite.testing.test-compression-lz4
+
+from uranite.compression.lz4 import {
+    lz4CompressBlock,
+    lz4DecompressBlock,
+    lz4FrameCompress,
+    lz4FrameDecompress,
+    lz4MaxCompressedSize
+}
+from uranite.io.file import File, openFile
+from uranite.io.stat import statPath
+from uranite.io.syscall import stringLen, sysRead
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import readByteAt, stringToPtr, writeByteAt
+from uranite.os.subprocess.subprocess import SubprocessResult, run
+from uranite.testing import Test, assertEqI64, assertTrue
+
+private function fetchToFile( String url, String path ) -> Void:
+
+    """
+    Download a URL to a local file using curl.
+
+    Parameters:
+        url (String):
+            URL to download.
+        path (String):
+            Destination file path.
+
+    Raises:
+        AssertionError: When curl exits with a non-zero status.
+    """
+
+    SubprocessResult result = run( "/usr/bin/curl", "-sS -o " + path + " " + url )
+    assertEqI64( 0, result.exitCode, "curl downloads " + url )
+
+private function fileSize( String path ) -> I64:
+
+    """
+    Return file size in bytes.
+
+    Parameters:
+        path (String):
+            File path.
+
+    Returns:
+        I64:
+            File size.
+    """
+
+    return statPath( path ).getSize()
+
+private function readFileToBuffer( String path ) -> I64:
+
+    """
+    Read a file into a newly allocated packed byte buffer.
+
+    Parameters:
+        path (String):
+            File path to read.
+
+    Returns:
+        I64:
+            Address of allocated buffer.
+    """
+
+    I64 size = fileSize( path )
+    I64 buffer = alloc( size + 16 )
+    File file = openFile( path )
+    I64 fd = file.getFd()
+    I64 total = 0
+    while total < size:
+        I64 readCount = sysRead( fd, buffer + total, size - total )
+        if readCount <= 0:
+            total = size
+        else:
+            total = total + readCount
+    file.close()
+    return buffer
+
+private function buffersEqual( I64 left, I64 right, I64 size ) -> Boolean:
+
+    """
+    Compare two packed byte buffers.
+
+    Parameters:
+        left (I64):
+            First buffer.
+        right (I64):
+            Second buffer.
+        size (I64):
+            Number of bytes to compare.
+
+    Returns:
+        Boolean:
+            True when all bytes are equal.
+    """
+
+    for Int index = 0; index < size; index++:
+        if readByteAt( left, index ) != readByteAt( right, index ):
+            return False
+    return True
+
+private function fillPattern( I64 buffer, I64 size ) -> Void:
+
+    """
+    Fill a buffer with a compressible repeating byte pattern.
+
+    Parameters:
+        buffer (I64):
+            Destination buffer.
+        size (I64):
+            Number of bytes to write.
+    """
+
+    for Int index = 0; index < size; index++:
+        writeByteAt( buffer, index, ( index % 32 ) + 65 )
+
+public function testLz4MaxCompressedSize() -> Void:
+
+    """
+    Verify lz4MaxCompressedSize returns a non-negative upper bound.
+
+    Raises:
+        AssertionError: When bound is unexpectedly small.
+    """
+
+    I64 bound = lz4MaxCompressedSize( 1024 )
+    assertTrue( bound >= 1024, "max compressed size is at least input size" )
+
+public function testLz4BlockRoundTripRealJson() -> Void:
+
+    """
+    Verify lz4 block compress/decompress roundtrip on real httpbin JSON bytes.
+
+    Raises:
+        AssertionError: When compression/decompression fails or data differs.
+    """
+
+    String sourcePath = "/tmp/opencode/httpbin-json.json"
+    fetchToFile( "https://httpbin.io/json", sourcePath )
+    I64 sourceSize = fileSize( sourcePath )
+    I64 source = readFileToBuffer( sourcePath )
+    I64 compressedCapacity = lz4MaxCompressedSize( sourceSize ) + 128
+    I64 compressed = alloc( compressedCapacity )
+    I64 compressedSize = lz4CompressBlock( source, sourceSize, compressed, compressedCapacity )
+    assertTrue( compressedSize > 0, "lz4CompressBlock returns positive size" )
+
+    I64 output = alloc( sourceSize + 64 )
+    I64 decompressedSize = lz4DecompressBlock( compressed, compressedSize, output, sourceSize + 64 )
+    assertEqI64( sourceSize, decompressedSize, "lz4DecompressBlock restores original size" )
+    assertTrue( buffersEqual( source, output, sourceSize ), "lz4 block roundtrip preserves bytes" )
+
+    dealloc( output )
+    dealloc( compressed )
+    dealloc( source )
+
+public function testLz4FrameRoundTripPattern() -> Void:
+
+    """
+    Verify lz4 frame compress/decompress roundtrip on a compressible pattern.
+
+    Raises:
+        AssertionError: When compression/decompression fails or data differs.
+    """
+
+    I64 sourceSize = 4096
+    I64 source = alloc( sourceSize )
+    fillPattern( source, sourceSize )
+    I64 compressedCapacity = lz4MaxCompressedSize( sourceSize ) + 256
+    I64 compressed = alloc( compressedCapacity )
+    I64 compressedSize = lz4FrameCompress( source, sourceSize, compressed, compressedCapacity )
+    assertTrue( compressedSize > 0, "lz4FrameCompress returns positive size" )
+
+    I64 output = alloc( sourceSize + 64 )
+    I64 decompressedSize = lz4FrameDecompress( compressed, compressedSize, output, sourceSize + 64 )
+    assertEqI64( sourceSize, decompressedSize, "lz4FrameDecompress restores original size" )
+    assertTrue( buffersEqual( source, output, sourceSize ), "lz4 frame roundtrip preserves bytes" )
+
+    dealloc( output )
+    dealloc( compressed )
+    dealloc( source )
+
+public function main() -> I32:
+
+    """
+    Execute LZ4 compression tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CompressionLz4" )
+    suite.run( "max compressed size", testLz4MaxCompressedSize )
+    suite.run( "lz4 block roundtrip real json", testLz4BlockRoundTripRealJson )
+    suite.run( "lz4 frame roundtrip pattern", testLz4FrameRoundTripPattern )
+    return suite.exitCode()
