@@ -25,68 +25,17 @@ from uranite.errors.error import Error
 
 public class StateError extends Error:
 
-	"""
-	Error raised when an operation is invalid for an object's current state.
-	"""
-
-	public function StateError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Create a state error.
-
-		Parameters:
-			message (String):
-				Description of the invalid state.
-			code (I64):
-				Numeric error code.
-			cause (?Error):
-				Optional chained cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
-
+	""" Error raised when an operation is invalid for an object's current state """
 
 public class CapacityError extends StateError:
 
-	"""
-	Error raised when a container or allocator cannot accept more elements.
-	"""
-
-	public function CapacityError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Create a capacity error.
-
-		Parameters:
-			message (String):
-				Description of the capacity exhaustion.
-			code (I64):
-				Numeric error code.
-			cause (?Error):
-				Optional chained cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
-
+	""" Error raised when a container or allocator cannot accept more elements """
 
 public class NotImplementedError extends Error:
 
-	"""
-	Error raised when a requested behavior has no implementation.
-	"""
+	""" Error raised when a requested behavior has no implementation """
 
-	public String methodName
-	"""The name of the unimplemented method."""
-
-	public function NotImplementedError( self, String methodName ) -> Void:
+	public function NotImplementedError( self, public Readonly String methodName ) -> Void:
 
 		"""
 		Create a not-implemented error.
@@ -100,8 +49,7 @@ public class NotImplementedError extends Error:
 			Space: O(1)
 		"""
 
-		self.methodName = methodName
-		parent( "method not implemented: '" + methodName + "'", 0, None )
+		parent( "method not implemented: '{}'".format( methodName ), 0, None )
 
 export {
 	CapacityError,
