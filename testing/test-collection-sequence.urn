@@ -1,0 +1,217 @@
+package uranite.testing.test-collection-sequence
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.sequence import Sequence
+from uranite.testing import {
+    Test,
+    assertEqI64,
+    assertTrue
+}
+
+private final class SumCollector:
+
+    """
+    Collects a sum through a bound method reference.
+
+    The collector is used to verify Sequence.forEach accepts a callable and
+    visits every element in order.
+    """
+
+    public I64 total
+    """ Accumulated total. """
+
+    public function SumCollector( self ) -> Void:
+
+        """
+        Create an empty collector.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = 0
+
+    public function add( self, I64 value ) -> Void:
+
+        """
+        Add one value to the total.
+
+        Parameters:
+            value (I64):
+                Value to accumulate.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = self.total + value
+
+private function doubleValue( I64 value ) -> I64:
+
+    """
+    Double an integer value.
+
+    Parameters:
+        value (I64):
+            Input value.
+
+    Returns:
+        I64:
+            Doubled value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value * 2
+
+private function compareI64( I64 left, I64 right ) -> Int:
+
+    """
+    Compare two integers for ascending sort order.
+
+    Parameters:
+        left (I64):
+            Left value.
+        right (I64):
+            Right value.
+
+    Returns:
+        Int:
+            Negative when left < right, zero when equal, positive when left > right.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if left < right:
+        return -1
+    if left > right:
+        return 1
+    return 0
+
+private function makeValues() -> ArrayList<I64>:
+
+    """
+    Build a small integer list.
+
+    Returns:
+        ArrayList<I64>:
+            List containing [10, 20, 30, 20].
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    ArrayList<I64> values = new ArrayList<I64>()
+    values.add( 10 )
+    values.add( 20 )
+    values.add( 30 )
+    values.add( 20 )
+    return values
+
+public function testSequenceLookupAndBounds() -> Void:
+
+    """
+    Verify Sequence index lookup and first/last access through interface-typed values.
+
+    Raises:
+        AssertionError: When lookup results do not match.
+    """
+
+    Sequence<I64> values = makeValues()
+    assertEqI64( 4, values.length, "sequence length is reported" )
+    assertEqI64( 0, values.indexOf( 10 ), "indexOf returns first match index" )
+    assertEqI64( 3, values.lastIndexOf( 20 ), "lastIndexOf returns last match index" )
+    assertEqI64( -1, values.indexOf( 999 ), "indexOf returns -1 for missing value" )
+    assertEqI64( 10, values.first, "first returns first element" )
+    assertEqI64( 20, values.last, "last returns last element" )
+
+public function testSequenceSlicesAndReverse() -> Void:
+
+    """
+    Verify Sequence slice, subSequence, and reversed through interface-typed values.
+
+    Raises:
+        AssertionError: When derived sequences do not match.
+    """
+
+    Sequence<I64> values = makeValues()
+    Sequence<I64> sliced = values.slice( 1, 3 )
+    assertEqI64( 2, sliced.length, "slice returns requested range length" )
+    assertEqI64( 20, sliced.get( 0 ), "slice first element" )
+    assertEqI64( 30, sliced.get( 1 ), "slice second element" )
+
+    Sequence<I64> sub = values.subSequence( 0, 2 )
+    assertEqI64( 2, sub.length, "subSequence returns requested range length" )
+    assertEqI64( 10, sub.get( 0 ), "subSequence first element" )
+    assertEqI64( 20, sub.get( 1 ), "subSequence second element" )
+
+    Sequence<I64> reversed = values.reversed
+    assertEqI64( 20, reversed.get( 0 ), "reversed first element" )
+    assertEqI64( 30, reversed.get( 1 ), "reversed second element" )
+    assertEqI64( 20, reversed.get( 2 ), "reversed third element" )
+    assertEqI64( 10, reversed.get( 3 ), "reversed last element" )
+
+public function testSequenceTransformations() -> Void:
+
+    """
+    Verify Sequence map, sorted, forEach, and zip through interface-typed values.
+
+    Raises:
+        AssertionError: When transformed sequences do not match.
+    """
+
+    Sequence<I64> values = makeValues()
+    Sequence<I64> mapped = values.map( doubleValue )
+    assertEqI64( 4, mapped.length, "map preserves length" )
+    assertEqI64( 20, mapped.get( 0 ), "map transforms first element" )
+    assertEqI64( 40, mapped.get( 1 ), "map transforms second element" )
+    assertEqI64( 60, mapped.get( 2 ), "map transforms third element" )
+
+    ArrayList<I64> unsortedValues = new ArrayList<I64>()
+    unsortedValues.add( 30 )
+    unsortedValues.add( 10 )
+    unsortedValues.add( 20 )
+    Sequence<I64> unsorted = unsortedValues
+    Sequence<I64> sortedValues = unsorted.sorted( compareI64 )
+    assertEqI64( 10, sortedValues.get( 0 ), "sorted first element" )
+    assertEqI64( 20, sortedValues.get( 1 ), "sorted second element" )
+    assertEqI64( 30, sortedValues.get( 2 ), "sorted third element" )
+
+    SumCollector collector = new SumCollector()
+    values.forEach( collector.add )
+    assertEqI64( 80, collector.total, "forEach visits every element" )
+
+    ArrayList<I64> otherValues = new ArrayList<I64>()
+    otherValues.add( 1 )
+    otherValues.add( 2 )
+    Sequence<I64> other = otherValues
+    ArrayList<I64> zipSource = new ArrayList<I64>()
+    zipSource.add( 9 )
+    zipSource.add( 8 )
+    Sequence<I64> left = zipSource
+    Sequence<I64> zipped = left.zip( other )
+    assertTrue( zipped.length >= 2, "zip produces a sequence" )
+    assertEqI64( 9, zipped.get( 0 ), "zip keeps first element from receiver" )
+
+public function main() -> I32:
+
+    """
+    Execute Sequence interface collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "Sequence" )
+    suite.run( "lookup and bounds", testSequenceLookupAndBounds )
+    suite.run( "slices and reverse", testSequenceSlicesAndReverse )
+    suite.run( "transformations", testSequenceTransformations )
+    return suite.exitCode()
