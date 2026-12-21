@@ -25,107 +25,19 @@ from uranite.errors.error import Error
 
 public class DateTimeError extends Error:
 
-	"""
-	Base error for date and time operations.
-	"""
-
-	public function DateTimeError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Construct a DateTimeError.
-
-		Parameters:
-			message (String):
-				Error message.
-			code (I64):
-				Error code.
-			cause (?Error):
-				Optional cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
+	""" Base error for date and time operations """
 
 public class DateParseError extends DateTimeError:
 
-	"""
-	Raised when a date/time string cannot be parsed.
-	"""
-
-	public function DateParseError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Construct a DateParseError.
-
-		Parameters:
-			message (String):
-				Error message.
-			code (I64):
-				Error code.
-			cause (?Error):
-				Optional cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
+	""" Raised when a date/time string cannot be parsed """
 
 public class InvalidDateError extends DateTimeError:
 
-	"""
-	Raised when date components are invalid.
-	"""
-
-	public function InvalidDateError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Construct an InvalidDateError.
-
-		Parameters:
-			message (String):
-				Error message.
-			code (I64):
-				Error code.
-			cause (?Error):
-				Optional cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
+	""" Raised when date components are invalid """
 
 public class TimezoneError extends DateTimeError:
 
-	"""
-	Raised when a timezone abbreviation or UTC offset is invalid.
-	"""
-
-	public function TimezoneError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Construct a TimezoneError.
-
-		Parameters:
-			message (String):
-				Error message.
-			code (I64):
-				Error code.
-			cause (?Error):
-				Optional cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
+	""" Raised when a timezone abbreviation or UTC offset is invalid """
 
 export {
 	DateParseError,
