@@ -28,6 +28,7 @@
 
 package uranite.compression.lz4
 
+from uranite.compression.errors import Lz4Error
 from uranite.encoding.binary import copyBytes
 from uranite.os.arch.native.memory import {
     readByteAt,
@@ -160,7 +161,7 @@ public function lz4CompressBlock( I64 inputAddress, I64 inputLength, I64 outputA
         return 0
 
     if inputLength > LZ4_MAX_INPUT_SIZE:
-        return -1
+        raise new Lz4Error( "LZ4 input exceeds the maximum block size", -1, None )
 
     I64 hashTableAddress = alloc( LZ4_HASH_TABLE_SIZE * 4 )
     I64 clearIdx = 0
@@ -353,7 +354,7 @@ public function lz4DecompressBlock( I64 inputAddress, I64 inputLength, I64 outpu
 
         if literalLength > 0:
             if outputOffset + literalLength > outputCapacity:
-                return -1
+                raise new Lz4Error( "LZ4 literals exceed output capacity", -1, None )
             copyBytes( inputAddress, inputOffset, outputAddress, outputOffset, literalLength )
             inputOffset = inputOffset + literalLength
             outputOffset = outputOffset + literalLength
@@ -365,7 +366,7 @@ public function lz4DecompressBlock( I64 inputAddress, I64 inputLength, I64 outpu
         inputOffset = inputOffset + 2
 
         if matchOffset == 0:
-            return -1
+            raise new Lz4Error( "LZ4 match offset is zero", -1, None )
 
         I64 matchLength = ( token & 15 ) + LZ4_MIN_MATCH
         if ( token & 15 ) == 15:
@@ -377,9 +378,9 @@ public function lz4DecompressBlock( I64 inputAddress, I64 inputLength, I64 outpu
 
         I64 matchSource = outputOffset - matchOffset
         if matchSource < 0:
-            return -1
+            raise new Lz4Error( "LZ4 match offset precedes the output", -1, None )
         if outputOffset + matchLength > outputCapacity:
-            return -1
+            raise new Lz4Error( "LZ4 match exceeds output capacity", -1, None )
 
         I64 copyIdx = 0
         while copyIdx < matchLength:
@@ -442,7 +443,7 @@ public function lz4FrameCompress( I64 inputAddress, I64 inputLength, I64 outputA
     I64 compressedBlockSize = lz4CompressBlock( inputAddress, inputLength, blockBufferAddress, blockBufferCapacity )
     if compressedBlockSize < 0:
         dealloc( blockBufferAddress )
-        return -1
+        raise new Lz4Error( "LZ4 block compression failed", -1, None )
 
     if compressedBlockSize >= inputLength:
         I64 uncompressedFlag = inputLength | 2147483648
@@ -533,17 +534,17 @@ public function lz4FrameDecompress( I64 inputAddress, I64 inputLength, I64 outpu
         I64 actualBlockSize = blockSize & 2147483647
 
         if actualBlockSize <= 0 or inputOffset + actualBlockSize > inputLength:
-            return -1
+            raise new Lz4Error( "LZ4 frame block is truncated", -1, None )
 
         if isUncompressed == 1:
             if outputOffset + actualBlockSize > outputCapacity:
-                return -1
+                raise new Lz4Error( "LZ4 frame block exceeds output capacity", -1, None )
             copyBytes( inputAddress, inputOffset, outputAddress, outputOffset, actualBlockSize )
             outputOffset = outputOffset + actualBlockSize
         else:
             I64 decompressedSize = lz4DecompressBlock( inputAddress + inputOffset, actualBlockSize, outputAddress + outputOffset, outputCapacity - outputOffset )
             if decompressedSize < 0:
-                return -1
+                raise new Lz4Error( "LZ4 frame block decompression failed", -1, None )
             outputOffset = outputOffset + decompressedSize
 
         inputOffset = inputOffset + actualBlockSize
