@@ -28,6 +28,7 @@
 
 package uranite.compression.snappy
 
+from uranite.compression.errors import SnappyError
 from uranite.compression.endian import load32Le
 from uranite.encoding.binary import copyBytes
 from uranite.os.arch.native.memory import {
@@ -420,7 +421,7 @@ public function snappyDecompress( I64 inputAddress, I64 inputLength, I64 outputA
     I64 varintSize = ( varintResult >> 32 ) & 4294967295
 
     if uncompressedLength > outputCapacity:
-        return -1
+        raise new SnappyError( "Snappy output exceeds capacity", -1, None )
 
     I64 inputOffset = varintSize
     I64 outputOffset = 0
@@ -453,6 +454,10 @@ public function snappyDecompress( I64 inputAddress, I64 inputLength, I64 outputA
                         else:
                             inputOffset = inputOffset + 1
 
+            if inputOffset + literalLength > inputLength:
+                raise new SnappyError( "Snappy literal exceeds input", -1, None )
+            if outputOffset + literalLength > uncompressedLength:
+                raise new SnappyError( "Snappy literal exceeds declared size", -1, None )
             copyBytes( inputAddress, inputOffset, outputAddress, outputOffset, literalLength )
             inputOffset = inputOffset + literalLength
             outputOffset = outputOffset + literalLength
@@ -464,6 +469,10 @@ public function snappyDecompress( I64 inputAddress, I64 inputLength, I64 outputA
                 inputOffset = inputOffset + 2
 
                 I64 copySource = outputOffset - copyOffset
+                if copySource < 0:
+                    raise new SnappyError( "Snappy copy offset precedes output", -1, None )
+                if outputOffset + copyLength > uncompressedLength:
+                    raise new SnappyError( "Snappy copy exceeds declared size", -1, None )
                 I64 copyIndex = 0
                 while copyIndex < copyLength:
                     I64 sourceByte = readByteAt( outputAddress, copySource + copyIndex )
@@ -478,6 +487,10 @@ public function snappyDecompress( I64 inputAddress, I64 inputLength, I64 outputA
                     inputOffset = inputOffset + 3
 
                     I64 copySource = outputOffset - copyOffset
+                    if copySource < 0:
+                        raise new SnappyError( "Snappy copy offset precedes output", -1, None )
+                    if outputOffset + copyLength > uncompressedLength:
+                        raise new SnappyError( "Snappy copy exceeds declared size", -1, None )
                     I64 copyIndex = 0
                     while copyIndex < copyLength:
                         I64 sourceByte = readByteAt( outputAddress, copySource + copyIndex )
@@ -491,6 +504,10 @@ public function snappyDecompress( I64 inputAddress, I64 inputLength, I64 outputA
                     inputOffset = inputOffset + 5
 
                     I64 copySource = outputOffset - copyOffset
+                    if copySource < 0:
+                        raise new SnappyError( "Snappy copy offset precedes output", -1, None )
+                    if outputOffset + copyLength > uncompressedLength:
+                        raise new SnappyError( "Snappy copy exceeds declared size", -1, None )
                     I64 copyIndex = 0
                     while copyIndex < copyLength:
                         I64 sourceByte = readByteAt( outputAddress, copySource + copyIndex )
@@ -561,7 +578,7 @@ public function snappyXerialCompress( I64 inputAddress, I64 inputLength, I64 out
         I64 compressedSize = snappyCompress( inputAddress + inputOffset, blockSize, blockBufferAddress, blockBufferCapacity )
         if compressedSize < 0:
             dealloc( blockBufferAddress )
-            return -1
+            raise new SnappyError( "Snappy block compression failed", -1, None )
 
         writeByteAt( outputAddress, outputOffset, ( compressedSize >> 24 ) & 255 )
         writeByteAt( outputAddress, outputOffset + 1, ( compressedSize >> 16 ) & 255 )
@@ -627,11 +644,11 @@ public function snappyXerialDecompress( I64 inputAddress, I64 inputLength, I64 o
         inputOffset = inputOffset + 4
 
         if blockSize <= 0 or inputOffset + blockSize > inputLength:
-            return -1
+            raise new SnappyError( "Snappy Xerial block is truncated", -1, None )
 
         I64 decompressedSize = snappyDecompress( inputAddress + inputOffset, blockSize, outputAddress + outputOffset, outputCapacity - outputOffset )
         if decompressedSize < 0:
-            return -1
+            raise new SnappyError( "Snappy Xerial block decompression failed", -1, None )
 
         outputOffset = outputOffset + decompressedSize
         inputOffset = inputOffset + blockSize
