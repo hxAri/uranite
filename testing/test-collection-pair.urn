@@ -1,19 +1,94 @@
-package testing
+package uranite.testing.test-collection-pair
 
 from uranite.collection.pair import Pair
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.language.string import String
+from uranite.testing import Test, assertEqI64, assertEqStr, assertFalse, assertTrue
+
+public function testPairConstructorAndFields() -> Void:
+
+    """
+    Verify Pair stores key and value passed to the constructor.
+
+    Raises:
+        AssertionError: When key or value does not match.
+    """
+
+    Pair<I64, I64> pair = new Pair<I64, I64>( 10, 20 )
+    assertEqI64( 10, pair.key, "pair key is stored" )
+    assertEqI64( 20, pair.value, "pair value is stored" )
+
+public function testPairEquals() -> Void:
+
+    """
+    Verify Pair equality compares both key and value.
+
+    Raises:
+        AssertionError: When equality result is unexpected.
+    """
+
+    Pair<I64, I64> first = new Pair<I64, I64>( 1, 42 )
+    Pair<I64, I64> same = new Pair<I64, I64>( 1, 42 )
+    Pair<I64, I64> differentKey = new Pair<I64, I64>( 2, 42 )
+    Pair<I64, I64> differentValue = new Pair<I64, I64>( 1, 99 )
+    assertTrue( first.equals( same ), "pairs with same key and value are equal" )
+    assertFalse( first.equals( differentKey ), "pairs with different keys are not equal" )
+    assertFalse( first.equals( differentValue ), "pairs with different values are not equal" )
+
+public function testPairStringValues() -> Void:
+
+    """
+    Verify Pair works with String key and value types.
+
+    Raises:
+        AssertionError: When string fields or string representation do not match.
+    """
+
+    Pair<String, String> pair = new Pair<String, String>( "name", "uranite" )
+    assertEqStr( "name", pair.key, "string key is stored" )
+    assertEqStr( "uranite", pair.value, "string value is stored" )
+    assertEqStr( "Pair(name, uranite)", pair.toString(), "pair string representation includes key and value" )
+
+public function testPairToString() -> Void:
+
+    """
+    Verify Pair.toString uses the Pair(key, value) format.
+
+    Raises:
+        AssertionError: When the formatted string does not match.
+    """
+
+    Pair<I64, I64> pair = new Pair<I64, I64>( 7, 9 )
+    assertEqStr( "Pair(7, 9)", pair.toString(), "pair formats integer key and value" )
+
+public function testPairMutationByField() -> Void:
+
+    """
+    Verify Pair fields can be updated because Pair is a struct value container.
+
+    Raises:
+        AssertionError: When updated fields are not reflected.
+    """
+
+    Pair<I64, I64> pair = new Pair<I64, I64>( 1, 2 )
+    pair.key = 3
+    pair.value = 4
+    assertEqI64( 3, pair.key, "key field can be updated" )
+    assertEqI64( 4, pair.value, "value field can be updated" )
 
 public function main() -> I32:
-    putsln( "Pair Tests" )
-    Pair<Int, Int> p1 = new Pair<Int, Int>( 1, 42 )
-    assertEqualI64( 1, p1.key, "p1 key" )
-    assertEqualI64( 42, p1.value, "p1 value" )
-    putsln( "constructor OK" )
-    Pair<Int, Int> p3 = new Pair<Int, Int>( 1, 42 )
-    Pair<Int, Int> p4 = new Pair<Int, Int>( 2, 99 )
-    assertTrue( p1.equals( p3 ), "equals same" )
-    assertFalse( p1.equals( p4 ), "equals diff" )
-    putsln( "equals OK" )
-    putsln( "All Pair tests passed" )
-    return 0
+
+    """
+    Execute Pair collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "Pair" )
+    suite.run( "constructor and fields", testPairConstructorAndFields )
+    suite.run( "equals", testPairEquals )
+    suite.run( "string values", testPairStringValues )
+    suite.run( "toString", testPairToString )
+    suite.run( "field mutation", testPairMutationByField )
+    return suite.exitCode()
