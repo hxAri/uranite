@@ -1,0 +1,142 @@
+package uranite.testing.test-concurrent-parallel
+
+from uranite.concurrent.parallel import ParallelPool
+from uranite.testing import Test, assertEqI64, assertFalse, assertTrue
+
+private function sampleValue() -> I64:
+
+    """
+    Return a constant value used for function-address validation.
+
+    Returns:
+        I64:
+            Constant value 42.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return 42
+
+private function sampleIdentity( I64 value ) -> I64:
+
+    """
+    Return the provided value unchanged.
+
+    Parameters:
+        value (I64):
+            Input value.
+
+    Returns:
+        I64:
+            The same input value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value
+
+private function sampleIndex( I64 index, I64 context ) -> I64:
+
+    """
+    Return a deterministic value derived from index and context.
+
+    Parameters:
+        index (I64):
+            Index value.
+        context (I64):
+            Context value.
+
+    Returns:
+        I64:
+            Sum of index and context.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return index + context
+
+public function testParallelPoolConstruction() -> Void:
+
+    """
+    Verify ParallelPool can be constructed and exposes basic state.
+
+    Raises:
+        AssertionError: When pool state is not as expected.
+    """
+
+    ParallelPool pool = new ParallelPool( 2, None )
+    assertEqI64( 2, pool.getWorkerCount(), "worker count matches constructor" )
+    assertFalse( pool.isShutdown(), "new pool is not shutdown" )
+    assertEqI64( 0, pool.getActiveCount(), "new pool has no active tasks" )
+    assertEqI64( 0, pool.getCompletedCount(), "new pool has no completed tasks" )
+    pool.shutdown( False )
+    assertTrue( pool.isShutdown(), "pool is shutdown after shutdown(false)" )
+
+public function testParallelPoolCounters() -> Void:
+
+    """
+    Verify ParallelPool counters start at zero.
+
+    Raises:
+        AssertionError: When counters are not initialized as expected.
+    """
+
+    ParallelPool pool = new ParallelPool( 1, None )
+    assertEqI64( 0, pool.getActiveCount(), "active count starts at zero" )
+    assertEqI64( 0, pool.getCompletedCount(), "completed count starts at zero" )
+    pool.shutdown( False )
+    assertTrue( pool.isShutdown(), "pool shuts down" )
+
+public function testParallelPoolFunctionAddresses() -> Void:
+
+    """
+    Verify function addresses can be obtained for parallel task targets.
+
+    Raises:
+        AssertionError: When function addresses are invalid.
+    """
+
+    I64 valueAddress = addressof sampleValue
+    I64 identityAddress = addressof sampleIdentity
+    I64 indexAddress = addressof sampleIndex
+    assertTrue( valueAddress > 0, "sampleValue address is non-zero" )
+    assertTrue( identityAddress > 0, "sampleIdentity address is non-zero" )
+    assertTrue( indexAddress > 0, "sampleIndex address is non-zero" )
+
+public function testParallelPoolRunRangeNoop() -> Void:
+
+    """
+    Verify runRange returns without submitting work for an empty range.
+
+    Raises:
+        AssertionError: When empty range changes pool state unexpectedly.
+    """
+
+    ParallelPool pool = new ParallelPool( 1, None )
+    I64 indexAddress = addressof sampleIndex
+    pool.runRange( indexAddress, 5, 5 )
+    assertEqI64( 0, pool.getActiveCount(), "empty range submits no tasks" )
+    pool.shutdown( False )
+
+public function main() -> I32:
+
+    """
+    Execute parallel module tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "ConcurrentParallel" )
+    suite.run( "pool construction", testParallelPoolConstruction )
+    suite.run( "pool counters", testParallelPoolCounters )
+    suite.run( "function addresses", testParallelPoolFunctionAddresses )
+    suite.run( "runRange empty range", testParallelPoolRunRangeNoop )
+    return suite.exitCode()
