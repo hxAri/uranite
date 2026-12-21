@@ -152,7 +152,7 @@ public class Args<T> implements ImmutableSequence<T>, Iterator<T>:
 
         """ Check whether all given elements exist in the argument list. """
 
-        I64 elementCount = element.length()
+        I64 elementCount = element.length
         for I64 checkIndex=0; checkIndex<elementCount; checkIndex++:
             if self.contains( element.get( checkIndex ) ) == False:
                 return False
