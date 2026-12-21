@@ -33,27 +33,6 @@ public class LookupError extends Error:
 	key, or other lookup mechanism.
 	"""
 
-	public function LookupError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Create a lookup error.
-
-		Parameters:
-			message (String):
-				Description of the lookup failure.
-			code (I64):
-				Numeric error code.
-			cause (?Error):
-				Optional chained cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
-
-
 public class IndexError extends LookupError:
 
 	"""
