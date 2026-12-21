@@ -1,48 +1,87 @@
-package testing
+package uranite.testing.test-crypto-sha512
 
-from uranite.crypto.sha512 import Sha512, sha512
-from uranite.encoding.binary import readI8, writeI8
-from uranite.io.console import putsln
+from uranite.crypto.hex import bytesToHex
+from uranite.crypto.sha512 import SHA512_DIGEST_SIZE, Sha512, sha512, sha512Digest
+from uranite.io.syscall import stringLen
 from uranite.memory.allocator import alloc, dealloc
-from uranite.testing.assertions import assertEqualI64, assertNotEqualI64
+from uranite.os.arch.native.memory import stringToPtr
+from uranite.testing import Test, assertEqI64, assertEqStr
+
+public function testSha512DigestEmpty() -> Void:
+
+    """
+    Verify SHA-512 digest for empty string matches known vector.
+
+    Raises:
+        AssertionError: When the digest does not match.
+    """
+
+    String digest = sha512Digest( "" )
+    assertEqStr( "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e", digest, "sha512 empty vector" )
+
+public function testSha512DigestAbc() -> Void:
+
+    """
+    Verify SHA-512 digest for "abc" matches known vector.
+
+    Raises:
+        AssertionError: When the digest does not match.
+    """
+
+    String digest = sha512Digest( "abc" )
+    assertEqStr( "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", digest, "sha512 abc vector" )
+
+public function testSha512ClassIncremental() -> Void:
+
+    """
+    Verify Sha512 class supports incremental updates and reset.
+
+    Raises:
+        AssertionError: When digests do not match.
+    """
+
+    Sha512 hasher = new Sha512()
+    hasher.updateString( "ab" )
+    hasher.updateString( "c" )
+    String digest = hasher.hexDigest()
+    assertEqStr( "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", digest, "incremental update produces abc digest" )
+
+    hasher.reset()
+    hasher.updateString( "" )
+    String emptyDigest = hasher.hexDigest()
+    assertEqStr( "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e", emptyDigest, "reset allows reuse" )
+    hasher.destroy()
+
+public function testSha512RawFunction() -> Void:
+
+    """
+    Verify raw sha512 function writes a 64-byte digest.
+
+    Raises:
+        AssertionError: When the digest does not match.
+    """
+
+    String source = "abc"
+    I64 output = alloc( SHA512_DIGEST_SIZE )
+    sha512( stringToPtr( source ), stringLen( source ), output )
+    String hex = bytesToHex( output, SHA512_DIGEST_SIZE )
+    assertEqStr( "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", hex, "raw sha512 output matches vector" )
+    assertEqI64( 128, hex.length(), "sha512 hex digest length is 128" )
+    dealloc( output )
 
 public function main() -> I32:
-    putsln( "Crypto SHA-512 Tests" )
-    I64 outputAddress = alloc( 64 )
-    sha512( 0, 0, outputAddress )
-    assertEqualI64( -49, readI8( outputAddress, 0 ), "empty hash byte 0 (0xcf)" )
-    assertEqualI64( -125, readI8( outputAddress, 1 ), "empty hash byte 1 (0x83)" )
-    assertEqualI64( -31, readI8( outputAddress, 2 ), "empty hash byte 2 (0xe1)" )
-    assertEqualI64( 0x35, readI8( outputAddress, 3 ), "empty hash byte 3" )
-    putsln( "empty string hash OK" )
-    I64 abcBuffer = alloc( 3 )
-    writeI8( abcBuffer, 0, 0x61 )
-    writeI8( abcBuffer, 1, 0x62 )
-    writeI8( abcBuffer, 2, 0x63 )
-    sha512( abcBuffer, 3, outputAddress )
-    assertEqualI64( -35, readI8( outputAddress, 0 ), "abc hash byte 0 (0xdd)" )
-    assertEqualI64( -81, readI8( outputAddress, 1 ), "abc hash byte 1 (0xaf)" )
-    assertEqualI64( 0x35, readI8( outputAddress, 2 ), "abc hash byte 2" )
-    assertEqualI64( -95, readI8( outputAddress, 3 ), "abc hash byte 3 (0xa1)" )
-    putsln( "abc hash OK" )
-    I64 secondOutput = alloc( 64 )
-    sha512( abcBuffer, 3, secondOutput )
-    I64 hashIndex = 0
-    while hashIndex < 64:
-        assertEqualI64( readI8( outputAddress, hashIndex ), readI8( secondOutput, hashIndex ), "deterministic" )
-        hashIndex = hashIndex + 1
-    putsln( "deterministic OK" )
-    Sha512 hasher = new Sha512()
-    hasher.update( abcBuffer, 1 )
-    hasher.update( abcBuffer + 1, 2 )
-    I64 incrementalOutput = alloc( 64 )
-    hasher.digest( incrementalOutput )
-    assertEqualI64( -35, readI8( incrementalOutput, 0 ), "incremental byte 0 (0xdd)" )
-    assertEqualI64( -81, readI8( incrementalOutput, 1 ), "incremental byte 1 (0xaf)" )
-    putsln( "incremental update OK" )
-    dealloc( abcBuffer )
-    dealloc( outputAddress )
-    dealloc( secondOutput )
-    dealloc( incrementalOutput )
-    putsln( "All Crypto SHA-512 Tests Passed" )
-    return 0
+
+    """
+    Execute SHA-512 tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CryptoSha512" )
+    suite.run( "digest empty", testSha512DigestEmpty )
+    suite.run( "digest abc", testSha512DigestAbc )
+    suite.run( "incremental and reset", testSha512ClassIncremental )
+    suite.run( "raw function", testSha512RawFunction )
+    return suite.exitCode()
