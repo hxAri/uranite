@@ -29,7 +29,7 @@ public final class Callable:
 	Callable is a minimal language-level wrapper for callable entities.
 	"""
 
-	public function call( self ) -> Void:
+	public function invoke( self ) -> Void:
 
 		"""
 		Invoke this callable.
