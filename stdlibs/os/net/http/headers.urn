@@ -1,0 +1,182 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/net/http/headers.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# HTTP header helpers.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.net.http.headers
+
+from uranite.collection.hash-map import HashMap
+from uranite.collection.set import Set
+from uranite.string.builder import StringBuilder
+
+public class HttpHeaders:
+
+	"""
+	Simple case-insensitive HTTP header collection.
+	"""
+
+	public HashMap<String, String> entries
+
+	public function HttpHeaders( self ) -> Void:
+
+		"""
+		Construct an empty header collection.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.entries = new HashMap<String, String>()
+
+	public function set( self, String name, String value ) -> Void:
+
+		"""
+		Set a header value (overwrites existing).
+
+		Parameters:
+			name (String):
+				Header name.
+			value (String):
+				Header value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.entries.put( name.toLower(), value )
+
+	public function add( self, String name, String value ) -> Void:
+
+		"""
+		Add a header value (appends if exists).
+
+		Parameters:
+			name (String):
+				Header name.
+			value (String):
+				Header value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String key = name.toLower()
+		if self.entries.containsKey( key ):
+			String existing = self.entries.get( key )
+			self.entries.put( key, existing + ", " + value )
+		else:
+			self.entries.put( key, value )
+
+	public function get( self, String name ) -> String:
+
+		"""
+		Get a header value.
+
+		Parameters:
+			name (String):
+				Header name.
+
+		Returns:
+			String:
+				Header value or empty string.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String key = name.toLower()
+		if self.entries.containsKey( key ):
+			return self.entries.get( key )
+		return ""
+
+	public function has( self, String name ) -> Boolean:
+
+		"""
+		Check if a header exists.
+
+		Parameters:
+			name (String):
+				Header name.
+
+		Returns:
+			Boolean:
+				True when present.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.entries.containsKey( name.toLower() )
+
+	public function remove( self, String name ) -> Boolean:
+
+		"""
+		Remove a header.
+
+		Parameters:
+			name (String):
+				Header name.
+
+		Returns:
+			Boolean:
+				True when removed.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String key = name.toLower()
+		if self.entries.containsKey( key ):
+			self.entries.remove( key )
+			return True
+		return False
+
+	public function toHeaderBlock( self ) -> String:
+
+		"""
+		Serialize headers to HTTP header block lines.
+
+		Returns:
+			String:
+				Header block (may be empty).
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		Set<String> keys = self.entries.keys
+		StringBuilder builder = new StringBuilder()
+		for String key in keys:
+			String value = self.entries.get( key )
+			builder.append( key )
+			builder.append( ": " )
+			builder.append( value )
+			builder.append( "\r\n" )
+		return builder.toString()
+
+export {
+	HttpHeaders
+}
