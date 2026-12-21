@@ -1,0 +1,51 @@
+
+#
+# @author hxAri (hxari)
+# @create -
+# @update 2026-12-05 12:14
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/concurrent/async/errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.concurrent.async.errors
+
+from uranite.errors.error import Error
+from uranite.errors.throwable import Throwable
+
+public class AsyncRuntimeError extends Error:
+    
+    """
+    Error raised when an async runtime operation fails. Wraps low-level
+    syscall failures from epoll, timerfd, mmap, and scheduler operations
+    into a catchable error with a descriptive message.
+    """
+    
+    public function AsyncRuntimeError( self, String message, I64 code, ?Throwable previous ) -> Void:
+        
+        """
+        Construct an AsyncRuntimeError with the given diagnostic information.
+        
+        Parameters:
+            message (String):
+                Human-readable description of the failure.
+            code (I64):
+                Numeric error code for programmatic identification.
+            previous (?Throwable):
+                Optional cause that triggered this error, for chained diagnostics.
+        """
+        
+        parent( message, code, previous )
+
+export {
+    AsyncRuntimeError
+}
