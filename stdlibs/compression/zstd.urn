@@ -33,7 +33,9 @@
 
 package uranite.compression.zstd
 
+from uranite.collection.array-list import ArrayList
 from uranite.compression.endian import load32Le
+from uranite.compression.errors import ZstdError
 from uranite.encoding.binary import copyBytes
 from uranite.os.arch.native.memory import {
     readByteAt,
@@ -66,6 +68,8 @@ const I64 MAX_SEQUENCES = 131072
 const I64 MAX_LITERALS = 131072
 
 const I64 ZSTD_MAX_BLOCK_SIZE = 131072
+const I64 ZSTD_HASH_BITS = 15
+const I64 ZSTD_HASH_SIZE = 32768
 const I64 ZSTD_MAX_HUFFMAN_BITS = 11
 const I64 ZSTD_MAX_HUFFMAN_TABLE_SIZE = 2048
 const I64 ZSTD_MAX_LITERALS_LENGTH_ACCURACY = 9
@@ -1717,13 +1721,13 @@ public function zstdDecompress( I64 inputAddress, I64 inputLength, I64 outputAdd
     """
 
     if inputLength < 5:
-        return -1
+        raise new ZstdError( "Zstd input is too short", -1, None )
     I64 magic = load32Le( inputAddress, 0 )
     if magic != ZSTD_MAGIC:
-        return -1
+        raise new ZstdError( "invalid Zstd magic number", -1, None )
     I64 headerResult = parseFrameHeader( inputAddress, inputLength )
     if headerResult < 0:
-        return -1
+        raise new ZstdError( "invalid Zstd frame header", -1, None )
     I64 headerSize = ( headerResult >> 32 ) & 255
     I64 frameHeaderDescriptor = readByteAt( inputAddress, 4 )
     I64 contentChecksumFlag = ( frameHeaderDescriptor >> 2 ) & 1
@@ -1794,20 +1798,702 @@ public function zstdDecompress( I64 inputAddress, I64 inputLength, I64 outputAdd
     dealloc( literalsAddress )
     dealloc( countsAddress )
     if outputOffset < 0:
-        return -1
+        raise new ZstdError( "Zstd decompression failed", -1, None )
     if lastBlock == 0:
-        return -1
+        raise new ZstdError( "Zstd frame is truncated", -1, None )
     if contentChecksumFlag == 1:
         inputOffset = inputOffset + ZSTD_CONTENT_CHECKSUM_SIZE
+    return outputOffset
+
+
+# --- Compression-side bit writer and FSE encoder ---
+
+private class ZstdBitWriter:
+
+    """
+    Writes bits forward into a byte stream, least significant bit first.
+
+    The Zstd decoder reads the stream backwards, so writing values in
+    forward order and reading them in reverse order recovers each value
+    unchanged.
+    """
+
+    public I64 address
+    public I64 capacity
+    public I64 bytePosition
+    public I64 bitBuffer
+    public I64 bitsUsed
+
+    public function ZstdBitWriter( self, I64 address, I64 capacity ) -> Void:
+
+        """
+        Create a writer over a destination buffer.
+
+        Parameters:
+            address (I64):
+                Destination buffer address.
+            capacity (I64):
+                Destination buffer capacity in bytes.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.address = address
+        self.capacity = capacity
+        self.bytePosition = 0
+        self.bitBuffer = 0
+        self.bitsUsed = 0
+
+    public function addBits( self, I64 value, I64 count ) -> Void:
+
+        """
+        Append the low count bits of a value.
+
+        Parameters:
+            value (I64):
+                Value to append.
+            count (I64):
+                Number of bits (0-56).
+
+        Complexity:
+            Time: O(count)
+            Space: O(1)
+        """
+
+        if count <= 0:
+            return
+        I64 maskedValue = value & ( ( 1 << count ) - 1 )
+        self.bitBuffer = self.bitBuffer | ( maskedValue << self.bitsUsed )
+        self.bitsUsed = self.bitsUsed + count
+        while self.bitsUsed >= 8:
+            if self.bytePosition < self.capacity:
+                writeByteAt( self.address, self.bytePosition, self.bitBuffer & 255 )
+            self.bytePosition = self.bytePosition + 1
+            self.bitBuffer = self.bitBuffer >> 8
+            self.bitsUsed = self.bitsUsed - 8
+
+    public function closeStream( self ) -> I64:
+
+        """
+        Append the end marker and flush the final partial byte.
+
+        Returns:
+            I64:
+                Total bytes written.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.addBits( 1, 1 )
+        if self.bitsUsed > 0:
+            if self.bytePosition < self.capacity:
+                writeByteAt( self.address, self.bytePosition, self.bitBuffer & 255 )
+            self.bytePosition = self.bytePosition + 1
+            self.bitBuffer = 0
+            self.bitsUsed = 0
+        return self.bytePosition
+
+private class FseEncoder:
+
+    """
+    FSE encoding table for one symbol type.
+
+    Holds the state table (one entry per state) and, per symbol, the
+    transformation used to compute how many bits to emit and the next
+    state index.
+    """
+
+    public I64 tableLog
+    public I64 tableSize
+    public I64 stateTable
+    public I64 deltaNbBits
+    public I64 deltaFindState
+
+    public function FseEncoder( self, I64 maxSymbolCount, I64 maxTableSize ) -> Void:
+
+        """
+        Allocate encoder storage.
+
+        Parameters:
+            maxSymbolCount (I64):
+                Maximum number of symbols.
+            maxTableSize (I64):
+                Maximum number of FSE states.
+
+        Complexity:
+            Time: O(1)
+            Space: O(table size)
+        """
+
+        self.tableLog = 0
+        self.tableSize = 0
+        self.stateTable = alloc( maxTableSize * 8 )
+        self.deltaNbBits = alloc( maxSymbolCount * 8 )
+        self.deltaFindState = alloc( maxSymbolCount * 8 )
+
+    public function destroy( self ) -> Void:
+
+        """
+        Release encoder storage.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        dealloc( self.stateTable )
+        dealloc( self.deltaNbBits )
+        dealloc( self.deltaFindState )
+
+private function fseBuildEncoder( I64 countsAddress, I64 symbolCount, I64 accuracyLog, FseEncoder encoder ) -> Boolean:
+
+    """
+    Build an FSE encoding table from a normalized distribution.
+
+    The state table lists, for every state, the value the decoder will
+    reach; the per-symbol transformation gives the bit count and the
+    base state to reach that symbol.
+
+    Parameters:
+        countsAddress (I64):
+            Normalized counts per symbol.
+        symbolCount (I64):
+            Number of symbols.
+        accuracyLog (I64):
+            Table accuracy log.
+        encoder (FseEncoder):
+            Destination encoder.
+
+    Returns:
+        Boolean:
+            True when the distribution exactly fills the table.
+
+    Complexity:
+        Time: O(table size + symbols)
+        Space: O(table size)
+    """
+
+    I64 tableSize = 1 << accuracyLog
+    encoder.tableLog = accuracyLog
+    encoder.tableSize = tableSize
+    I64 tableSymbol = alloc( tableSize * 8 )
+    I64 cumulative = alloc( ( symbolCount + 1 ) * 8 )
+    I64 highThreshold = tableSize - 1
+    zstdWriteI64At( cumulative, 0, 0 )
+    I64 symbol = 1
+    while symbol <= symbolCount:
+        I64 count = zstdReadI64At( countsAddress, symbol - 1 )
+        I64 previous = zstdReadI64At( cumulative, symbol - 1 )
+        if count == -1:
+            zstdWriteI64At( cumulative, symbol, previous + 1 )
+            zstdWriteI64At( tableSymbol, highThreshold, symbol - 1 )
+            highThreshold = highThreshold - 1
+        else:
+            zstdWriteI64At( cumulative, symbol, previous + count )
+        symbol = symbol + 1
+    zstdWriteI64At( cumulative, symbolCount, tableSize + 1 )
+    I64 step = ( tableSize >> 1 ) + ( tableSize >> 3 ) + 3
+    I64 mask = tableSize - 1
+    I64 position = 0
+    symbol = 0
+    while symbol < symbolCount:
+        I64 count = zstdReadI64At( countsAddress, symbol )
+        I64 occurrence = 0
+        while occurrence < count:
+            zstdWriteI64At( tableSymbol, position, symbol )
+            position = ( position + step ) & mask
+            while position > highThreshold:
+                position = ( position + step ) & mask
+            occurrence = occurrence + 1
+        symbol = symbol + 1
+    if position != 0:
+        dealloc( tableSymbol )
+        dealloc( cumulative )
+        return False
+    I64 tableIndex = 0
+    while tableIndex < tableSize:
+        I64 entrySymbol = zstdReadI64At( tableSymbol, tableIndex )
+        I64 slot = zstdReadI64At( cumulative, entrySymbol )
+        zstdWriteI64At( encoder.stateTable, slot, tableSize + tableIndex )
+        zstdWriteI64At( cumulative, entrySymbol, slot + 1 )
+        tableIndex = tableIndex + 1
+    I64 total = 0
+    symbol = 0
+    while symbol < symbolCount:
+        I64 count = zstdReadI64At( countsAddress, symbol )
+        if count == 0:
+            zstdWriteI64At( encoder.deltaNbBits, symbol, ( ( accuracyLog + 1 ) << 16 ) - tableSize )
+            zstdWriteI64At( encoder.deltaFindState, symbol, 0 )
+        else:
+            if count == -1 or count == 1:
+                zstdWriteI64At( encoder.deltaNbBits, symbol, ( accuracyLog << 16 ) - tableSize )
+                zstdWriteI64At( encoder.deltaFindState, symbol, total - 1 )
+                total = total + 1
+            else:
+                I64 maxBitsOut = accuracyLog - highBit( count - 1 )
+                I64 minStatePlus = count << maxBitsOut
+                zstdWriteI64At( encoder.deltaNbBits, symbol, ( maxBitsOut << 16 ) - minStatePlus )
+                zstdWriteI64At( encoder.deltaFindState, symbol, total - count )
+                total = total + count
+        symbol = symbol + 1
+    dealloc( tableSymbol )
+    dealloc( cumulative )
+    return True
+
+private function fseInitState( FseEncoder encoder, I64 symbol ) -> I64:
+
+    """
+    Compute the initial encoder state for a symbol.
+
+    Parameters:
+        encoder (FseEncoder):
+            Encoding table.
+        symbol (I64):
+            First (last-decoded) symbol.
+
+    Returns:
+        I64:
+            Initial state value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 delta = zstdReadI64At( encoder.deltaNbBits, symbol )
+    I64 bitsOut = ( delta + ( 1 << 15 ) ) >> 16
+    I64 state = ( bitsOut << 16 ) - delta
+    I64 findState = zstdReadI64At( encoder.deltaFindState, symbol )
+    return zstdReadI64At( encoder.stateTable, ( state >> bitsOut ) + findState )
+
+private function fseEncodeSymbol( FseEncoder encoder, I64 state, I64 symbol, ZstdBitWriter writer ) -> I64:
+
+    """
+    Emit the bits for one symbol and return the next state.
+
+    Parameters:
+        encoder (FseEncoder):
+            Encoding table.
+        state (I64):
+            Current state value.
+        symbol (I64):
+            Symbol to encode.
+        writer (ZstdBitWriter):
+            Bit stream being written.
+
+    Returns:
+        I64:
+            Next state value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 delta = zstdReadI64At( encoder.deltaNbBits, symbol )
+    I64 bitsOut = ( state + delta ) >> 16
+    writer.addBits( state, bitsOut )
+    I64 findState = zstdReadI64At( encoder.deltaFindState, symbol )
+    return zstdReadI64At( encoder.stateTable, ( state >> bitsOut ) + findState )
+
+private function fseFlushState( FseEncoder encoder, I64 state, ZstdBitWriter writer ) -> Void:
+
+    """
+    Emit the final state bits of one symbol type.
+
+    Parameters:
+        encoder (FseEncoder):
+            Encoding table.
+        state (I64):
+            Final state value.
+        writer (ZstdBitWriter):
+            Bit stream being written.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    writer.addBits( state, encoder.tableLog )
+
+private function literalsLengthCode( I64 value ) -> I64:
+
+    """
+    Map a literals length to its Zstd code.
+
+    Parameters:
+        value (I64):
+            Literals length.
+
+    Returns:
+        I64:
+            Code in the range 0-35.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 code = 0
+    while code < 35:
+        I64 base = literalsLengthCodeBase( code )
+        I64 bits = literalsLengthCodeBits( code )
+        if value >= base and value <= base + ( 1 << bits ) - 1:
+            return code
+        code = code + 1
+    return 35
+
+private function matchLengthCode( I64 value ) -> I64:
+
+    """
+    Map a match length to its Zstd code.
+
+    Parameters:
+        value (I64):
+            Match length.
+
+    Returns:
+        I64:
+            Code in the range 0-52.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 code = 0
+    while code < 52:
+        I64 base = matchLengthCodeBase( code )
+        I64 bits = matchLengthCodeBits( code )
+        if value >= base and value <= base + ( 1 << bits ) - 1:
+            return code
+        code = code + 1
+    return 52
+
+private function encodeSequenceStream(
+    ArrayList<I64> llCodes,
+    ArrayList<I64> llExtraValues,
+    ArrayList<I64> mlCodes,
+    ArrayList<I64> mlExtraValues,
+    ArrayList<I64> ofCodes,
+    ArrayList<I64> ofExtraValues,
+    FseEncoder llEncoder,
+    FseEncoder mlEncoder,
+    FseEncoder ofEncoder,
+    I64 address,
+    I64 capacity
+) -> I64:
+
+    """
+    Encode the interleaved sequence bitstream.
+
+    The decoder reads states and extra bits backwards, so sequences are
+    encoded from last to first and the final states are written last.
+
+    Parameters:
+        llCodes (ArrayList<I64>):
+            Literals length codes per sequence.
+        llExtraValues (ArrayList<I64>):
+            Literals length extra-bit values.
+        mlCodes (ArrayList<I64>):
+            Match length codes per sequence.
+        mlExtraValues (ArrayList<I64>):
+            Match length extra-bit values.
+        ofCodes (ArrayList<I64>):
+            Offset codes per sequence.
+        ofExtraValues (ArrayList<I64>):
+            Offset extra-bit values.
+        llEncoder (FseEncoder):
+            Literals length encoder.
+        mlEncoder (FseEncoder):
+            Match length encoder.
+        ofEncoder (FseEncoder):
+            Offset encoder.
+        address (I64):
+            Destination buffer.
+        capacity (I64):
+            Destination capacity.
+
+    Returns:
+        I64:
+            Bitstream size in bytes.
+
+    Complexity:
+        Time: O(sequences)
+        Space: O(1)
+    """
+
+    I64 sequenceCount = llCodes.length
+    ZstdBitWriter writer = new ZstdBitWriter( address, capacity )
+    I64 lastIndex = sequenceCount - 1
+    I64 llState = fseInitState( llEncoder, llCodes.get( lastIndex ) )
+    I64 ofState = fseInitState( ofEncoder, ofCodes.get( lastIndex ) )
+    I64 mlState = fseInitState( mlEncoder, mlCodes.get( lastIndex ) )
+    writer.addBits( llExtraValues.get( lastIndex ), literalsLengthCodeBits( llCodes.get( lastIndex ) ) )
+    writer.addBits( mlExtraValues.get( lastIndex ), matchLengthCodeBits( mlCodes.get( lastIndex ) ) )
+    writer.addBits( ofExtraValues.get( lastIndex ), ofCodes.get( lastIndex ) )
+    I64 index = sequenceCount - 2
+    while index >= 0:
+        ofState = fseEncodeSymbol( ofEncoder, ofState, ofCodes.get( index ), writer )
+        mlState = fseEncodeSymbol( mlEncoder, mlState, mlCodes.get( index ), writer )
+        llState = fseEncodeSymbol( llEncoder, llState, llCodes.get( index ), writer )
+        writer.addBits( llExtraValues.get( index ), literalsLengthCodeBits( llCodes.get( index ) ) )
+        writer.addBits( mlExtraValues.get( index ), matchLengthCodeBits( mlCodes.get( index ) ) )
+        writer.addBits( ofExtraValues.get( index ), ofCodes.get( index ) )
+        index = index - 1
+    fseFlushState( mlEncoder, mlState, writer )
+    fseFlushState( ofEncoder, ofState, writer )
+    fseFlushState( llEncoder, llState, writer )
+    return writer.closeStream()
+
+private function writeSequenceCount( I64 address, I64 sequenceCount ) -> I64:
+
+    """
+    Write the Number_of_Sequences field.
+
+    Parameters:
+        address (I64):
+            Destination buffer.
+        sequenceCount (I64):
+            Number of sequences.
+
+    Returns:
+        I64:
+            Bytes written (1-3).
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if sequenceCount < 128:
+        writeByteAt( address, 0, sequenceCount )
+        return 1
+    if sequenceCount < 32512:
+        writeByteAt( address, 0, ( ( sequenceCount >> 8 ) + 128 ) & 255 )
+        writeByteAt( address, 1, sequenceCount & 255 )
+        return 2
+    I64 adjusted = sequenceCount - 32512
+    writeByteAt( address, 0, 255 )
+    writeByteAt( address, 1, adjusted & 255 )
+    writeByteAt( address, 2, ( adjusted >> 8 ) & 255 )
+    return 3
+
+private function compressBlock(
+    I64 inputAddress,
+    I64 inputLength,
+    I64 outputAddress,
+    I64 outputCapacity,
+    I64 literalsAddress,
+    I64 countsAddress,
+    FseEncoder llEncoder,
+    FseEncoder mlEncoder,
+    FseEncoder ofEncoder
+) -> I64:
+
+    """
+    Compress one block into a Zstd compressed block content.
+
+    The block uses raw or RLE literals and FSE-coded sequences with the
+    predefined distributions. Returns a non-positive value when the
+    block does not benefit from compression.
+
+    Parameters:
+        inputAddress (I64):
+            Block input data.
+        inputLength (I64):
+            Block input length.
+        outputAddress (I64):
+            Destination buffer for the block content.
+        outputCapacity (I64):
+            Destination capacity.
+        literalsAddress (I64):
+            Scratch buffer for literals (at least inputLength bytes).
+        countsAddress (I64):
+            Scratch buffer for normalized counts.
+        llEncoder (FseEncoder):
+            Literals length encoder.
+        mlEncoder (FseEncoder):
+            Match length encoder.
+        ofEncoder (FseEncoder):
+            Offset encoder.
+
+    Returns:
+        I64:
+            Compressed block content size, or -1 when not compressible.
+
+    Complexity:
+        Time: O(inputLength)
+        Space: O(inputLength)
+    """
+
+    I64 hashTableAddress = alloc( ZSTD_HASH_SIZE * 4 )
+    I64 chainAddress = alloc( inputLength * 8 )
+    I64 clearIdx = 0
+    while clearIdx < ZSTD_HASH_SIZE:
+        I64 clearSlot = hashTableAddress + clearIdx * 4
+        writeByteAt( clearSlot, 0, 255 )
+        writeByteAt( clearSlot, 1, 255 )
+        writeByteAt( clearSlot, 2, 255 )
+        writeByteAt( clearSlot, 3, 255 )
+        clearIdx = clearIdx + 1
+    ArrayList<I64> llValues = new ArrayList<I64>()
+    ArrayList<I64> mlValues = new ArrayList<I64>()
+    ArrayList<I64> offsetValues = new ArrayList<I64>()
+    I64 literalsCount = 0
+    I64 position = 0
+    I64 literalStart = 0
+    while position + 3 <= inputLength:
+        I64 hashByte0 = readByteAt( inputAddress, position )
+        I64 hashByte1 = readByteAt( inputAddress, position + 1 )
+        I64 hashByte2 = readByteAt( inputAddress, position + 2 )
+        I64 hashValue = ( ( hashByte0 << 10 ) ^ ( hashByte1 << 5 ) ^ hashByte2 ) & ( ZSTD_HASH_SIZE - 1 )
+        I64 hashSlot = hashTableAddress + hashValue * 4
+        I64 candidate = readByteAt( hashSlot, 0 ) | ( readByteAt( hashSlot, 1 ) << 8 ) | ( readByteAt( hashSlot, 2 ) << 16 ) | ( readByteAt( hashSlot, 3 ) << 24 )
+        if ( candidate & 2147483648 ) != 0:
+            candidate = candidate - 4294967296
+        zstdWriteI64At( chainAddress, position, candidate )
+        writeByteAt( hashSlot, 0, position & 255 )
+        writeByteAt( hashSlot, 1, ( position >> 8 ) & 255 )
+        writeByteAt( hashSlot, 2, ( position >> 16 ) & 255 )
+        writeByteAt( hashSlot, 3, ( position >> 24 ) & 255 )
+        I64 bestLength = 0
+        I64 bestDistance = 0
+        I64 probePosition = candidate
+        I64 probeCount = 0
+        I64 probing = 1
+        while probing == 1:
+            if probePosition < 0:
+                probing = 0
+            else:
+                if probeCount >= 16:
+                    probing = 0
+                else:
+                    if position - probePosition > ZSTD_MAX_WINDOW_SIZE:
+                        probing = 0
+                    else:
+                        I64 prefixMatches = 0
+                        if readByteAt( inputAddress, probePosition ) == hashByte0 and readByteAt( inputAddress, probePosition + 1 ) == hashByte1 and readByteAt( inputAddress, probePosition + 2 ) == hashByte2:
+                            prefixMatches = 1
+                        if prefixMatches == 1:
+                            I64 probeLength = 3
+                            I64 probeLimit = inputLength - position
+                            I64 matchDone = 0
+                            while matchDone == 0:
+                                if probeLength >= probeLimit:
+                                    matchDone = 1
+                                else:
+                                    if readByteAt( inputAddress, probePosition + probeLength ) == readByteAt( inputAddress, position + probeLength ):
+                                        probeLength = probeLength + 1
+                                    else:
+                                        matchDone = 1
+                            if probeLength > bestLength:
+                                bestLength = probeLength
+                                bestDistance = position - probePosition
+                        probePosition = zstdReadI64At( chainAddress, probePosition )
+                        probeCount = probeCount + 1
+        if bestLength >= 4:
+            I64 literalLength = position - literalStart
+            copyBytes( inputAddress, literalStart, literalsAddress, literalsCount, literalLength )
+            literalsCount = literalsCount + literalLength
+            llValues.add( literalLength )
+            mlValues.add( bestLength )
+            offsetValues.add( bestDistance )
+            position = position + bestLength
+            literalStart = position
+            continue
+        position = position + 1
+    dealloc( chainAddress )
+    dealloc( hashTableAddress )
+    I64 trailingLength = inputLength - literalStart
+    copyBytes( inputAddress, literalStart, literalsAddress, literalsCount, trailingLength )
+    literalsCount = literalsCount + trailingLength
+    I64 sequenceCount = llValues.length
+    if sequenceCount == 0:
+        return -1
+    ArrayList<I64> llCodes = new ArrayList<I64>()
+    ArrayList<I64> llExtraValues = new ArrayList<I64>()
+    ArrayList<I64> mlCodes = new ArrayList<I64>()
+    ArrayList<I64> mlExtraValues = new ArrayList<I64>()
+    ArrayList<I64> ofCodes = new ArrayList<I64>()
+    ArrayList<I64> ofExtraValues = new ArrayList<I64>()
+    I64 index = 0
+    while index < sequenceCount:
+        I64 literalsLength = llValues.get( index )
+        I64 llCode = literalsLengthCode( literalsLength )
+        llCodes.add( llCode )
+        llExtraValues.add( literalsLength - literalsLengthCodeBase( llCode ) )
+        I64 matchLength = mlValues.get( index )
+        I64 mlCode = matchLengthCode( matchLength )
+        mlCodes.add( mlCode )
+        mlExtraValues.add( matchLength - matchLengthCodeBase( mlCode ) )
+        I64 offsetValue = offsetValues.get( index ) + 3
+        I64 ofCode = highBit( offsetValue )
+        ofCodes.add( ofCode )
+        ofExtraValues.add( offsetValue - ( 1 << ofCode ) )
+        index = index + 1
+    I64 outputOffset = 0
+    I64 literalsHeaderSize = 0
+    I64 literalsBlockType = ZSTD_LITBLOCK_RAW
+    I64 repeatedLiteral = 0
+    if literalsCount > 0:
+        repeatedLiteral = readByteAt( literalsAddress, 0 )
+        I64 allSame = 1
+        I64 scanIndex = 1
+        while scanIndex < literalsCount:
+            if readByteAt( literalsAddress, scanIndex ) != repeatedLiteral:
+                allSame = 0
+                break
+            scanIndex = scanIndex + 1
+        if allSame == 1:
+            literalsBlockType = ZSTD_LITBLOCK_RLE
+    if literalsCount < 32 and literalsBlockType == ZSTD_LITBLOCK_RAW:
+        literalsHeaderSize = 1
+        writeByteAt( outputAddress, 0, ( literalsCount << 3 ) | literalsBlockType )
+    else:
+        if literalsCount < 4096 or literalsBlockType == ZSTD_LITBLOCK_RLE:
+            literalsHeaderSize = 2
+            writeByteAt( outputAddress, 0, ( ( literalsCount & 15 ) << 4 ) | ( 1 << 2 ) | literalsBlockType )
+            writeByteAt( outputAddress, 1, ( literalsCount >> 4 ) & 255 )
+        else:
+            literalsHeaderSize = 3
+            writeByteAt( outputAddress, 0, ( ( literalsCount & 15 ) << 4 ) | ( 3 << 2 ) | literalsBlockType )
+            writeByteAt( outputAddress, 1, ( literalsCount >> 4 ) & 255 )
+            writeByteAt( outputAddress, 2, ( literalsCount >> 12) & 255 )
+    outputOffset = literalsHeaderSize
+    if literalsBlockType == ZSTD_LITBLOCK_RLE:
+        writeByteAt( outputAddress, outputOffset, repeatedLiteral )
+        outputOffset = outputOffset + 1
+    else:
+        copyBytes( literalsAddress, 0, outputAddress, outputOffset, literalsCount )
+        outputOffset = outputOffset + literalsCount
+    outputOffset = outputOffset + writeSequenceCount( outputAddress + outputOffset, sequenceCount )
+    writeByteAt( outputAddress, outputOffset, 0 )
+    outputOffset = outputOffset + 1
+    I64 bitstreamSize = encodeSequenceStream(
+        llCodes, llExtraValues, mlCodes, mlExtraValues, ofCodes, ofExtraValues,
+        llEncoder, mlEncoder, ofEncoder,
+        outputAddress + outputOffset, outputCapacity - outputOffset
+    )
+    outputOffset = outputOffset + bitstreamSize
+    if outputOffset >= inputLength:
+        return -1
     return outputOffset
 
 public function zstdCompress( I64 inputAddress, I64 inputLength, I64 outputAddress, I64 outputCapacity ) -> I64:
 
     """
-    Compress data into a valid Zstd frame using Raw blocks only.
-    This produces valid Zstd output that any compliant decoder can
-    read, with no entropy coding (size overhead ~3 bytes per 128KB
-    block + frame header/trailer).
+    Compress data into a valid Zstd frame.
+
+    Blocks are LZ77-matched and entropy coded with FSE sequences (the
+    predefined distributions) and raw or RLE literals. Blocks that do
+    not benefit from compression are emitted as raw or RLE blocks, so
+    the output is always a valid frame readable by any compliant
+    decoder.
 
     Parameters:
         inputAddress (I64):
@@ -1831,7 +2517,7 @@ public function zstdCompress( I64 inputAddress, I64 inputLength, I64 outputAddre
     I64 maxBlockSize = 131072
     I64 neededCapacity = 4 + 2 + inputLength + ( ( inputLength / maxBlockSize ) + 1 ) * 3
     if neededCapacity > outputCapacity:
-        return -1
+        raise new ZstdError( "Zstd output buffer is too small", -1, None )
 
     I64 outputOffset = 0
 
@@ -1870,6 +2556,23 @@ public function zstdCompress( I64 inputAddress, I64 inputLength, I64 outputAddre
             writeByteAt( outputAddress, outputOffset + 3, ( inputLength >> 24 ) & 255 )
             outputOffset = outputOffset + 4
 
+    if inputLength == 0:
+        # A frame must contain at least one block: emit an empty last block.
+        writeByteAt( outputAddress, outputOffset, 1 )
+        writeByteAt( outputAddress, outputOffset + 1, 0 )
+        writeByteAt( outputAddress, outputOffset + 2, 0 )
+        return outputOffset + 3
+
+    FseEncoder llEncoder = new FseEncoder( ZSTD_MAX_LITERALS_LENGTH_SYMBOL + 1, 64 )
+    FseEncoder mlEncoder = new FseEncoder( ZSTD_MAX_MATCH_LENGTH_SYMBOL + 1, 64 )
+    FseEncoder ofEncoder = new FseEncoder( 29, 32 )
+    I64 countsAddress = alloc( 64 * 8 )
+    fseBuildEncoder( countsAddress, ZSTD_MAX_LITERALS_LENGTH_SYMBOL + 1, writeDefaultDistribution( countsAddress, 0 ), llEncoder )
+    fseBuildEncoder( countsAddress, 29, writeDefaultDistribution( countsAddress, 1 ), ofEncoder )
+    fseBuildEncoder( countsAddress, ZSTD_MAX_MATCH_LENGTH_SYMBOL + 1, writeDefaultDistribution( countsAddress, 2 ), mlEncoder )
+    I64 literalsAddress = alloc( maxBlockSize + 16 )
+    I64 compressedAddress = alloc( maxBlockSize + maxBlockSize / 2 + 4096 )
+
     I64 inputOffset = 0
     while inputOffset < inputLength:
         I64 blockSize = maxBlockSize
@@ -1880,16 +2583,54 @@ public function zstdCompress( I64 inputAddress, I64 inputLength, I64 outputAddre
         if inputOffset + blockSize >= inputLength:
             isLast = 1
 
-        I64 blockHeader = isLast | ( ZSTD_BLOCK_RAW << 1 ) | ( blockSize << 3 )
-        writeByteAt( outputAddress, outputOffset, blockHeader & 255 )
-        writeByteAt( outputAddress, outputOffset + 1, ( blockHeader >> 8 ) & 255 )
-        writeByteAt( outputAddress, outputOffset + 2, ( blockHeader >> 16 ) & 255 )
-        outputOffset = outputOffset + 3
+        I64 firstByteValue = readByteAt( inputAddress, inputOffset )
+        I64 allSame = 1
+        I64 scanIndex = 1
+        while scanIndex < blockSize:
+            if readByteAt( inputAddress, inputOffset + scanIndex ) != firstByteValue:
+                allSame = 0
+                break
+            scanIndex = scanIndex + 1
 
-        copyBytes( inputAddress, inputOffset, outputAddress, outputOffset, blockSize )
-        outputOffset = outputOffset + blockSize
+        I64 compressibleSize = -1
+        if allSame == 0:
+            compressibleSize = compressBlock(
+                inputAddress + inputOffset, blockSize,
+                compressedAddress, maxBlockSize + maxBlockSize / 2 + 4096,
+                literalsAddress, countsAddress,
+                llEncoder, mlEncoder, ofEncoder
+            )
+        if compressibleSize > 0:
+            I64 blockHeader = isLast | ( ZSTD_BLOCK_COMPRESSED << 1 ) | ( compressibleSize << 3 )
+            writeByteAt( outputAddress, outputOffset, blockHeader & 255 )
+            writeByteAt( outputAddress, outputOffset + 1, ( blockHeader >> 8 ) & 255 )
+            writeByteAt( outputAddress, outputOffset + 2, ( blockHeader >> 16 ) & 255 )
+            copyBytes( compressedAddress, 0, outputAddress, outputOffset + 3, compressibleSize )
+            outputOffset = outputOffset + 3 + compressibleSize
+        else:
+            if allSame == 1:
+                I64 blockHeader = isLast | ( ZSTD_BLOCK_RLE << 1 ) | ( blockSize << 3 )
+                writeByteAt( outputAddress, outputOffset, blockHeader & 255 )
+                writeByteAt( outputAddress, outputOffset + 1, ( blockHeader >> 8 ) & 255 )
+                writeByteAt( outputAddress, outputOffset + 2, ( blockHeader >> 16 ) & 255 )
+                writeByteAt( outputAddress, outputOffset + 3, firstByteValue )
+                outputOffset = outputOffset + 4
+            else:
+                I64 blockHeader = isLast | ( ZSTD_BLOCK_RAW << 1 ) | ( blockSize << 3 )
+                writeByteAt( outputAddress, outputOffset, blockHeader & 255 )
+                writeByteAt( outputAddress, outputOffset + 1, ( blockHeader >> 8 ) & 255 )
+                writeByteAt( outputAddress, outputOffset + 2, ( blockHeader >> 16 ) & 255 )
+                outputOffset = outputOffset + 3
+                copyBytes( inputAddress, inputOffset, outputAddress, outputOffset, blockSize )
+                outputOffset = outputOffset + blockSize
         inputOffset = inputOffset + blockSize
 
+    llEncoder.destroy()
+    mlEncoder.destroy()
+    ofEncoder.destroy()
+    dealloc( countsAddress )
+    dealloc( literalsAddress )
+    dealloc( compressedAddress )
     return outputOffset
 
 public function zstdMaxCompressedSize( I64 inputLength ) -> I64:
