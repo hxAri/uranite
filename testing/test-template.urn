@@ -1,0 +1,207 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-14 00:00
+# @update 2026-12-16 00:09
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-template.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Completed, runnable template for stdlib/module tests. Copy this file,
+# rename it to `test-<subject>.urn`, replace the sample imports and
+# assertions with the module under test, and keep the structure.
+#
+# This template demonstrates:
+# - importing stdlib modules under test alongside `uranite.testing`
+# - a TestCase subclass with virtual setUp/tearDown fixture lifecycle
+# - explicit `runCase` registration of fixture test methods
+# - standalone assert* functions, including generic assertEq<T>
+# - a single Test instance acting as suite and runner
+# - main() returning the runner's exit code: 0 on success, 1 on failure
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-template
+
+from uranite.collection.array-list import ArrayList
+from uranite.functions.builtin import contains, join, split, trim
+from uranite.io.console import puts
+from uranite.math.math import absI64, clamp, max, min
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEq,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertGt,
+    assertTrue
+}
+
+public class TemplateTest extends TestCase:
+
+    """
+    Sample TestCase that exercises a small, real slice of stdlib behavior.
+
+    Replace this class with tests for the target module. Keep one logical
+    subject per test method and use descriptive assertion messages so
+    failures explain the expected behavior. Use `public override function`
+    for setUp and tearDown because both hooks are virtual in TestCase.
+    """
+
+    public ArrayList<String> words
+    """ Fixture list seeded by setUp and cleared by tearDown. """
+
+    public I64 setUpCount
+    """ Number of times setUp has executed for this instance. """
+
+    public I64 tearDownCount
+    """ Number of times tearDown has executed for this instance. """
+
+    public function TemplateTest( self ) -> Void:
+
+        """
+        Create the template test case with an empty fixture.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.words = new ArrayList<String>()
+        self.setUpCount = 0
+        self.tearDownCount = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Prepare fixture state before each test method runs.
+
+        Keep setup deterministic and side-effect free outside the fixture.
+        `Test.runCase` calls this through the virtual TestCase hook.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+        self.words = new ArrayList<String>()
+        self.words.add( "uranite" )
+        self.words.add( "stdlib" )
+        self.words.add( "test" )
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Reset fixture state after each test method runs.
+
+        `Test.runCase` calls this in a finally block, so it runs after both
+        PASS and FAIL results.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+        self.words.clear()
+
+    public function testStringHelpers( self ) -> Void:
+
+        """
+        Verify basic string helpers from the stdlib.
+
+        Raises:
+            AssertionError: When a string helper returns an unexpected value.
+        """
+
+        String trimmed = trim( "  uranite  " )
+        assertEqStr( "uranite", trimmed, "trim removes surrounding whitespace" )
+        assertTrue( contains( "hello world", "world" ), "contains finds a present substring" )
+        assertFalse( contains( "hello world", "missing" ), "contains rejects an absent substring" )
+
+        ArrayList<String> parts = split( "a,b,c", "," )
+        assertEqI64( 3, parts.size, "split produces the expected number of parts" )
+        assertEqStr( "b", parts.get( 1 ), "split preserves part order" )
+        assertEqStr( "a|b|c", join( "|", parts ), "join uses the delimiter between parts" )
+
+    public function testMathHelpers( self ) -> Void:
+
+        """
+        Verify basic math helpers from the stdlib.
+
+        Raises:
+            AssertionError: When a math helper returns an unexpected value.
+        """
+
+        assertEqI64( 5, absI64( -5 ), "absI64 returns magnitude for negative input" )
+        assertEqI64( 3, min( 3, 9 ), "min returns the smaller value" )
+        assertEqI64( 9, max( 3, 9 ), "max returns the larger value" )
+        assertEqI64( 10, clamp( 42, 0, 10 ), "clamp enforces the upper bound" )
+        assertEqI64( 0, clamp( -7, 0, 10 ), "clamp enforces the lower bound" )
+
+    public function testCollectionFixture( self ) -> Void:
+
+        """
+        Verify the ArrayList fixture seeded by setUp.
+
+        Raises:
+            AssertionError: When fixture contents or size do not match.
+        """
+
+        assertEqI64( 3, self.words.size, "setUp seeds three fixture elements" )
+        assertEqStr( "uranite", self.words.get( 0 ), "first fixture element is present" )
+        assertEqStr( "test", self.words.get( 2 ), "last fixture element is present" )
+        assertTrue( self.words.contains( "stdlib" ), "fixture contains the expected value" )
+
+    public function testGenericAssertions( self ) -> Void:
+
+        """
+        Show the generic assertion style for primitive values.
+
+        Generic functions require explicit type arguments in Uranite, and
+        generic assertions do not format values in their failure messages.
+
+        Raises:
+            AssertionError: When a generic comparison does not hold.
+        """
+
+        assertEq<I64>( self.words.size, 3, "generic I64 equality" )
+        assertGt<I64>( self.words.size, 0, "generic I64 ordering" )
+
+public function main() -> I32:
+
+    """
+    Execute the template test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    TemplateTest test = new TemplateTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "string helpers", test, test.testStringHelpers )
+    suite.runCase( "math helpers", test, test.testMathHelpers )
+    suite.runCase( "collection fixture", test, test.testCollectionFixture )
+    suite.runCase( "generic assertions", test, test.testGenericAssertions )
+
+    assertEqI64( 4, test.setUpCount, "setUp runs once per test" )
+    assertEqI64( 4, test.tearDownCount, "tearDown runs once per test" )
+    assertEqStr( "uranite.testing.test-template.TemplateTest", test.name, "test case name is preserved" )
+    assertFalse( test.words.contains( "stdlib" ), "tearDown clears the fixture" )
+
+    return suite.exitCode()
