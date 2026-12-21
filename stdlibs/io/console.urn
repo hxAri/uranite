@@ -80,7 +80,7 @@ function writeArgsToFd( I64 targetFileDescriptor, Object args[], ?String separat
     I64 fileDescriptor = targetFileDescriptor
     if stream is not None:
         fileDescriptor = stream.fileDescriptor
-    I64 argCount = args.length()
+    I64 argCount = args.length
     I64 index = 0
     while index < argCount:
         if index > 0 and separator is not None:
@@ -114,7 +114,7 @@ function writeI64ArgsToFd( I64 targetFileDescriptor, I64 args[], ?String separat
     I64 fileDescriptor = targetFileDescriptor
     if stream is not None:
         fileDescriptor = stream.fileDescriptor
-    I64 argCount = args.length()
+    I64 argCount = args.length
     I64 index = 0
     while index < argCount:
         if index > 0 and separator is not None:
