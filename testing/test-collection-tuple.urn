@@ -1,0 +1,162 @@
+package uranite.testing.test-collection-tuple
+
+from uranite.collection.tuple import Tuple
+from uranite.iterators.iterator import Iterator
+from uranite.testing import {
+    Test,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+
+public function testTupleConstructionAndAccess() -> Void:
+
+    """
+    Verify Tuple stores fixed-size elements and exposes them by index.
+
+    Raises:
+        AssertionError: When stored values or size do not match.
+    """
+
+    Tuple<I64> values = new Tuple<I64>( 3 )
+    values.set( 0, 10 )
+    values.set( 1, 20 )
+    values.set( 2, 30 )
+    assertEqI64( 3, values.length, "tuple length property reflects fixed size" )
+    assertEqI64( 3, values.size(), "tuple size method reflects fixed size" )
+    assertEqI64( 10, values.get( 0 ), "get returns first element" )
+    assertEqI64( 20, values.get( 1 ), "get returns middle element" )
+    assertEqI64( 30, values.get( 2 ), "get returns last element" )
+    assertEqI64( 10, values.component( 0 ), "component returns first element" )
+    assertEqI64( 30, values.component( 2 ), "component returns last element" )
+
+public function testTupleSetReplacesSlot() -> Void:
+
+    """
+    Verify Tuple.set replaces the value at a slot.
+
+    Raises:
+        AssertionError: When replacement is not visible.
+    """
+
+    Tuple<I64> values = new Tuple<I64>( 2 )
+    values.set( 0, 1 )
+    values.set( 1, 2 )
+    values.set( 1, 99 )
+    assertEqI64( 1, values.get( 0 ), "untouched slot remains unchanged" )
+    assertEqI64( 99, values.get( 1 ), "replaced slot returns new value" )
+
+public function testTupleIterator() -> Void:
+
+    """
+    Verify TupleIterator traverses elements in order.
+
+    Raises:
+        AssertionError: When iteration order or count is wrong.
+    """
+
+    Tuple<I64> values = new Tuple<I64>( 3 )
+    values.set( 0, 5 )
+    values.set( 1, 6 )
+    values.set( 2, 7 )
+    Iterator<I64> iterator = values.iterator
+    assertTrue( iterator.has, "iterator has first element" )
+    assertEqI64( 5, iterator.next, "iterator returns first element" )
+    assertTrue( iterator.has, "iterator has second element" )
+    assertEqI64( 6, iterator.next, "iterator returns second element" )
+    assertTrue( iterator.has, "iterator has third element" )
+    assertEqI64( 7, iterator.next, "iterator returns third element" )
+    assertFalse( iterator.has, "iterator is exhausted after last element" )
+
+public function testTupleConcatenate() -> Void:
+
+    """
+    Verify Tuple.concatenate returns a new tuple containing both inputs.
+
+    Raises:
+        AssertionError: When concatenated content or size is wrong.
+    """
+
+    Tuple<I64> left = new Tuple<I64>( 2 )
+    left.set( 0, 1 )
+    left.set( 1, 2 )
+    Tuple<I64> right = new Tuple<I64>( 2 )
+    right.set( 0, 3 )
+    right.set( 1, 4 )
+    Tuple<I64> joined = left.concatenate( right )
+    assertEqI64( 4, joined.length, "concatenated tuple has combined length" )
+    assertEqI64( 1, joined.get( 0 ), "first left element preserved" )
+    assertEqI64( 2, joined.get( 1 ), "second left element preserved" )
+    assertEqI64( 3, joined.get( 2 ), "first right element preserved" )
+    assertEqI64( 4, joined.get( 3 ), "second right element preserved" )
+    assertEqI64( 2, left.length, "original left tuple unchanged" )
+    assertEqI64( 2, right.length, "original right tuple unchanged" )
+
+public function testTupleEqualsAndHashCode() -> Void:
+
+    """
+    Verify Tuple equals/hashCode behavior as currently implemented.
+
+    The current Tuple.equals implementation returns False. hashCode is
+    deterministic for the same tuple shape.
+
+    Raises:
+        AssertionError: When actual behavior differs from implementation.
+    """
+
+    Tuple<I64> first = new Tuple<I64>( 2 )
+    first.set( 0, 1 )
+    first.set( 1, 2 )
+    Tuple<I64> sameValues = new Tuple<I64>( 2 )
+    sameValues.set( 0, 1 )
+    sameValues.set( 1, 2 )
+    assertFalse( first.equals( sameValues ), "current Tuple.equals returns false" )
+    assertEqI64( first.hashCode(), first.hashCode(), "hashCode is deterministic for the same tuple" )
+
+public function testTupleToString() -> Void:
+
+    """
+    Verify Tuple.toString returns the current implementation's representation.
+
+    Raises:
+        AssertionError: When string representation differs.
+    """
+
+    Tuple<I64> values = new Tuple<I64>( 1 )
+    values.set( 0, 42 )
+    assertEqStr( "Tuple", values.toString(), "current Tuple.toString returns the tuple marker" )
+
+public function testTupleDestroy() -> Void:
+
+    """
+    Verify Tuple.destroy can be called on an owned tuple.
+
+    Raises:
+        AssertionError: When setup state is unexpected before destruction.
+    """
+
+    Tuple<I64> values = new Tuple<I64>( 1 )
+    values.set( 0, 7 )
+    assertEqI64( 7, values.get( 0 ), "value exists before destroy" )
+    values.destroy()
+
+public function main() -> I32:
+
+    """
+    Execute Tuple collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "Tuple" )
+    suite.run( "construction and access", testTupleConstructionAndAccess )
+    suite.run( "set replaces slot", testTupleSetReplacesSlot )
+    suite.run( "iterator", testTupleIterator )
+    suite.run( "concatenate", testTupleConcatenate )
+    suite.run( "equals and hashCode", testTupleEqualsAndHashCode )
+    suite.run( "toString", testTupleToString )
+    suite.run( "destroy", testTupleDestroy )
+    return suite.exitCode()
