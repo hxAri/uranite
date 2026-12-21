@@ -1,0 +1,388 @@
+package uranite.testing.test-collection-hash-set
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.hash-set import HashSet
+from uranite.collection.set import Set
+from uranite.iterators.iterator import Iterator
+from uranite.testing import {
+    Test,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+
+private final class IntCollector:
+
+    """
+    Collects integer values by summing them.
+    """
+
+    public I64 total
+    """ Accumulated total. """
+
+    public function IntCollector( self ) -> Void:
+
+        """
+        Create an empty collector.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = 0
+
+    public function add( self, I64 value ) -> Void:
+
+        """
+        Add a value to the total.
+
+        Parameters:
+            value (I64):
+                Value to accumulate.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = self.total + value
+
+private function isEven( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is even.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value is divisible by 2.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return ( value % 2 ) == 0
+
+private function isGreaterThanTen( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is greater than ten.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value > 10.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value > 10
+
+private function isGreaterThanHundred( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is greater than one hundred.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value > 100.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value > 100
+
+private function makeSet123() -> HashSet<I64>:
+
+    """
+    Build a set containing 1, 2, 3.
+
+    Returns:
+        HashSet<I64>:
+            Populated set.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    HashSet<I64> values = new HashSet<I64>()
+    values.add( 1 )
+    values.add( 2 )
+    values.add( 3 )
+    return values
+
+private function makeSet234() -> HashSet<I64>:
+
+    """
+    Build a set containing 2, 3, 4.
+
+    Returns:
+        HashSet<I64>:
+            Populated set.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    HashSet<I64> values = new HashSet<I64>()
+    values.add( 2 )
+    values.add( 3 )
+    values.add( 4 )
+    return values
+
+public function testHashSetBasicAddAndContains() -> Void:
+
+    """
+    Verify basic add, contains/exists, and size behavior.
+
+    Raises:
+        AssertionError: When basic set behavior does not match.
+    """
+
+    HashSet<I64> values = new HashSet<I64>()
+    assertTrue( values.empty, "new set is empty" )
+    assertTrue( values.isEmpty, "new set isEmpty" )
+    assertFalse( values.isNotEmpty, "new set is not not-empty" )
+
+    assertTrue( values.add( 10 ), "add returns true for new element" )
+    assertTrue( values.add( 20 ), "add returns true for second new element" )
+    assertFalse( values.add( 10 ), "add returns false for duplicate" )
+    assertEqI64( 2, values.length, "length reflects unique elements" )
+    assertEqI64( 2, values.size, "size reflects unique elements" )
+    assertTrue( values.exists( 10 ), "exists finds present element" )
+    assertTrue( values.exists( 20 ), "exists finds present element by contains-style check" )
+    assertFalse( values.exists( 99 ), "exists rejects missing element" )
+    assertFalse( values.empty, "non-empty set reports empty false" )
+    assertTrue( values.isNotEmpty, "non-empty set reports isNotEmpty" )
+
+public function testHashSetRemoveDiscardAndClear() -> Void:
+
+    """
+    Verify remove, discard, and clear behavior.
+
+    Raises:
+        AssertionError: When removal behavior does not match.
+    """
+
+    HashSet<I64> values = makeSet123()
+    assertTrue( values.remove( 2 ), "remove returns true for present element" )
+    assertFalse( values.remove( 2 ), "remove returns false for missing element" )
+    assertFalse( values.exists( 2 ), "removed element is absent" )
+    assertEqI64( 2, values.length, "length updated after remove" )
+
+    values.discard( 1 )
+    assertFalse( values.exists( 1 ), "discard removes present element" )
+    values.discard( 999 )
+    assertEqI64( 1, values.length, "discarding missing element keeps length" )
+
+    values.clear()
+    assertEqI64( 0, values.length, "clear empties set" )
+    assertTrue( values.empty, "clear makes set empty" )
+
+public function testHashSetBulkOperations() -> Void:
+
+    """
+    Verify addAll, removeAll, and retainAll.
+
+    Raises:
+        AssertionError: When bulk operations do not match.
+    """
+
+    HashSet<I64> values = new HashSet<I64>()
+    ArrayList<I64> source = new ArrayList<I64>()
+    source.add( 1 )
+    source.add( 2 )
+    source.add( 2 )
+    source.add( 3 )
+    assertTrue( values.addAll( source ), "addAll returns true when set changes" )
+    assertEqI64( 3, values.length, "addAll adds unique elements" )
+    assertFalse( values.addAll( source ), "addAll returns false when no new elements" )
+
+    ArrayList<I64> toRemove = new ArrayList<I64>()
+    toRemove.add( 1 )
+    toRemove.add( 99 )
+    assertTrue( values.removeAll( toRemove ), "removeAll returns true when set changes" )
+    assertFalse( values.exists( 1 ), "removeAll removed matching element" )
+    assertEqI64( 2, values.length, "removeAll keeps remaining elements" )
+
+    HashSet<I64> retained = makeSet123()
+    ArrayList<I64> keep = new ArrayList<I64>()
+    keep.add( 2 )
+    keep.add( 3 )
+    assertTrue( retained.retainAll( keep ), "retainAll returns true when set changes" )
+    assertEqI64( 2, retained.length, "retainAll keeps only requested elements" )
+    assertFalse( retained.exists( 1 ), "retainAll removed unrequested element" )
+    assertTrue( retained.exists( 2 ), "retainAll kept requested element" )
+
+public function testHashSetAlgebra() -> Void:
+
+    """
+    Verify set algebra and relation operations.
+
+    Raises:
+        AssertionError: When algebra results do not match.
+    """
+
+    HashSet<I64> left = makeSet123()
+    HashSet<I64> right = makeSet234()
+    Set<I64> rightAsSet = right
+
+    HashSet<I64> unionSet = left.union( rightAsSet ) as HashSet<I64>
+    assertEqI64( 4, unionSet.length, "union has all unique values" )
+    assertTrue( unionSet.exists( 1 ), "union contains 1" )
+    assertTrue( unionSet.exists( 4 ), "union contains 4" )
+
+    HashSet<I64> intersection = left.intersect( rightAsSet ) as HashSet<I64>
+    assertEqI64( 2, intersection.length, "intersection has shared values" )
+    assertTrue( intersection.exists( 2 ), "intersection contains 2" )
+    assertTrue( intersection.exists( 3 ), "intersection contains 3" )
+
+    HashSet<I64> difference = left.difference( rightAsSet ) as HashSet<I64>
+    assertEqI64( 1, difference.length, "difference has left-only values" )
+    assertTrue( difference.exists( 1 ), "difference contains 1" )
+
+    HashSet<I64> symmetric = left.symmetricDifference( rightAsSet ) as HashSet<I64>
+    assertEqI64( 2, symmetric.length, "symmetric difference has non-shared values" )
+    assertTrue( symmetric.exists( 1 ), "symmetric difference contains 1" )
+    assertTrue( symmetric.exists( 4 ), "symmetric difference contains 4" )
+
+    HashSet<I64> subset = new HashSet<I64>()
+    subset.add( 1 )
+    subset.add( 2 )
+    Set<I64> subsetAsSet = subset
+    assertTrue( subset.isSubsetOf( left ), "subset relation holds" )
+    assertTrue( left.isSupersetOf( subsetAsSet ), "superset relation holds" )
+    HashSet<I64> disjoint = new HashSet<I64>()
+    disjoint.add( 99 )
+    Set<I64> disjointAsSet = disjoint
+    assertTrue( left.isDisjoint( disjointAsSet ), "disjoint relation holds" )
+    assertFalse( left.isDisjoint( subsetAsSet ), "overlapping sets are not disjoint" )
+
+public function testHashSetMutatingAlgebra() -> Void:
+
+    """
+    Verify mutating algebra operations.
+
+    Raises:
+        AssertionError: When mutating algebra results do not match.
+    """
+
+    HashSet<I64> unionTarget = makeSet123()
+    Set<I64> right = makeSet234()
+    unionTarget.addUnion( right )
+    assertEqI64( 4, unionTarget.length, "addUnion mutates receiver" )
+    assertTrue( unionTarget.exists( 4 ), "addUnion adds missing element" )
+
+    HashSet<I64> intersectTarget = makeSet123()
+    intersectTarget.retainIntersect( right )
+    assertEqI64( 2, intersectTarget.length, "retainIntersect keeps common elements" )
+    assertFalse( intersectTarget.exists( 1 ), "retainIntersect removes non-common element" )
+
+    HashSet<I64> differenceTarget = makeSet123()
+    differenceTarget.removeDifference( right )
+    assertEqI64( 1, differenceTarget.length, "removeDifference removes common elements" )
+    assertTrue( differenceTarget.exists( 1 ), "removeDifference keeps unique element" )
+
+public function testHashSetFunctionalAndUtility() -> Void:
+
+    """
+    Verify filter, forEach, any/all/noneMatch, toList, copy, append, equals, toString.
+
+    Raises:
+        AssertionError: When utility behavior does not match.
+    """
+
+    HashSet<I64> values = makeSet123()
+    HashSet<I64> filtered = values.filter( isEven ) as HashSet<I64>
+    assertEqI64( 1, filtered.length, "filter keeps matching elements" )
+    assertTrue( filtered.exists( 2 ), "filter kept even element" )
+
+    IntCollector collector = new IntCollector()
+    values.forEach( collector.add )
+    assertEqI64( 6, collector.total, "forEach visits every element" )
+
+    assertTrue( values.any( isEven ), "any finds matching element" )
+    assertFalse( values.any( isGreaterThanHundred ), "any rejects when no match" )
+    assertTrue( values.all( isGreaterThanHundred ) == False, "all fails when one element does not match" )
+    assertTrue( values.noneMatch( isGreaterThanHundred ), "noneMatch passes when no element matches" )
+    assertFalse( values.noneMatch( isGreaterThanTen ) == False, "noneMatch fails when one element matches" )
+
+    ArrayList<I64> list = values.toList()
+    assertEqI64( 3, list.length, "toList returns all elements" )
+
+    HashSet<I64> copied = values.copy as HashSet<I64>
+    assertTrue( copied.equals( values ), "copy is equal to original" )
+    copied.add( 99 )
+    assertFalse( copied.equals( values ), "copy is independent from original" )
+
+    HashSet<I64> appended = new HashSet<I64>()
+    appended.append( 5 )
+    appended.append( 6 )
+    assertEqI64( 2, appended.length, "append adds elements" )
+    assertTrue( appended.exists( 5 ), "append stores element" )
+
+    HashSet<I64> empty = new HashSet<I64>()
+    assertEqStr( "{}", empty.toString(), "empty set string representation" )
+
+public function testHashSetIteratorAndDestroy() -> Void:
+
+    """
+    Verify iterator traversal and destroy.
+
+    Raises:
+        AssertionError: When iterator or destroy behavior does not match.
+    """
+
+    HashSet<I64> values = makeSet123()
+    Iterator<I64> iterator = values.iterator
+    I64 count = 0
+    I64 sum = 0
+    while iterator.has:
+        I64 value = iterator.next
+        sum = sum + value
+        count = count + 1
+    assertEqI64( 3, count, "iterator visits all elements" )
+    assertEqI64( 6, sum, "iterator visits expected elements" )
+
+    HashSet<I64> owned = new HashSet<I64>()
+    owned.add( 1 )
+    owned.destroy()
+
+public function main() -> I32:
+
+    """
+    Execute HashSet collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "HashSet" )
+    suite.run( "basic add and contains", testHashSetBasicAddAndContains )
+    suite.run( "remove discard and clear", testHashSetRemoveDiscardAndClear )
+    suite.run( "bulk operations", testHashSetBulkOperations )
+    suite.run( "algebra", testHashSetAlgebra )
+    suite.run( "mutating algebra", testHashSetMutatingAlgebra )
+    suite.run( "functional and utility", testHashSetFunctionalAndUtility )
+    suite.run( "iterator and destroy", testHashSetIteratorAndDestroy )
+    return suite.exitCode()
