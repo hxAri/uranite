@@ -1,0 +1,99 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-05 00:00
+# @update 2026-12-05 11:43
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/process/info.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Process identity queries: process id, user id, and username lookup.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.process.info
+
+from uranite.collection.array-list import ArrayList
+from uranite.convert.convert import intToString
+from uranite.functions.builtin import split
+from uranite.io.file import readFileString
+from uranite.os.arch.native.syscall import SYS_GETPID, SYS_GETUID
+from uranite.os.syscall.invoke import invokeSyscall0
+
+public function getpid() -> I64:
+
+	"""
+	Return the identifier of the calling process.
+
+	Returns:
+		I64:
+			The process identifier reported by the kernel.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return invokeSyscall0( SYS_GETPID ).value()
+
+public function getuid() -> I64:
+
+	"""
+	Return the real user identifier of the calling process.
+
+	Returns:
+		I64:
+			The real user identifier reported by the kernel.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return invokeSyscall0( SYS_GETUID ).value()
+
+public function getUsername() -> String:
+
+	"""
+	Resolve the login name associated with the calling process user id.
+
+	The lookup scans the password database at ``/etc/passwd`` for an entry
+	whose numeric user identifier matches the current real user id. When the
+	database cannot be read or no matching entry exists, the literal string
+	``"unknown"`` is returned.
+
+	Returns:
+		String:
+			The matching login name, or ``"unknown"`` when unavailable.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	String userIdText = intToString( getuid() )
+	try:
+		String passwdContent = readFileString( "/etc/passwd" )
+		ArrayList<String> passwdLines = split( passwdContent, "\n" )
+		for String passwdLine in passwdLines:
+			if passwdLine == "":
+				continue
+			ArrayList<String> passwdFields = split( passwdLine, ":" )
+			if passwdFields.length >= 3 and passwdFields[2] == userIdText:
+				return passwdFields[0]
+	except:
+		return "unknown"
+	return "unknown"
