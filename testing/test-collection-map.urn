@@ -1,0 +1,164 @@
+package uranite.testing.test-collection-map
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.hash-map import HashMap
+from uranite.collection.map import Map
+from uranite.collection.pair import Pair
+from uranite.collection.set import Set
+from uranite.language.string import String
+from uranite.testing import {
+    Test,
+    assertEqI64,
+    assertFalse,
+    assertTrue
+}
+
+private final class MapSumCollector:
+
+    """
+    Collects key/value lengths and values through a bound method reference.
+    """
+
+    public I64 total
+    """ Accumulated total. """
+
+    public function MapSumCollector( self ) -> Void:
+
+        """
+        Create an empty collector.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = 0
+
+    public function add( self, String key, I64 value ) -> Void:
+
+        """
+        Add a value into the total.
+
+        Parameters:
+            key (String):
+                Entry key (unused except to match callback shape).
+            value (I64):
+                Entry value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = self.total + value
+
+private function acceptsMap( Map<String, I64> values ) -> Boolean:
+
+    """
+    Accept a Map to verify the interface is usable as a type.
+
+    Parameters:
+        values (Map<String, I64>):
+            Map value.
+
+    Returns:
+        Boolean:
+            Always true.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return True
+
+private function makeMap() -> HashMap<String, I64>:
+
+    """
+    Build a small string-keyed map.
+
+    Returns:
+        HashMap<String, I64>:
+            Map containing one=1, two=2, three=3.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    HashMap<String, I64> values = new HashMap<String, I64>()
+    values.put( "one", 1 )
+    values.put( "two", 2 )
+    values.put( "three", 3 )
+    return values
+
+public function testMapTypeCompatibility() -> Void:
+
+    """
+    Verify HashMap can be used where the Map interface is expected.
+
+    Raises:
+        AssertionError: When the interface-typed call fails.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    assertTrue( acceptsMap( values ), "HashMap is accepted as Map" )
+
+public function testMapCoreOperations() -> Void:
+
+    """
+    Verify core Map operations on a concrete HashMap.
+
+    Raises:
+        AssertionError: When map behavior does not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    assertEqI64( 3, values.length, "map length reports entries" )
+    assertEqI64( 1, values.get( "one" ), "get returns stored value" )
+    assertEqI64( 99, values.getOrDefault( "missing", 99 ), "getOrDefault returns default for missing key" )
+    assertEqI64( 2, values.getOrDefault( "two", 99 ), "getOrDefault returns stored value" )
+    assertTrue( values.containsKey( "three" ), "containsKey finds present key" )
+    assertFalse( values.containsKey( "missing" ), "containsKey rejects missing key" )
+    assertTrue( values.containsValue( 3 ), "containsValue finds present value" )
+    assertFalse( values.containsValue( 999 ), "containsValue rejects missing value" )
+
+public function testMapViewsAndForEach() -> Void:
+
+    """
+    Verify Map key/value/entry views and forEach.
+
+    Raises:
+        AssertionError: When views or iteration do not match.
+    """
+
+    HashMap<String, I64> values = makeMap()
+    Set<String> keys = values.keys
+    assertEqI64( 3, keys.length, "keys view has one entry per key" )
+    assertTrue( keys.exists( "one" ), "keys view contains one" )
+
+    ArrayList<I64> valueList = values.values as ArrayList<I64>
+    assertEqI64( 3, valueList.length, "values view has one entry per value" )
+
+    Set<Pair<String, I64>> entries = values.entries
+    assertEqI64( 3, entries.length, "entries view has one entry per pair" )
+
+    MapSumCollector collector = new MapSumCollector()
+    values.forEach( collector.add )
+    assertEqI64( 6, collector.total, "forEach visits every key-value pair" )
+
+public function main() -> I32:
+
+    """
+    Execute Map interface collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "Map" )
+    suite.run( "type compatibility", testMapTypeCompatibility )
+    suite.run( "core operations", testMapCoreOperations )
+    suite.run( "views and forEach", testMapViewsAndForEach )
+    return suite.exitCode()
