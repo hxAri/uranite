@@ -1,0 +1,565 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-16 00:00
+# @update 2026-12-16 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/concurrent/parallel/pool.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Parallel task pool with worker threads and index-range execution.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.concurrent.parallel.pool
+
+from uranite.memory.memory import Memory
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+from uranite.concurrent.sync.atomic import AtomicBoolean, AtomicI64
+from uranite.concurrent.sync.channel import ChannelInner
+from uranite.concurrent.thread.errors import ThreadError
+from uranite.concurrent.thread.future import FutureBase
+from uranite.concurrent.thread.thread import DEFAULT_PRIORITY, Thread, ThreadRuntime
+from uranite.os.task.task import Task
+
+const I64 PARALLEL_DEFAULT_QUEUE_CAPACITY = 256
+"""Default capacity for the parallel pool task queue."""
+
+const I64 PARALLEL_WORKER_STACK_PAGES = 16
+"""Number of memory pages allocated for each parallel worker stack."""
+
+public function parallelWorkerLoop( I64 threadId, I64 channelAddress ) -> Void:
+
+    """
+    Worker loop for ParallelPool.
+
+    Receives task descriptors from a channel and executes them by indirect
+    call. Each descriptor is a Memory<I64>(6) block:
+    [0] arity, [1] function address, [2] FutureBase address, [3..5] args.
+
+    Parameters:
+        threadId (I64):
+            Worker thread identifier (required by thread entry convention).
+        channelAddress (I64):
+            Raw address of ChannelInner<I64> used to receive descriptors.
+
+    Complexity:
+        Time: O(n) over processed tasks
+        Space: O(1) per task descriptor
+    """
+
+    ChannelInner<I64> channel = new ChannelInner<I64>( 1, new Scheduler() )
+    asm volatile:
+        x86-64 "movq $1, $0" : output( "=r" channel ) : input( "r" channelAddress ) : clobber()
+        aarch64 "mov $0, $1" : output( "=r" channel ) : input( "r" channelAddress ) : clobber()
+
+    FutureBase futureBase = new FutureBase( new Scheduler() )
+    Memory<I64> descriptor = new Memory<I64>( 1 )
+
+    Boolean running = True
+    while running:
+        I64 descriptorAddress = 0
+        try:
+            descriptorAddress = channel.receive()
+        except as e:
+            running = False
+            break
+
+        if descriptorAddress == 0:
+            running = False
+            break
+
+        asm volatile:
+            x86-64 "movq $1, $0" : output( "=r" descriptor ) : input( "r" descriptorAddress ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" descriptor ) : input( "r" descriptorAddress ) : clobber()
+
+        I64 arity = descriptor.get( 0 )
+        I64 functionAddress = descriptor.get( 1 )
+        I64 futureBaseAddress = descriptor.get( 2 )
+
+        asm volatile:
+            x86-64 "movq $1, $0" : output( "=r" futureBase ) : input( "r" futureBaseAddress ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" futureBase ) : input( "r" futureBaseAddress ) : clobber()
+        futureBase.setRunning()
+
+        I64 result = 0
+        Boolean failed = False
+        try:
+            if arity == 0:
+                asm volatile:
+                    x86-64 "call *$1" : output( "={rax}" result ) : input( "r" functionAddress ) : clobber( "memory", "rdi", "rsi", "rcx", "rdx", "r8", "r9", "r10", "r11" )
+                    aarch64 "blr $1" : output( "={x0}" result ) : input( "r" functionAddress ) : clobber( "memory", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x30" )
+            elif arity == 1:
+                I64 argument1 = descriptor.get( 3 )
+                asm volatile:
+                    x86-64 "call *$2" : output( "={rax}" result ) : input( "{rdi}" argument1, "r" functionAddress ) : clobber( "memory", "rsi", "rcx", "rdx", "r8", "r9", "r10", "r11" )
+                    aarch64 "blr $2" : output( "={x0}" result ) : input( "{x0}" argument1, "r" functionAddress ) : clobber( "memory", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x30" )
+            elif arity == 2:
+                I64 argument1 = descriptor.get( 3 )
+                I64 argument2 = descriptor.get( 4 )
+                asm volatile:
+                    x86-64 "call *$3" : output( "={rax}" result ) : input( "{rdi}" argument1, "{rsi}" argument2, "r" functionAddress ) : clobber( "memory", "rcx", "rdx", "r8", "r9", "r10", "r11" )
+                    aarch64 "blr $3" : output( "={x0}" result ) : input( "{x0}" argument1, "{x1}" argument2, "r" functionAddress ) : clobber( "memory", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x30" )
+            elif arity == 3:
+                I64 argument1 = descriptor.get( 3 )
+                I64 argument2 = descriptor.get( 4 )
+                I64 argument3 = descriptor.get( 5 )
+                asm volatile:
+                    x86-64 "call *$4" : output( "={rax}" result ) : input( "{rdi}" argument1, "{rsi}" argument2, "{rdx}" argument3, "r" functionAddress ) : clobber( "memory", "rcx", "r8", "r9", "r10", "r11" )
+                    aarch64 "blr $4" : output( "={x0}" result ) : input( "{x0}" argument1, "{x1}" argument2, "{x2}" argument3, "r" functionAddress ) : clobber( "memory", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x30" )
+        except as e:
+            failed = True
+
+        if failed:
+            futureBase.failRaw( 0 )
+        else:
+            futureBase.completeRaw( result )
+
+        descriptor.free()
+
+public class ParallelPool:
+
+    """
+    Parallel work pool with dedicated worker threads.
+
+    This implementation owns its own task channel, worker threads, and
+    completion futures. It does not wrap ThreadPoolExecutor; it dispatches
+    function pointers directly to workers using the same descriptor/indirect
+    call protocol.
+    """
+
+    protect Memory<Thread> workers
+    """Worker thread storage."""
+
+    protect I64 workerCount
+    """Number of worker threads."""
+
+    protect ChannelInner<I64> taskChannel
+    """Channel carrying task descriptor addresses to workers."""
+
+    protect ThreadRuntime runtime
+    """Runtime providing scheduler, memory, and clock services."""
+
+    protect AtomicI64 activeCount
+    """Number of submitted tasks not yet completed."""
+
+    protect AtomicI64 completedCount
+    """Number of completed tasks."""
+
+    protect AtomicBoolean shutdownFlag
+    """Shutdown flag."""
+
+    public function ParallelPool( self, I64 workerCount, ?ThreadRuntime runtime=None ) -> Void:
+
+        """
+        Create a parallel pool with the specified number of workers.
+
+        Parameters:
+            workerCount (I64):
+                Number of worker threads to create. Must be at least 1.
+            runtime (?ThreadRuntime):
+                Optional runtime. When None, a default runtime is created.
+
+        Raises:
+            ThreadError:
+                If workerCount is less than or equal to zero.
+
+        Complexity:
+            Time: O(w) where w is workerCount
+            Space: O(w)
+        """
+
+        if workerCount <= 0:
+            raise new ThreadError( "Parallel worker count must be greater than 0", 1 )
+        if runtime is None:
+            Scheduler scheduler = new Scheduler()
+            PhysicalMemoryManager physicalMemoryManager = new PhysicalMemoryManager( 1048576 )
+            SystemClock clock = new SystemClock( 1000 )
+            self.runtime = new ThreadRuntime( scheduler, physicalMemoryManager, clock, 256 )
+        else:
+            self.runtime = runtime
+        self.workerCount = workerCount
+        self.taskChannel = new ChannelInner<I64>( PARALLEL_DEFAULT_QUEUE_CAPACITY, self.runtime.getScheduler() )
+        self.shutdownFlag = new AtomicBoolean( False )
+        self.activeCount = new AtomicI64( 0 )
+        self.completedCount = new AtomicI64( 0 )
+        self.workers = new Memory<Thread>( workerCount )
+
+        I64 channelAddress = 0
+        asm volatile:
+            x86-64 "movq $1, $0" : output( "=r" channelAddress ) : input( "r" self.taskChannel ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" channelAddress ) : input( "r" self.taskChannel ) : clobber()
+        I64 workerEntryAddress = addressof parallelWorkerLoop
+        I64 workerIndex = 0
+        while workerIndex < workerCount:
+            I64 threadId = self.runtime.allocateThreadId()
+            Thread worker = new Thread( self.runtime, threadId, PARALLEL_WORKER_STACK_PAGES, DEFAULT_PRIORITY )
+            Task task = worker.getTask()
+            task.setEntryPoint( workerEntryAddress, task.registers.rsp )
+            task.registers.rdi = threadId
+            task.registers.rsi = channelAddress
+            self.runtime.getScheduler().enqueue( task )
+            self.workers.set( workerIndex, worker )
+            workerIndex = workerIndex + 1
+
+    protect function submitDescriptor( self, I64 arity, I64 functionAddress, I64 argument1, I64 argument2, I64 argument3 ) -> FutureBase:
+
+        """
+        Submit a raw task descriptor to the worker queue.
+
+        Parameters:
+            arity (I64):
+                Number of arguments (0..3).
+            functionAddress (I64):
+                Raw function pointer address.
+            argument1 (I64):
+                First argument.
+            argument2 (I64):
+                Second argument.
+            argument3 (I64):
+                Third argument.
+
+        Returns:
+            FutureBase:
+                Future for the submitted task.
+
+        Raises:
+            ThreadError:
+                If the pool is shut down.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.shutdownFlag.load():
+            raise new ThreadError( "Parallel pool is shut down", 200 )
+
+        FutureBase base = new FutureBase( self.runtime.getScheduler() )
+        I64 baseAddress = addressof base
+        Memory<I64> descriptor = new Memory<I64>( 6 )
+        descriptor.set( 0, arity )
+        descriptor.set( 1, functionAddress )
+        descriptor.set( 2, baseAddress )
+        descriptor.set( 3, argument1 )
+        descriptor.set( 4, argument2 )
+        descriptor.set( 5, argument3 )
+
+        I64 descriptorAddress = 0
+        asm volatile:
+            x86-64 "movq $1, $0" : output( "=r" descriptorAddress ) : input( "r" descriptor ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" descriptorAddress ) : input( "r" descriptor ) : clobber()
+        self.taskChannel.send( descriptorAddress )
+        self.activeCount.increment()
+        return base
+
+    public function run( self, I64 functionAddress ) -> FutureBase:
+
+        """
+        Submit a zero-argument function for parallel execution.
+
+        Parameters:
+            functionAddress (I64):
+                Raw function address.
+
+        Returns:
+            FutureBase:
+                Future for the task result.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.submitDescriptor( 0, functionAddress, 0, 0, 0 )
+
+    public function run1( self, I64 functionAddress, I64 argument ) -> FutureBase:
+
+        """
+        Submit a one-argument function for parallel execution.
+
+        Parameters:
+            functionAddress (I64):
+                Raw function address.
+            argument (I64):
+                Argument value.
+
+        Returns:
+            FutureBase:
+                Future for the task result.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.submitDescriptor( 1, functionAddress, argument, 0, 0 )
+
+    public function run2( self, I64 functionAddress, I64 argument1, I64 argument2 ) -> FutureBase:
+
+        """
+        Submit a two-argument function for parallel execution.
+
+        Parameters:
+            functionAddress (I64):
+                Raw function address.
+            argument1 (I64):
+                First argument.
+            argument2 (I64):
+                Second argument.
+
+        Returns:
+            FutureBase:
+                Future for the task result.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.submitDescriptor( 2, functionAddress, argument1, argument2, 0 )
+
+    public function run3( self, I64 functionAddress, I64 argument1, I64 argument2, I64 argument3 ) -> FutureBase:
+
+        """
+        Submit a three-argument function for parallel execution.
+
+        Parameters:
+            functionAddress (I64):
+                Raw function address.
+            argument1 (I64):
+                First argument.
+            argument2 (I64):
+                Second argument.
+            argument3 (I64):
+                Third argument.
+
+        Returns:
+            FutureBase:
+                Future for the task result.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.submitDescriptor( 3, functionAddress, argument1, argument2, argument3 )
+
+    public function runRange( self, I64 functionAddress, I64 startIndex, I64 endExclusive ) -> Void:
+
+        """
+        Execute a one-argument function for each index in a range in parallel.
+
+        One task is submitted per index in [startIndex, endExclusive). The
+        method waits for all submitted tasks to complete.
+
+        Parameters:
+            functionAddress (I64):
+                Raw function address accepting (index) and returning I64.
+            startIndex (I64):
+                Inclusive start index.
+            endExclusive (I64):
+                Exclusive end index.
+
+        Complexity:
+            Time: O(n) submissions plus worker execution time
+            Space: O(n) futures
+        """
+
+        if endExclusive <= startIndex:
+            return
+        I64 count = endExclusive - startIndex
+        Memory<FutureBase> futures = new Memory<FutureBase>( count )
+        I64 offset = 0
+        while offset < count:
+            I64 index = startIndex + offset
+            FutureBase future = self.submitDescriptor( 1, functionAddress, index, 0, 0 )
+            futures.set( offset, future )
+            offset = offset + 1
+        I64 waitIndex = 0
+        while waitIndex < count:
+            FutureBase pending = futures.get( waitIndex )
+            pending.waitForCompletion()
+            pending.destroy()
+            waitIndex = waitIndex + 1
+        futures.free()
+
+    public function runRangeWithContext( self, I64 functionAddress, I64 startIndex, I64 endExclusive, I64 context ) -> Void:
+
+        """
+        Execute a two-argument function for each index in a range in parallel.
+
+        One task is submitted per index in [startIndex, endExclusive). Each task
+        receives (index, context).
+
+        Parameters:
+            functionAddress (I64):
+                Raw function address accepting (index, context) and returning I64.
+            startIndex (I64):
+                Inclusive start index.
+            endExclusive (I64):
+                Exclusive end index.
+            context (I64):
+                Shared context value passed to each task.
+
+        Complexity:
+            Time: O(n) submissions plus worker execution time
+            Space: O(n) futures
+        """
+
+        if endExclusive <= startIndex:
+            return
+        I64 count = endExclusive - startIndex
+        Memory<FutureBase> futures = new Memory<FutureBase>( count )
+        I64 offset = 0
+        while offset < count:
+            I64 index = startIndex + offset
+            FutureBase future = self.submitDescriptor( 2, functionAddress, index, context, 0 )
+            futures.set( offset, future )
+            offset = offset + 1
+        I64 waitIndex = 0
+        while waitIndex < count:
+            FutureBase pending = futures.get( waitIndex )
+            pending.waitForCompletion()
+            pending.destroy()
+            waitIndex = waitIndex + 1
+        futures.free()
+
+    public function shutdown( self, Boolean wait ) -> Void:
+
+        """
+        Initiate pool shutdown.
+
+        Parameters:
+            wait (Boolean):
+                When True, waits for worker threads to finish.
+
+        Complexity:
+            Time: O(w) when wait is True, O(1) otherwise
+            Space: O(1)
+        """
+
+        self.shutdownFlag.store( True )
+        self.taskChannel.closeReceive()
+        if wait:
+            I64 workerIndex = 0
+            while workerIndex < self.workerCount:
+                Thread worker = self.workers.get( workerIndex )
+                while worker.isFinished() == False:
+                    asm volatile:
+                        x86-64 "pause"
+                        aarch64 "yield"
+                workerIndex = workerIndex + 1
+
+    public function shutdownAndAwait( self ) -> Void:
+
+        """
+        Shut down the pool and wait for workers to finish.
+
+        Complexity:
+            Time: O(w)
+            Space: O(1)
+        """
+
+        self.shutdown( True )
+        self.destroy()
+
+    public function destroy( self ) -> Void:
+
+        """
+        Release resources held by the pool.
+
+        Complexity:
+            Time: O(w)
+            Space: O(1)
+        """
+
+        if self.shutdownFlag.load() == False:
+            self.shutdown( True )
+        self.workers.free()
+        self.taskChannel.destroy()
+        self.shutdownFlag.destroy()
+        self.activeCount.destroy()
+        self.completedCount.destroy()
+
+    public function isShutdown( self ) -> Boolean:
+
+        """
+        Return whether shutdown has been initiated.
+
+        Returns:
+            Boolean:
+                True when shut down.
+        """
+
+        return self.shutdownFlag.load()
+
+    public function getWorkerCount( self ) -> I64:
+
+        """
+        Return the number of worker threads.
+
+        Returns:
+            I64:
+                Worker count.
+        """
+
+        return self.workerCount
+
+    public function getActiveCount( self ) -> I64:
+
+        """
+        Return the number of active submitted tasks.
+
+        Returns:
+            I64:
+                Active task count.
+        """
+
+        return self.activeCount.load()
+
+    public function getCompletedCount( self ) -> I64:
+
+        """
+        Return the number of completed tasks.
+
+        Returns:
+            I64:
+                Completed task count.
+        """
+
+        return self.completedCount.load()
+
+public function parallelForRange( I64 workerCount, I64 functionAddress, I64 startIndex, I64 endExclusive ) -> Void:
+
+    """
+    Run a one-argument function over an index range using a temporary parallel pool.
+
+    Parameters:
+        workerCount (I64):
+            Number of worker threads.
+        functionAddress (I64):
+            Raw function address accepting (index) and returning I64.
+        startIndex (I64):
+            Inclusive start index.
+        endExclusive (I64):
+            Exclusive end index.
+
+    Complexity:
+        Time: O(n) submissions plus worker execution time
+        Space: O(w + n)
+    """
+
+    ParallelPool pool = new ParallelPool( workerCount, None )
+    pool.runRange( functionAddress, startIndex, endExclusive )
+    pool.shutdownAndAwait()
