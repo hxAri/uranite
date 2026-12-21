@@ -489,7 +489,7 @@ public class HashSet<E> implements MutableSet<E>:
             Space: O(n + m)
         """
         
-        HashSet<E> result = self.copy()
+        HashSet<E> result = self.copy
         Iterator<E> iter = other.iterator
         while iter.has:
             result.add( iter.next )
