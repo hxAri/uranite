@@ -539,7 +539,7 @@ public class ArrayList<E> implements MutableSequence<E>:
             Space: O(n)
         """
         
-        ArrayList<E> result = self.copy() as ArrayList<E>
+        ArrayList<E> result = self.copy as ArrayList<E>
         result.sort()
         return result
     
