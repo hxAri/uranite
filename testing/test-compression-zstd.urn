@@ -1,0 +1,228 @@
+package uranite.testing.test-compression-zstd
+
+from uranite.compression.zstd import zstdCompress, zstdDecompress, zstdMaxCompressedSize
+from uranite.io.file import File, openFile
+from uranite.io.stat import statPath
+from uranite.io.syscall import stringLen, sysRead
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import readByteAt, stringToPtr, writeByteAt
+from uranite.os.subprocess.subprocess import SubprocessResult, run
+from uranite.testing import Test, assertEqI64, assertTrue
+
+private function fetchToFile( String url, String path ) -> Void:
+
+    """
+    Download a URL to a local file using curl.
+
+    Parameters:
+        url (String):
+            URL to download.
+        path (String):
+            Destination file path.
+
+    Raises:
+        AssertionError: When curl exits with a non-zero status.
+    """
+
+    SubprocessResult result = run( "/usr/bin/curl", "-sS -o " + path + " " + url )
+    assertEqI64( 0, result.exitCode, "curl downloads " + url )
+
+private function fileSize( String path ) -> I64:
+
+    """
+    Return file size in bytes.
+
+    Parameters:
+        path (String):
+            File path.
+
+    Returns:
+        I64:
+            File size.
+    """
+
+    return statPath( path ).getSize()
+
+private function readFileToBuffer( String path ) -> I64:
+
+    """
+    Read a file into a newly allocated packed byte buffer.
+
+    Parameters:
+        path (String):
+            File path to read.
+
+    Returns:
+        I64:
+            Address of allocated buffer.
+    """
+
+    I64 size = fileSize( path )
+    I64 buffer = alloc( size + 16 )
+    File file = openFile( path )
+    I64 fd = file.getFd()
+    I64 total = 0
+    while total < size:
+        I64 readCount = sysRead( fd, buffer + total, size - total )
+        if readCount <= 0:
+            total = size
+        else:
+            total = total + readCount
+    file.close()
+    return buffer
+
+private function buffersEqual( I64 left, I64 right, I64 size ) -> Boolean:
+
+    """
+    Compare two packed byte buffers.
+
+    Parameters:
+        left (I64):
+            First buffer.
+        right (I64):
+            Second buffer.
+        size (I64):
+            Number of bytes to compare.
+
+    Returns:
+        Boolean:
+            True when all bytes are equal.
+    """
+
+    for Int index = 0; index < size; index++:
+        if readByteAt( left, index ) != readByteAt( right, index ):
+            return False
+    return True
+
+private function containsAscii( I64 buffer, I64 size, String needle ) -> Boolean:
+
+    """
+    Check whether a byte buffer contains an ASCII needle.
+
+    Parameters:
+        buffer (I64):
+            Buffer to search.
+        size (I64):
+            Buffer size.
+        needle (String):
+            ASCII needle.
+
+    Returns:
+        Boolean:
+            True when needle is found.
+    """
+
+    I64 needlePtr = stringToPtr( needle )
+    I64 needleLength = stringLen( needle )
+    if needleLength == 0:
+        return True
+    if needleLength > size:
+        return False
+    I64 index = 0
+    I64 lastStart = size - needleLength
+    while index <= lastStart:
+        I64 offset = 0
+        Boolean matched = True
+        while offset < needleLength:
+            I64 leftByte = readByteAt( buffer, index + offset )
+            I64 rightByte = readByteAt( needlePtr, offset )
+            if leftByte != rightByte:
+                matched = False
+                offset = needleLength
+            if leftByte == rightByte:
+                offset = offset + 1
+        if matched:
+            return True
+        index = index + 1
+    return False
+
+private function fillPattern( I64 buffer, I64 size ) -> Void:
+
+    """
+    Fill a buffer with a compressible repeating byte pattern.
+
+    Parameters:
+        buffer (I64):
+            Destination buffer.
+        size (I64):
+            Number of bytes to write.
+    """
+
+    for Int index = 0; index < size; index++:
+        writeByteAt( buffer, index, ( index % 32 ) + 65 )
+
+public function testZstdMaxCompressedSize() -> Void:
+
+    """
+    Verify zstdMaxCompressedSize returns a non-negative upper bound.
+
+    Raises:
+        AssertionError: When bound is unexpectedly small.
+    """
+
+    I64 bound = zstdMaxCompressedSize( 1024 )
+    assertTrue( bound >= 1024, "max compressed size is at least input size" )
+
+public function testZstdRoundTripRealJson() -> Void:
+
+    """
+    Verify zstdCompress/zstdDecompress roundtrip on real httpbin JSON bytes.
+
+    Raises:
+        AssertionError: When compression/decompression fails or data differs.
+    """
+
+    String sourcePath = "/tmp/opencode/httpbin-json.json"
+    fetchToFile( "https://httpbin.io/json", sourcePath )
+    I64 sourceSize = fileSize( sourcePath )
+    I64 source = readFileToBuffer( sourcePath )
+    I64 compressedCapacity = zstdMaxCompressedSize( sourceSize ) + 128
+    I64 compressed = alloc( compressedCapacity )
+    I64 compressedSize = zstdCompress( source, sourceSize, compressed, compressedCapacity )
+    assertTrue( compressedSize > 0, "zstdCompress returns positive size" )
+
+    I64 output = alloc( sourceSize + 64 )
+    I64 decompressedSize = zstdDecompress( compressed, compressedSize, output, sourceSize + 64 )
+    assertEqI64( sourceSize, decompressedSize, "zstdDecompress restores original size" )
+    assertTrue( buffersEqual( source, output, sourceSize ), "zstd roundtrip preserves bytes" )
+
+    dealloc( output )
+    dealloc( compressed )
+    dealloc( source )
+
+public function testZstdDecompressRealHttpbin() -> Void:
+
+    """
+    Verify zstdDecompress on real zstd-compressed response from httpbin.
+
+    Raises:
+        AssertionError: When download or decompression fails.
+    """
+
+    String path = "/tmp/opencode/httpbin-zstd.bin"
+    fetchToFile( "https://httpbin.io/zstd", path )
+    I64 compressedSize = fileSize( path )
+    I64 compressed = readFileToBuffer( path )
+    I64 outputCapacity = 65536
+    I64 output = alloc( outputCapacity )
+    I64 decompressedSize = zstdDecompress( compressed, compressedSize, output, outputCapacity )
+    assertTrue( decompressedSize > 0, "zstdDecompress returns positive size for httpbin zstd" )
+    assertTrue( containsAscii( output, decompressedSize, "\"headers\"" ), "decompressed httpbin zstd contains headers marker" )
+    dealloc( output )
+    dealloc( compressed )
+
+public function main() -> I32:
+
+    """
+    Execute zstd compression tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CompressionZstd" )
+    suite.run( "max compressed size", testZstdMaxCompressedSize )
+    suite.run( "zstd roundtrip real json", testZstdRoundTripRealJson )
+    suite.run( "zstd decompress real httpbin", testZstdDecompressRealHttpbin )
+    return suite.exitCode()
