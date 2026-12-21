@@ -12,9 +12,9 @@
 # (DEFLATE). Implements:
 #   - DEFLATE decompression (inflate): stored, fixed Huffman, dynamic
 #     Huffman blocks with full code length decoding.
-#   - DEFLATE compression (deflate): LZ77 with lazy matching, fixed
-#     Huffman encoding (no dynamic tree construction for simplicity —
-#     produces valid but slightly larger output).
+#   - DEFLATE compression (deflate): LZ77 matching with both fixed
+#     Huffman encoding and dynamic Huffman encoding (per-block trees
+#     transmitted with run-length encoded code lengths).
 #   - Gzip framing: 10-byte header, CRC-32, ISIZE trailer.
 #
 # This program is free software: you can redistribute it and/or modify
@@ -28,6 +28,8 @@
 
 package uranite.compression.gzip
 
+from uranite.collection.array-list import ArrayList
+from uranite.compression.errors import DeflateError, GzipError
 from uranite.encoding.binary import copyBytes
 from uranite.encoding.crc32 import crc32
 from uranite.os.arch.native.memory import {
@@ -619,7 +621,7 @@ public function inflate( I64 inputAddress, I64 inputLength, I64 outputAddress, I
                     if symbol < 0:
                         litTable.destroy()
                         distTable.destroy()
-                        return -1
+                        raise new DeflateError( "invalid Huffman literal symbol", -1, None )
 
                     if symbol < 256:
                         if outputOffset < outputCapacity:
@@ -755,7 +757,7 @@ public function inflate( I64 inputAddress, I64 inputLength, I64 outputAddress, I
                         if dynSymbol < 0:
                             dynLitTable.destroy()
                             dynDistTable.destroy()
-                            return -1
+                            raise new DeflateError( "invalid dynamic Huffman symbol", -1, None )
 
                         if dynSymbol < 256:
                             if outputOffset < outputCapacity:
@@ -788,7 +790,7 @@ public function inflate( I64 inputAddress, I64 inputLength, I64 outputAddress, I
                     dynLitTable.destroy()
                     dynDistTable.destroy()
                 else:
-                    return -1
+                    raise new DeflateError( "reserved DEFLATE block type", -1, None )
 
     return outputOffset
 
@@ -972,6 +974,628 @@ public function deflateFixed( I64 inputAddress, I64 inputLength, I64 outputAddre
     dealloc( hashTableAddress )
     return writer.bytePosition
 
+
+# --- Dynamic Huffman compression ---
+
+private function deflateLengthSymbol( I64 length ) -> I64:
+
+    """
+    Map a match length to its DEFLATE length code.
+
+    Parameters:
+        length (I64):
+            Match length (3-258).
+
+    Returns:
+        I64:
+            Length code in the range 257-285.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 symbol = 257
+    while symbol < 285:
+        I64 base = getLengthBase( symbol )
+        I64 extraBits = getLengthExtraBits( symbol )
+        if length >= base and length <= base + ( 1 << extraBits ) - 1:
+            return symbol
+        symbol = symbol + 1
+    return 285
+
+private function deflateDistanceSymbol( I64 distance ) -> I64:
+
+    """
+    Map a match distance to its DEFLATE distance code.
+
+    Parameters:
+        distance (I64):
+            Match distance (1-32768).
+
+    Returns:
+        I64:
+            Distance code in the range 0-29.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 symbol = 0
+    while symbol < 29:
+        I64 base = getDistBase( symbol )
+        I64 extraBits = getDistExtraBits( symbol )
+        if distance >= base and distance <= base + ( 1 << extraBits ) - 1:
+            return symbol
+        symbol = symbol + 1
+    return 29
+
+private function writeDeflateCode( BitWriter writer, I64 code, I64 length ) -> Void:
+
+    """
+    Write a Huffman code, most significant bit first.
+
+    Parameters:
+        writer (BitWriter):
+            Bit stream being written.
+        code (I64):
+            Canonical Huffman code value.
+        length (I64):
+            Code length in bits.
+
+    Complexity:
+        Time: O(length)
+        Space: O(1)
+    """
+
+    I64 reversedCode = 0
+    I64 remaining = length
+    I64 tempCode = code
+    while remaining > 0:
+        reversedCode = ( reversedCode << 1 ) | ( tempCode & 1 )
+        tempCode = tempCode >> 1
+        remaining = remaining - 1
+    writer.writeBits( reversedCode, length )
+
+private function buildHuffmanLengths( ArrayList<I64> frequencies, I64 maxLength, ArrayList<I64> lengths ) -> Void:
+
+    """
+    Build length-limited Huffman code lengths from symbol frequencies.
+
+    A Huffman tree is constructed by repeatedly merging the two lightest
+    nodes, then code lengths deeper than maxLength are flattened using
+    the classic bit-count adjustment. Finally lengths are assigned to
+    symbols from least to most frequent.
+
+    Parameters:
+        frequencies (ArrayList<I64>):
+            Frequency per symbol; zero-frequency symbols get no code.
+        maxLength (I64):
+            Maximum allowed code length.
+        lengths (ArrayList<I64>):
+            Destination code lengths, one per symbol.
+
+    Complexity:
+        Time: O(symbols^2)
+        Space: O(symbols)
+    """
+
+    I64 symbolCount = frequencies.length
+    I64 usedCount = 0
+    I64 index = 0
+    while index < symbolCount:
+        if frequencies.get( index ) > 0:
+            usedCount = usedCount + 1
+        index = index + 1
+    I64 ensuredCount = usedCount
+    index = 0
+    while ensuredCount < 2 and index < symbolCount:
+        if frequencies.get( index ) == 0:
+            frequencies.set( index, 1 )
+            ensuredCount = ensuredCount + 1
+        index = index + 1
+    I64 maxNodes = symbolCount * 2
+    ArrayList<I64> weights = new ArrayList<I64>()
+    ArrayList<I64> parents = new ArrayList<I64>()
+    index = 0
+    while index < maxNodes:
+        weights.add( 0 )
+        parents.add( -1 )
+        index = index + 1
+    index = 0
+    while index < symbolCount:
+        weights.set( index, frequencies.get( index ) )
+        lengths.set( index, 0 )
+        index = index + 1
+    I64 remaining = 0
+    index = 0
+    while index < symbolCount:
+        if weights.get( index ) > 0:
+            remaining = remaining + 1
+        index = index + 1
+    I64 nextNode = symbolCount
+    while remaining > 1:
+        I64 first = -1
+        I64 second = -1
+        I64 nodeIndex = 0
+        while nodeIndex < nextNode:
+            I64 nodeWeight = weights.get( nodeIndex )
+            if parents.get( nodeIndex ) == -1 and nodeWeight > 0:
+                if first < 0:
+                    first = nodeIndex
+                else:
+                    if nodeWeight < weights.get( first ):
+                        second = first
+                        first = nodeIndex
+                    else:
+                        if second < 0:
+                            second = nodeIndex
+                        else:
+                            if nodeWeight < weights.get( second ):
+                                second = nodeIndex
+            nodeIndex = nodeIndex + 1
+        if first < 0 or second < 0:
+            break
+        weights.set( nextNode, weights.get( first ) + weights.get( second ) )
+        parents.set( first, nextNode )
+        parents.set( second, nextNode )
+        nextNode = nextNode + 1
+        remaining = remaining - 1
+    I64 maxRawLength = 0
+    index = 0
+    while index < symbolCount:
+        if frequencies.get( index ) > 0:
+            I64 depth = 0
+            I64 walker = index
+            while parents.get( walker ) != -1:
+                walker = parents.get( walker )
+                depth = depth + 1
+            lengths.set( index, depth )
+            if depth > maxRawLength:
+                maxRawLength = depth
+        index = index + 1
+    I64 countLimit = maxRawLength + 1
+    if countLimit < maxLength + 2:
+        countLimit = maxLength + 2
+    ArrayList<I64> bitCounts = new ArrayList<I64>()
+    index = 0
+    while index < countLimit:
+        bitCounts.add( 0 )
+        index = index + 1
+    index = 0
+    while index < symbolCount:
+        I64 depth = lengths.get( index )
+        if depth > 0:
+            bitCounts.set( depth, bitCounts.get( depth ) + 1 )
+        index = index + 1
+    I64 overflow = 0
+    I64 bits = maxLength + 1
+    while bits <= maxRawLength:
+        overflow = overflow + bitCounts.get( bits )
+        bitCounts.set( bits, 0 )
+        bits = bits + 1
+    while overflow > 0:
+        I64 shorter = maxLength - 1
+        while bitCounts.get( shorter ) == 0:
+            shorter = shorter - 1
+        bitCounts.set( shorter, bitCounts.get( shorter ) - 1 )
+        bitCounts.set( shorter + 1, bitCounts.get( shorter + 1 ) + 2 )
+        bitCounts.set( maxLength, bitCounts.get( maxLength ) - 1 )
+        overflow = overflow - 2
+    ArrayList<I64> remainingSymbols = new ArrayList<I64>()
+    index = 0
+    while index < symbolCount:
+        if frequencies.get( index ) > 0:
+            remainingSymbols.add( index )
+        index = index + 1
+    ArrayList<I64> sortedSymbols = new ArrayList<I64>()
+    while remainingSymbols.length > 0:
+        I64 bestPosition = 0
+        I64 position = 1
+        while position < remainingSymbols.length:
+            if frequencies.get( remainingSymbols.get( position ) ) < frequencies.get( remainingSymbols.get( bestPosition ) ):
+                bestPosition = position
+            position = position + 1
+        sortedSymbols.add( remainingSymbols.get( bestPosition ) )
+        remainingSymbols.removeAt( bestPosition )
+    I64 cursor = 0
+    I64 lengthValue = maxLength
+    while lengthValue >= 1:
+        I64 count = bitCounts.get( lengthValue )
+        while count > 0 and cursor < sortedSymbols.length:
+            lengths.set( sortedSymbols.get( cursor ), lengthValue )
+            cursor = cursor + 1
+            count = count - 1
+        lengthValue = lengthValue - 1
+
+private function assignCanonicalCodes( ArrayList<I64> lengths, I64 maxLength, ArrayList<I64> codes ) -> Void:
+
+    """
+    Assign canonical Huffman codes from code lengths.
+
+    Parameters:
+        lengths (ArrayList<I64>):
+            Code length per symbol (zero for absent symbols).
+        maxLength (I64):
+            Maximum code length.
+        codes (ArrayList<I64>):
+            Destination code value per symbol.
+
+    Complexity:
+        Time: O(symbols + maxLength)
+        Space: O(maxLength)
+    """
+
+    ArrayList<I64> bitCounts = new ArrayList<I64>()
+    ArrayList<I64> nextCodes = new ArrayList<I64>()
+    I64 bits = 0
+    while bits <= maxLength:
+        bitCounts.add( 0 )
+        nextCodes.add( 0 )
+        bits = bits + 1
+    I64 symbol = 0
+    while symbol < lengths.length:
+        I64 length = lengths.get( symbol )
+        if length > 0:
+            bitCounts.set( length, bitCounts.get( length ) + 1 )
+        symbol = symbol + 1
+    I64 code = 0
+    bits = 1
+    while bits <= maxLength:
+        code = ( code + bitCounts.get( bits - 1 ) ) << 1
+        nextCodes.set( bits, code )
+        bits = bits + 1
+    symbol = 0
+    while symbol < lengths.length:
+        I64 length = lengths.get( symbol )
+        if length > 0:
+            codes.set( symbol, nextCodes.get( length ) )
+            nextCodes.set( length, nextCodes.get( length ) + 1 )
+        symbol = symbol + 1
+
+private function runLengthEncodeLengths( ArrayList<I64> lengths, ArrayList<I64> symbols, ArrayList<I64> extras ) -> Void:
+
+    """
+    Run-length encode a list of Huffman code lengths.
+
+    Uses code-length symbols 16 (repeat previous), 17 (short zero run)
+    and 18 (long zero run).
+
+    Parameters:
+        lengths (ArrayList<I64>):
+            Concatenated literal/distance code lengths.
+        symbols (ArrayList<I64>):
+            Destination code-length symbols.
+        extras (ArrayList<I64>):
+            Destination extra-bit values for repeated symbols.
+
+    Complexity:
+        Time: O(lengths)
+        Space: O(lengths)
+    """
+
+    I64 index = 0
+    I64 count = lengths.length
+    while index < count:
+        I64 length = lengths.get( index )
+        I64 run = 0
+        I64 scanning = 1
+        while scanning == 1:
+            if index + run >= count:
+                scanning = 0
+            else:
+                if lengths.get( index + run ) == length:
+                    run = run + 1
+                else:
+                    scanning = 0
+        if length == 0:
+            while run >= 11:
+                I64 repeat = run
+                if repeat > 138:
+                    repeat = 138
+                symbols.add( 18 )
+                extras.add( repeat - 11 )
+                run = run - repeat
+                index = index + repeat
+            while run >= 3:
+                I64 repeat = run
+                if repeat > 10:
+                    repeat = 10
+                symbols.add( 17 )
+                extras.add( repeat - 3 )
+                run = run - repeat
+                index = index + repeat
+            while run > 0:
+                symbols.add( 0 )
+                extras.add( 0 )
+                run = run - 1
+                index = index + 1
+        else:
+            symbols.add( length )
+            extras.add( 0 )
+            run = run - 1
+            index = index + 1
+            while run >= 3:
+                I64 repeat = run
+                if repeat > 6:
+                    repeat = 6
+                symbols.add( 16 )
+                extras.add( repeat - 3 )
+                run = run - repeat
+                index = index + repeat
+            while run > 0:
+                symbols.add( length )
+                extras.add( 0 )
+                run = run - 1
+                index = index + 1
+
+
+private function codeLengthOrderAt( I64 index ) -> I64:
+
+    """
+    Return the code-length alphabet index at a position of the
+    DEFLATE transmission order.
+
+    Parameters:
+        index (I64):
+            Position in the transmission order (0-18).
+
+    Returns:
+        I64:
+            Code-length symbol at that position.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if index == 0:
+        return 16
+    if index == 1:
+        return 17
+    if index == 2:
+        return 18
+    if index == 3:
+        return 0
+    if index == 4:
+        return 8
+    if index == 5:
+        return 7
+    if index == 6:
+        return 9
+    if index == 7:
+        return 6
+    if index == 8:
+        return 10
+    if index == 9:
+        return 5
+    if index == 10:
+        return 11
+    if index == 11:
+        return 4
+    if index == 12:
+        return 12
+    if index == 13:
+        return 3
+    if index == 14:
+        return 13
+    if index == 15:
+        return 2
+    if index == 16:
+        return 14
+    if index == 17:
+        return 1
+    return 15
+
+public function deflateDynamic( I64 inputAddress, I64 inputLength, I64 outputAddress, I64 outputCapacity ) -> I64:
+
+    """
+    Compress data using DEFLATE with dynamic Huffman codes and LZ77
+    matching. Emits a single final block whose literal/length and
+    distance trees are transmitted ahead of the data.
+
+    Parameters:
+        inputAddress (I64):
+            Input data address.
+        inputLength (I64):
+            Input data length.
+        outputAddress (I64):
+            Output buffer address.
+        outputCapacity (I64):
+            Output buffer capacity.
+
+    Returns:
+        I64:
+            Compressed size, or -1 on failure.
+
+    Complexity:
+        Time: O(n) where n is inputLength
+        Space: O(n) for token and frequency buffers
+    """
+
+    ArrayList<I64> tokenKinds = new ArrayList<I64>()
+    ArrayList<I64> tokenValues = new ArrayList<I64>()
+    ArrayList<I64> tokenDistances = new ArrayList<I64>()
+    I64 hashTableAddress = alloc( DEFLATE_HASH_SIZE * 4 )
+    I64 clearIdx = 0
+    while clearIdx < DEFLATE_HASH_SIZE:
+        I64 clearSlot = hashTableAddress + clearIdx * 4
+        writeByteAt( clearSlot, 0, 255 )
+        writeByteAt( clearSlot, 1, 255 )
+        writeByteAt( clearSlot, 2, 255 )
+        writeByteAt( clearSlot, 3, 255 )
+        clearIdx = clearIdx + 1
+    I64 inputPosition = 0
+    while inputPosition < inputLength:
+        I64 matchLength = 0
+        I64 matchDist = 0
+        if inputPosition + DEFLATE_MIN_MATCH <= inputLength:
+            I64 hashByte0 = readByteAt( inputAddress, inputPosition )
+            I64 hashByte1 = readByteAt( inputAddress, inputPosition + 1 )
+            I64 hashByte2 = readByteAt( inputAddress, inputPosition + 2 )
+            I64 hashValue = ( ( hashByte0 << 10 ) ^ ( hashByte1 << 5 ) ^ hashByte2 ) & ( DEFLATE_HASH_SIZE - 1 )
+            I64 hashSlot = hashTableAddress + hashValue * 4
+            I64 candidate = readByteAt( hashSlot, 0 ) | ( readByteAt( hashSlot, 1 ) << 8 ) | ( readByteAt( hashSlot, 2 ) << 16 ) | ( readByteAt( hashSlot, 3 ) << 24 )
+            writeByteAt( hashSlot, 0, inputPosition & 255 )
+            writeByteAt( hashSlot, 1, ( inputPosition >> 8 ) & 255 )
+            writeByteAt( hashSlot, 2, ( inputPosition >> 16 ) & 255 )
+            writeByteAt( hashSlot, 3, ( inputPosition >> 24 ) & 255 )
+            if candidate != -1 and candidate < inputPosition and inputPosition - candidate < DEFLATE_WINDOW_SIZE:
+                I64 probeLength = 0
+                I64 probeLimit = inputLength - inputPosition
+                if probeLimit > DEFLATE_MAX_MATCH:
+                    probeLimit = DEFLATE_MAX_MATCH
+                while probeLength < probeLimit and readByteAt( inputAddress, candidate + probeLength ) == readByteAt( inputAddress, inputPosition + probeLength ):
+                    probeLength = probeLength + 1
+                if probeLength >= DEFLATE_MIN_MATCH:
+                    matchLength = probeLength
+                    matchDist = inputPosition - candidate
+        if matchLength >= DEFLATE_MIN_MATCH:
+            tokenKinds.add( 1 )
+            tokenValues.add( matchLength )
+            tokenDistances.add( matchDist )
+            inputPosition = inputPosition + matchLength
+        else:
+            tokenKinds.add( 0 )
+            tokenValues.add( readByteAt( inputAddress, inputPosition ) )
+            tokenDistances.add( 0 )
+            inputPosition = inputPosition + 1
+    dealloc( hashTableAddress )
+    ArrayList<I64> literalFrequencies = new ArrayList<I64>()
+    ArrayList<I64> distanceFrequencies = new ArrayList<I64>()
+    I64 index = 0
+    while index < DEFLATE_MAX_LIT_CODES:
+        literalFrequencies.add( 0 )
+        index = index + 1
+    index = 0
+    while index < DEFLATE_MAX_DIST_CODES:
+        distanceFrequencies.add( 0 )
+        index = index + 1
+    index = 0
+    while index < tokenKinds.length:
+        if tokenKinds.get( index ) == 0:
+            I64 literal = tokenValues.get( index )
+            literalFrequencies.set( literal, literalFrequencies.get( literal ) + 1 )
+        else:
+            I64 lengthSymbol = deflateLengthSymbol( tokenValues.get( index ) )
+            literalFrequencies.set( lengthSymbol, literalFrequencies.get( lengthSymbol ) + 1 )
+            I64 distanceSymbol = deflateDistanceSymbol( tokenDistances.get( index ) )
+            distanceFrequencies.set( distanceSymbol, distanceFrequencies.get( distanceSymbol ) + 1 )
+        index = index + 1
+    literalFrequencies.set( 256, literalFrequencies.get( 256 ) + 1 )
+    ArrayList<I64> literalLengths = new ArrayList<I64>()
+    ArrayList<I64> distanceLengths = new ArrayList<I64>()
+    index = 0
+    while index < DEFLATE_MAX_LIT_CODES:
+        literalLengths.add( 0 )
+        index = index + 1
+    index = 0
+    while index < DEFLATE_MAX_DIST_CODES:
+        distanceLengths.add( 0 )
+        index = index + 1
+    buildHuffmanLengths( literalFrequencies, DEFLATE_MAX_BITS, literalLengths )
+    buildHuffmanLengths( distanceFrequencies, DEFLATE_MAX_BITS, distanceLengths )
+    I64 litCount = DEFLATE_MAX_LIT_CODES
+    while litCount > 257 and literalLengths.get( litCount - 1 ) == 0:
+        litCount = litCount - 1
+    I64 distCount = DEFLATE_MAX_DIST_CODES
+    while distCount > 1 and distanceLengths.get( distCount - 1 ) == 0:
+        distCount = distCount - 1
+    ArrayList<I64> allLengths = new ArrayList<I64>()
+    index = 0
+    while index < litCount:
+        allLengths.add( literalLengths.get( index ) )
+        index = index + 1
+    index = 0
+    while index < distCount:
+        allLengths.add( distanceLengths.get( index ) )
+        index = index + 1
+    ArrayList<I64> rleSymbols = new ArrayList<I64>()
+    ArrayList<I64> rleExtras = new ArrayList<I64>()
+    runLengthEncodeLengths( allLengths, rleSymbols, rleExtras )
+    ArrayList<I64> codeLengthFrequencies = new ArrayList<I64>()
+    index = 0
+    while index < DEFLATE_CODE_LENGTH_ORDER_COUNT:
+        codeLengthFrequencies.add( 0 )
+        index = index + 1
+    index = 0
+    while index < rleSymbols.length:
+        I64 clSymbol = rleSymbols.get( index )
+        codeLengthFrequencies.set( clSymbol, codeLengthFrequencies.get( clSymbol ) + 1 )
+        index = index + 1
+    ArrayList<I64> codeLengthLengths = new ArrayList<I64>()
+    index = 0
+    while index < DEFLATE_CODE_LENGTH_ORDER_COUNT:
+        codeLengthLengths.add( 0 )
+        index = index + 1
+    buildHuffmanLengths( codeLengthFrequencies, 7, codeLengthLengths )
+    ArrayList<I64> codeLengthCodes = new ArrayList<I64>()
+    index = 0
+    while index < DEFLATE_CODE_LENGTH_ORDER_COUNT:
+        codeLengthCodes.add( 0 )
+        index = index + 1
+    assignCanonicalCodes( codeLengthLengths, 7, codeLengthCodes )
+    I64 hclen = 19
+    while hclen > 4 and codeLengthLengths.get( codeLengthOrderAt( hclen - 1 ) ) == 0:
+        hclen = hclen - 1
+    ArrayList<I64> literalCodes = new ArrayList<I64>()
+    ArrayList<I64> distanceCodes = new ArrayList<I64>()
+    index = 0
+    while index < DEFLATE_MAX_LIT_CODES:
+        literalCodes.add( 0 )
+        index = index + 1
+    index = 0
+    while index < DEFLATE_MAX_DIST_CODES:
+        distanceCodes.add( 0 )
+        index = index + 1
+    assignCanonicalCodes( literalLengths, DEFLATE_MAX_BITS, literalCodes )
+    assignCanonicalCodes( distanceLengths, DEFLATE_MAX_BITS, distanceCodes )
+    BitWriter writer = new BitWriter( outputAddress, outputCapacity )
+    writer.writeBits( 1, 1 )
+    writer.writeBits( 2, 2 )
+    writer.writeBits( litCount - 257, 5 )
+    writer.writeBits( distCount - 1, 5 )
+    writer.writeBits( hclen - 4, 4 )
+    index = 0
+    while index < hclen:
+        writer.writeBits( codeLengthLengths.get( codeLengthOrderAt( index ) ), 3 )
+        index = index + 1
+    index = 0
+    while index < rleSymbols.length:
+        I64 clSymbol = rleSymbols.get( index )
+        writeDeflateCode( writer, codeLengthCodes.get( clSymbol ), codeLengthLengths.get( clSymbol ) )
+        I64 extraValue = rleExtras.get( index )
+        if clSymbol == 16:
+            writer.writeBits( extraValue, 2 )
+        elif clSymbol == 17:
+            writer.writeBits( extraValue, 3 )
+        elif clSymbol == 18:
+            writer.writeBits( extraValue, 7 )
+        index = index + 1
+    index = 0
+    while index < tokenKinds.length:
+        if tokenKinds.get( index ) == 0:
+            I64 literal = tokenValues.get( index )
+            writeDeflateCode( writer, literalCodes.get( literal ), literalLengths.get( literal ) )
+        else:
+            I64 matchLength = tokenValues.get( index )
+            I64 lengthSymbol = deflateLengthSymbol( matchLength )
+            writeDeflateCode( writer, literalCodes.get( lengthSymbol ), literalLengths.get( lengthSymbol ) )
+            I64 lengthExtraBits = getLengthExtraBits( lengthSymbol )
+            if lengthExtraBits > 0:
+                writer.writeBits( matchLength - getLengthBase( lengthSymbol ), lengthExtraBits )
+            I64 matchDistance = tokenDistances.get( index )
+            I64 distanceSymbol = deflateDistanceSymbol( matchDistance )
+            writeDeflateCode( writer, distanceCodes.get( distanceSymbol ), distanceLengths.get( distanceSymbol ) )
+            I64 distanceExtraBits = getDistExtraBits( distanceSymbol )
+            if distanceExtraBits > 0:
+                writer.writeBits( matchDistance - getDistBase( distanceSymbol ), distanceExtraBits )
+        index = index + 1
+    writeDeflateCode( writer, literalCodes.get( 256 ), literalLengths.get( 256 ) )
+    writer.flush()
+    return writer.bytePosition
+
 public function gzipCompress( I64 inputAddress, I64 inputLength, I64 outputAddress, I64 outputCapacity ) -> I64:
 
     """
@@ -997,7 +1621,7 @@ public function gzipCompress( I64 inputAddress, I64 inputLength, I64 outputAddre
     """
 
     if outputCapacity < GZIP_HEADER_SIZE + GZIP_TRAILER_SIZE + 8:
-        return -1
+        raise new GzipError( "gzip output buffer is too small", -1, None )
 
     writeByteAt( outputAddress, 0, GZIP_MAGIC_1 )
     writeByteAt( outputAddress, 1, GZIP_MAGIC_2 )
@@ -1011,9 +1635,9 @@ public function gzipCompress( I64 inputAddress, I64 inputLength, I64 outputAddre
     writeByteAt( outputAddress, 9, 3 )
 
     I64 deflateCapacity = outputCapacity - GZIP_HEADER_SIZE - GZIP_TRAILER_SIZE
-    I64 deflatedSize = deflateFixed( inputAddress, inputLength, outputAddress + GZIP_HEADER_SIZE, deflateCapacity )
+    I64 deflatedSize = deflateDynamic( inputAddress, inputLength, outputAddress + GZIP_HEADER_SIZE, deflateCapacity )
     if deflatedSize < 0:
-        return -1
+        raise new GzipError( "DEFLATE compression failed", -1, None )
 
     I64 trailerOffset = GZIP_HEADER_SIZE + deflatedSize
     I64 crcValue = crc32( inputAddress, inputLength )
@@ -1056,16 +1680,16 @@ public function gzipDecompress( I64 inputAddress, I64 inputLength, I64 outputAdd
     """
 
     if inputLength < GZIP_HEADER_SIZE + GZIP_TRAILER_SIZE:
-        return -1
+        raise new GzipError( "gzip input is too short", -1, None )
 
     I64 magic1 = readByteAt( inputAddress, 0 )
     I64 magic2 = readByteAt( inputAddress, 1 )
     if magic1 != GZIP_MAGIC_1 or magic2 != GZIP_MAGIC_2:
-        return -1
+        raise new GzipError( "invalid gzip magic number", -1, None )
 
     I64 method = readByteAt( inputAddress, 2 )
     if method != GZIP_METHOD_DEFLATE:
-        return -1
+        raise new GzipError( "unsupported gzip compression method", -1, None )
 
     I64 flags = readByteAt( inputAddress, 3 )
     I64 headerOffset = GZIP_HEADER_SIZE
@@ -1089,18 +1713,18 @@ public function gzipDecompress( I64 inputAddress, I64 inputLength, I64 outputAdd
 
     I64 deflateLength = inputLength - headerOffset - GZIP_TRAILER_SIZE
     if deflateLength <= 0:
-        return -1
+        raise new GzipError( "empty DEFLATE payload", -1, None )
 
     I64 decompressedSize = inflate( inputAddress + headerOffset, deflateLength, outputAddress, outputCapacity )
     if decompressedSize < 0:
-        return -1
+        raise new GzipError( "DEFLATE decompression failed", -1, None )
 
     I64 trailerOffset = headerOffset + deflateLength
     I64 expectedCrc = readByteAt( inputAddress, trailerOffset ) | ( readByteAt( inputAddress, trailerOffset + 1 ) << 8 ) | ( readByteAt( inputAddress, trailerOffset + 2 ) << 16 ) | ( readByteAt( inputAddress, trailerOffset + 3 ) << 24 )
 
     I64 actualCrc = crc32( outputAddress, decompressedSize )
     if ( actualCrc & 4294967295 ) != ( expectedCrc & 4294967295 ):
-        return -1
+        raise new GzipError( "gzip CRC-32 mismatch", -1, None )
 
     return decompressedSize
 
@@ -1108,6 +1732,7 @@ export {
     BitReader,
     BitWriter,
     HuffmanTable,
+    deflateDynamic,
     deflateFixed,
     gzipCompress,
     gzipDecompress,
