@@ -1,0 +1,139 @@
+package uranite.testing.test-compression-endian
+
+from uranite.compression.endian import load32Le
+from uranite.io.file import File, openFile
+from uranite.io.stat import statPath
+from uranite.io.syscall import sysRead
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import writeByteAt
+from uranite.os.subprocess.subprocess import SubprocessResult, run
+from uranite.testing import Test, assertEqI64, assertTrue
+
+private function fetchToFile( String url, String path ) -> Void:
+
+    """
+    Download a URL to a local file using curl.
+
+    Parameters:
+        url (String):
+            URL to download.
+        path (String):
+            Destination file path.
+
+    Raises:
+        AssertionError: When curl exits with a non-zero status.
+
+    Complexity:
+        Time: O(n) network transfer
+        Space: O(1)
+    """
+
+    SubprocessResult result = run( "/usr/bin/curl", "-sS -o " + path + " " + url )
+    assertEqI64( 0, result.exitCode, "curl downloads " + url )
+
+private function readFileToBuffer( String path ) -> I64:
+
+    """
+    Read a file into a newly allocated packed byte buffer.
+
+    The caller owns the returned buffer and must deallocate it.
+
+    Parameters:
+        path (String):
+            File path to read.
+
+    Returns:
+        I64:
+            Address of allocated buffer. The buffer is sized to file size + 1.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    I64 size = statPath( path ).getSize()
+    I64 buffer = alloc( size + 1 )
+    File file = openFile( path )
+    I64 fd = file.getFd()
+    I64 total = 0
+    while total < size:
+        I64 readCount = sysRead( fd, buffer + total, size - total )
+        if readCount <= 0:
+            total = size
+        else:
+            total = total + readCount
+    file.close()
+    return buffer
+
+public function testLoad32LeBasic() -> Void:
+
+    """
+    Verify load32Le reads four bytes in little-endian order.
+
+    Raises:
+        AssertionError: When the decoded value does not match.
+    """
+
+    I64 buffer = alloc( 8 )
+    writeByteAt( buffer, 0, 0x78 )
+    writeByteAt( buffer, 1, 0x56 )
+    writeByteAt( buffer, 2, 0x34 )
+    writeByteAt( buffer, 3, 0x12 )
+    I64 value = load32Le( buffer, 0 )
+    assertEqI64( 0x12345678, value, "load32Le decodes little-endian bytes" )
+    dealloc( buffer )
+
+public function testLoad32LeOffset() -> Void:
+
+    """
+    Verify load32Le respects the byte offset.
+
+    Raises:
+        AssertionError: When the decoded value does not match.
+    """
+
+    I64 buffer = alloc( 8 )
+    writeByteAt( buffer, 0, 0xAA )
+    writeByteAt( buffer, 1, 0x01 )
+    writeByteAt( buffer, 2, 0x00 )
+    writeByteAt( buffer, 3, 0x00 )
+    writeByteAt( buffer, 4, 0x00 )
+    I64 value = load32Le( buffer, 1 )
+    assertEqI64( 1, value, "load32Le reads from offset" )
+    dealloc( buffer )
+
+public function testLoad32LeRealHttpbinGzipHeader() -> Void:
+
+    """
+    Verify load32Le can read fields from a real gzip file downloaded from httpbin.
+
+    The gzip magic bytes are 0x1f 0x8b followed by compression method 0x08 and flags.
+    Reading the first 4 bytes little-endian gives a stable signature.
+
+    Raises:
+        AssertionError: When the downloaded data cannot be read or decoded.
+    """
+
+    String path = "/tmp/opencode/httpbin-endian-gzip.bin"
+    fetchToFile( "https://httpbin.io/gzip", path )
+    I64 buffer = readFileToBuffer( path )
+    I64 firstWord = load32Le( buffer, 0 )
+    I64 expected = 0x1f | ( 0x8b << 8 ) | ( 0x08 << 16 ) | ( 0x00 << 24 )
+    assertEqI64( expected, firstWord, "real gzip header bytes decode as expected" )
+    dealloc( buffer )
+
+public function main() -> I32:
+
+    """
+    Execute endian compression tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CompressionEndian" )
+    suite.run( "load32Le basic", testLoad32LeBasic )
+    suite.run( "load32Le offset", testLoad32LeOffset )
+    suite.run( "load32Le real httpbin gzip header", testLoad32LeRealHttpbinGzipHeader )
+    return suite.exitCode()
