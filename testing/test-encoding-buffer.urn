@@ -1,45 +1,232 @@
-package testing
+package uranite.testing.test-encoding-buffer
 
-from uranite.encoding.buffer import BinaryBuffer
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.encoding.buffer import BUFFER_DEFAULT_CAPACITY, BinaryBuffer, BufferOverflowError
+from uranite.io.syscall import stringLen
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import ptrToString, readByteAt, stringToPtr, writeByteAt
+from uranite.testing import Test, assertEqI64, assertEqStr, assertTrue
+
+public function testBufferInitialState() -> Void:
+
+    """
+    Verify BinaryBuffer construction initializes all cursors and capacity.
+
+    Raises:
+        AssertionError: When initial state does not match the requested capacity.
+
+    Complexity:
+        Time: O(1) for two constructions
+        Space: O(n) for the backing allocations
+    """
+
+    BinaryBuffer defaultBuffer = new BinaryBuffer( 0 )
+    assertEqI64( BUFFER_DEFAULT_CAPACITY, defaultBuffer.capacity(), "zero capacity selects the default" )
+    assertEqI64( 0, defaultBuffer.position(), "write position starts at zero" )
+    assertEqI64( 0, defaultBuffer.readPos(), "read position starts at zero" )
+    assertEqI64( BUFFER_DEFAULT_CAPACITY, defaultBuffer.limit(), "limit starts at capacity" )
+    assertEqI64( BUFFER_DEFAULT_CAPACITY, defaultBuffer.remaining(), "all bytes are initially readable" )
+    defaultBuffer.destroy()
+
+    BinaryBuffer sizedBuffer = new BinaryBuffer( 8 )
+    assertEqI64( 8, sizedBuffer.capacity(), "explicit capacity is preserved" )
+    assertEqI64( 8, sizedBuffer.limit(), "explicit capacity becomes the initial limit" )
+    sizedBuffer.destroy()
+
+public function testBufferWriteReadSequence() -> Void:
+
+    """
+    Verify mixed writes and sequential reads preserve values and cursor state.
+
+    Raises:
+        AssertionError: When a value, byte count, or cursor position is wrong.
+
+    Complexity:
+        Time: O(n) where n is the number of appended bytes
+        Space: O(n) for the buffer and byte scratch space
+    """
+
+    BinaryBuffer buffer = new BinaryBuffer( 64 )
+    buffer.putI8( 0 - 5 )
+    buffer.putI16( 258 )
+    buffer.putI32( 16909060 )
+    buffer.putI64( 72623859790382856 )
+
+    String payload = "abc"
+    buffer.putBytes( stringToPtr( payload ), stringLen( payload ) )
+    buffer.putVarI32( 300 )
+    buffer.putVarI64( 0 - 300 )
+    buffer.putUnsignedVarI32( 300 )
+
+    assertEqI64( 24, buffer.position(), "all appended fields advance the write cursor" )
+    buffer.flipForReading()
+    assertEqI64( 24, buffer.limit(), "flip sets the limit to written bytes" )
+    assertEqI64( 0, buffer.readPos(), "flip rewinds the read cursor" )
+    assertEqI64( 24, buffer.remaining(), "flip exposes all written bytes" )
+
+    assertEqI64( 0 - 5, buffer.getI8(), "signed byte round trips" )
+    assertEqI64( 258, buffer.getI16(), "16-bit field round trips" )
+    assertEqI64( 16909060, buffer.getI32(), "32-bit field round trips" )
+    assertEqI64( 72623859790382856, buffer.getI64(), "64-bit field round trips" )
+
+    I64 payloadOutput = alloc( 4 )
+    buffer.getBytes( payloadOutput, 3 )
+    writeByteAt( payloadOutput, 3, 0 )
+    assertEqStr( payload, ptrToString( payloadOutput ), "raw byte field round trips" )
+    dealloc( payloadOutput )
+
+    assertEqI64( 300, buffer.getVarI32(), "signed VarI32 round trips" )
+    assertEqI64( 0 - 300, buffer.getVarI64(), "signed VarI64 round trips" )
+    assertEqI64( 300, buffer.getUnsignedVarI32(), "unsigned VarI32 round trips" )
+    assertEqI64( 0, buffer.remaining(), "all bytes were consumed" )
+    assertEqI64( 24, buffer.readPos(), "read cursor ends at the limit" )
+
+    buffer.destroy()
+
+public function testBufferBackpatchingAndPositions() -> Void:
+
+    """
+    Verify absolute backpatching does not move the write cursor.
+
+    Raises:
+        AssertionError: When patching or cursor mutations produce wrong state.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    BinaryBuffer buffer = new BinaryBuffer( 16 )
+    buffer.putI32( 0 )
+    buffer.putI16( 0 )
+    assertEqI64( 6, buffer.position(), "placeholder fields advance six bytes" )
+
+    buffer.putI32At( 0, 16909060 )
+    buffer.putI16At( 4, 258 )
+    assertEqI64( 6, buffer.position(), "absolute writes leave the cursor unchanged" )
+
+    buffer.flip()
+    assertEqI64( 16909060, buffer.getI32(), "patched 32-bit field is readable" )
+    assertEqI64( 258, buffer.getI16(), "patched 16-bit field is readable" )
+
+    buffer.reset()
+    assertEqI64( 0, buffer.position(), "reset rewinds the write cursor" )
+    assertEqI64( 0, buffer.readPos(), "reset rewinds the read cursor" )
+    assertEqI64( 16, buffer.limit(), "reset restores the full limit" )
+
+    buffer.setWritePosition( 2 )
+    buffer.setReadPosition( 1 )
+    buffer.setLimit( 5 )
+    buffer.advanceWritePosition( 3 )
+    assertEqI64( 5, buffer.position(), "advanceWritePosition adds to the write cursor" )
+    assertEqI64( 1, buffer.readPos(), "setReadPosition is preserved" )
+    assertEqI64( 5, buffer.limit(), "setLimit is preserved" )
+
+    buffer.flipForReading()
+    assertEqI64( 5, buffer.limit(), "flipForReading uses the current write position" )
+    assertEqI64( 0, buffer.readPos(), "flipForReading rewinds the read cursor" )
+    assertEqI64( 5, buffer.remaining(), "flipForReading exposes written bytes" )
+
+    buffer.destroy()
+
+public function testBufferGrowth() -> Void:
+
+    """
+    Verify BinaryBuffer doubles capacity and preserves data when it grows.
+
+    Raises:
+        AssertionError: When capacity or retained bytes are wrong after growth.
+
+    Complexity:
+        Time: O(n) where n is the payload length
+        Space: O(n) for the grown backing allocation
+    """
+
+    BinaryBuffer buffer = new BinaryBuffer( 2 )
+    I64 payload = alloc( 16 )
+    I64 payloadIndex = 0
+    while payloadIndex < 16:
+        writeByteAt( payload, payloadIndex, payloadIndex )
+        payloadIndex = payloadIndex + 1
+
+    buffer.putBytes( payload, 16 )
+    assertEqI64( 16, buffer.capacity(), "capacity doubles until the payload fits" )
+    assertEqI64( 16, buffer.position(), "write cursor tracks the full payload" )
+
+    buffer.flip()
+
+    I64 output = alloc( 16 )
+    buffer.getBytes( output, 16 )
+    I64 outputIndex = 0
+    while outputIndex < 16:
+        assertEqI64( outputIndex, readByteAt( output, outputIndex ), "growth preserves every byte" )
+        outputIndex = outputIndex + 1
+
+    dealloc( output )
+    dealloc( payload )
+    buffer.destroy()
+
+public function testBufferOverflow() -> Void:
+
+    """
+    Verify reads beyond the limit raise BufferOverflowError.
+
+    Raises:
+        AssertionError: When an overflow is accepted or reports a wrong message.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    BinaryBuffer buffer = new BinaryBuffer( 8 )
+    buffer.putByte( 7 )
+    buffer.flip()
+
+    Boolean caught = False
+    try:
+        buffer.getI32()
+    except BufferOverflowError as overflowError:
+        caught = True
+        assertEqStr( "read past buffer limit", overflowError.getMessage(), "overflow error keeps its message" )
+    assertTrue( caught, "reading four bytes from a one-byte buffer raises BufferOverflowError" )
+
+    buffer.destroy()
+
+public function testBufferSignedVarI32ZigZag() -> Void:
+
+    """
+    Verify BinaryBuffer uses standard zig-zag encoding for signed VarI32.
+
+    Raises:
+        AssertionError: When a negative VarI32 cannot round trip in one byte.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    BinaryBuffer buffer = new BinaryBuffer( 16 )
+    buffer.putVarI32( 0 - 1 )
+    buffer.flip()
+    assertEqI64( 1, buffer.remaining(), "minus one uses one zig-zag byte" )
+    assertEqI64( 0 - 1, buffer.getVarI32(), "minus one round trips through the buffer" )
+    buffer.destroy()
 
 public function main() -> I32:
-    putsln( "Encoding BinaryBuffer Tests" )
-    BinaryBuffer buffer = new BinaryBuffer( 256 )
-    assertEqualI64( 0, buffer.position(), "initial position 0" )
-    assertEqualI64( 256, buffer.capacity(), "capacity 256" )
-    assertEqualI64( 256, buffer.remaining(), "initial remaining 256" )
-    putsln( "initial state OK" )
-    buffer.putI8( 0x42 )
-    assertEqualI64( 1, buffer.position(), "after putI8 position 1" )
-    assertEqualI64( 256, buffer.remaining(), "after putI8 remaining (read-side, readPos=0)" )
-    putsln( "putI8 OK" )
-    buffer.putI16( 0x1234 )
-    assertEqualI64( 3, buffer.position(), "after putI16 position 3" )
-    putsln( "putI16 OK" )
-    buffer.putI32( 0x0EADBEEF )
-    assertEqualI64( 7, buffer.position(), "after putI32 position 7" )
-    putsln( "putI32 OK" )
-    buffer.putI64( 0x0102030405060708 )
-    assertEqualI64( 15, buffer.position(), "after putI64 position 15" )
-    putsln( "putI64 OK" )
-    buffer.flip()
-    assertEqualI64( 0, buffer.readPos(), "after flip readPos 0" )
-    putsln( "flip OK" )
-    I64 readByte = buffer.getI8()
-    assertEqualI64( 0x42, readByte, "getI8 0x42" )
-    assertEqualI64( 1, buffer.readPos(), "after getI8 readPos 1" )
-    I64 readShort = buffer.getI16()
-    assertEqualI64( 0x1234, readShort, "getI16 0x1234" )
-    I64 readInt = buffer.getI32()
-    assertEqualI64( 0x0EADBEEF, readInt, "getI32 0x0EADBEEF" )
-    I64 readLong = buffer.getI64()
-    assertEqualI64( 0x0102030405060708, readLong, "getI64" )
-    putsln( "read back OK" )
-    buffer.reset()
-    assertEqualI64( 0, buffer.position(), "after reset position 0" )
-    putsln( "reset OK" )
-    buffer.destroy()
-    putsln( "All Encoding BinaryBuffer Tests Passed" )
-    return 0
+
+    """
+    Execute the binary buffer test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "EncodingBuffer" )
+    suite.run( "initial state", testBufferInitialState )
+    suite.run( "write and read sequence", testBufferWriteReadSequence )
+    suite.run( "backpatching and positions", testBufferBackpatchingAndPositions )
+    suite.run( "growth", testBufferGrowth )
+    suite.run( "overflow", testBufferOverflow )
+    suite.run( "signed VarI32 zig-zag", testBufferSignedVarI32ZigZag )
+    return suite.exitCode()
