@@ -1,0 +1,72 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/process/__mod__.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# OS process package uranite.os.process
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.process
+
+from uranite.os.process.errors import {
+	ProcessCancellationError,
+	ProcessCommunicationError,
+	ProcessCrashedError,
+	ProcessCreationError,
+	ProcessError,
+	ProcessPoolError,
+	ProcessTimeoutError
+}
+from uranite.os.process.process import {
+	DEFAULT_PROCESS_PRIORITY,
+	DEFAULT_PROCESS_STACK_PAGES,
+	PAGE_SIZE,
+	PROCESS_STATE_CRASHED,
+	PROCESS_STATE_DETACHED,
+	PROCESS_STATE_FINISHED,
+	PROCESS_STATE_NEW,
+	PROCESS_STATE_RUNNING,
+	Process,
+	ProcessRuntime,
+	SHARED_MEM_FLAGS_RW
+}
+from uranite.os.process.info import getpid, getuid, getUsername
+from uranite.os.process.process-handle import ProcessHandle
+
+export {
+	DEFAULT_PROCESS_PRIORITY,
+	DEFAULT_PROCESS_STACK_PAGES,
+	PAGE_SIZE,
+	PROCESS_STATE_CRASHED,
+	PROCESS_STATE_DETACHED,
+	PROCESS_STATE_FINISHED,
+	PROCESS_STATE_NEW,
+	PROCESS_STATE_RUNNING,
+	Process,
+	ProcessCancellationError,
+	ProcessCommunicationError,
+	ProcessCrashedError,
+	ProcessCreationError,
+	ProcessError,
+	ProcessHandle,
+	ProcessPoolError,
+	ProcessRuntime,
+	ProcessTimeoutError,
+	SHARED_MEM_FLAGS_RW,
+	getUsername,
+	getpid,
+	getuid
+}
