@@ -1,0 +1,652 @@
+package uranite.testing.test-collection-array-list
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.pair import Pair
+from uranite.collection.sequence import Sequence
+from uranite.iterators.iterator import Iterator
+from uranite.language.string import String
+from uranite.testing import {
+    Test,
+    assertEqI64,
+    assertEqStr,
+    assertFail,
+    assertFalse,
+    assertTrue
+}
+
+private final class I64Sum:
+
+    """
+    Collects integer sums via a bound method reference.
+    """
+
+    public I64 total
+    """ Accumulated total. """
+
+    public function I64Sum( self ) -> Void:
+
+        """
+        Create an empty accumulator.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = 0
+
+    public function add( self, I64 value ) -> Void:
+
+        """
+        Add a value to the total.
+
+        Parameters:
+            value (I64):
+                Value to accumulate.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.total = self.total + value
+
+private function isEven( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is even.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value is divisible by 2.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return ( value % 2 ) == 0
+
+private function isGreaterThanTwo( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is greater than two.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value > 2.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value > 2
+
+private function isGreaterThanTen( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is greater than ten.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value > 10.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value > 10
+
+private function isNegative( I64 value ) -> Boolean:
+
+    """
+    Check whether a value is negative.
+
+    Parameters:
+        value (I64):
+            Value to test.
+
+    Returns:
+        Boolean:
+            True when value < 0.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value < 0
+
+private function doubleValue( I64 value ) -> I64:
+
+    """
+    Double an integer value.
+
+    Parameters:
+        value (I64):
+            Input value.
+
+    Returns:
+        I64:
+            Doubled value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return value * 2
+
+private function compareI64( I64 left, I64 right ) -> Int:
+
+    """
+    Compare two integers.
+
+    Parameters:
+        left (I64):
+            Left value.
+        right (I64):
+            Right value.
+
+    Returns:
+        Int:
+            Negative, zero, or positive comparison result.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if left < right:
+        return -1
+    if left > right:
+        return 1
+    return 0
+
+private function sumValues( I64 left, I64 right ) -> I64:
+
+    """
+    Add two values for reduce.
+
+    Parameters:
+        left (I64):
+            Accumulated value.
+        right (I64):
+            Current value.
+
+    Returns:
+        I64:
+            Sum.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return left + right
+
+private function duplicateAsList( I64 value ) -> ArrayList<I64>:
+
+    """
+    Create a two-element list containing value and value+10.
+
+    Parameters:
+        value (I64):
+            Base value.
+
+    Returns:
+        ArrayList<I64>:
+            Two-element list.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    ArrayList<I64> result = new ArrayList<I64>()
+    result.add( value )
+    result.add( value + 10 )
+    return result
+
+private function makeList() -> ArrayList<I64>:
+
+    """
+    Build a list containing [10, 20, 30, 20].
+
+    Returns:
+        ArrayList<I64>:
+            Populated list.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    ArrayList<I64> values = new ArrayList<I64>()
+    values.add( 10 )
+    values.add( 20 )
+    values.add( 30 )
+    values.add( 20 )
+    return values
+
+public function testArrayListConstructorsAndBasicOps() -> Void:
+
+    """
+    Verify constructors, add/append/get/set/size/empty/basic properties.
+
+    Raises:
+        AssertionError: When basic list behavior does not match.
+    """
+
+    ArrayList<I64> values = new ArrayList<I64>()
+    assertTrue( values.empty, "new list is empty" )
+    assertTrue( values.isEmpty, "new list isEmpty" )
+    assertFalse( values.isNotEmpty, "new list is not not-empty" )
+    values.add( 10 )
+    values.add( 20 )
+    values.append( 30 )
+    assertEqI64( 3, values.length, "length after adds" )
+    assertEqI64( 3, values.size, "size after adds" )
+    assertEqI64( 10, values.get( 0 ), "get first" )
+    assertEqI64( 20, values.get( 1 ), "get second" )
+    assertEqI64( 30, values.get( 2 ), "get third" )
+    values.set( 1, 25 )
+    assertEqI64( 25, values.get( 1 ), "set replaces element" )
+    assertFalse( values.empty, "non-empty list is not empty" )
+    assertTrue( values.isNotEmpty, "non-empty list isNotEmpty" )
+
+    ArrayList<I64> withCapacity = new ArrayList<I64>( 16 )
+    withCapacity.add( 1 )
+    assertEqI64( 1, withCapacity.length, "capacity constructor list works" )
+
+    Sequence<I64> asSequence = values
+    ArrayList<I64> copiedFromSequence = new ArrayList<I64>( asSequence )
+    assertEqI64( 3, copiedFromSequence.length, "sequence constructor copies elements" )
+    assertEqI64( 10, copiedFromSequence.get( 0 ), "sequence constructor preserves first element" )
+
+    ArrayList<I64> withCapacityAndSequence = new ArrayList<I64>( 2, values )
+    assertEqI64( 3, withCapacityAndSequence.length, "capacity+sequence constructor copies elements" )
+    assertEqI64( 30, withCapacityAndSequence.get( 2 ), "capacity+sequence constructor preserves elements" )
+
+public function testArrayListInsertAndRemove() -> Void:
+
+    """
+    Verify insert, remove overloads, removeAt/removeFirst/removeLast/removeElement.
+
+    Raises:
+        AssertionError: When mutation behavior does not match.
+    """
+
+    ArrayList<I64> values = makeList()
+    values.insert( 1, 15 )
+    assertEqI64( 5, values.length, "insert increases length" )
+    assertEqI64( 10, values.get( 0 ), "insert keeps prefix" )
+    assertEqI64( 15, values.get( 1 ), "insert places element" )
+    assertEqI64( 20, values.get( 2 ), "insert shifts elements" )
+
+    I64 removedAt = values.removeAt( 1 )
+    assertEqI64( 15, removedAt, "removeAt returns removed value" )
+    assertEqI64( 4, values.length, "removeAt decreases length" )
+
+    Boolean removedValue = values.remove( 20 )
+    assertTrue( removedValue, "remove(value) returns true when found" )
+    assertEqI64( 3, values.length, "remove(value) removes one occurrence" )
+    assertEqI64( 30, values.get( 1 ), "remove(value) removed first matching element" )
+
+    values.add( 40 )
+    values.removeAt( 1 )
+    assertEqI64( 3, values.length, "removeAt(index) removes element by index" )
+    assertEqI64( 10, values.get( 0 ), "removeAt(index) keeps remaining order" )
+    assertEqI64( 20, values.get( 1 ), "removeAt(index) shifts remaining elements" )
+
+    I64 first = values.removeFirst()
+    assertEqI64( 10, first, "removeFirst returns first element" )
+    I64 last = values.removeLast()
+    assertEqI64( 40, last, "removeLast returns last element" )
+    assertEqI64( 1, values.length, "removeFirst/removeLast update length" )
+
+    assertTrue( values.removeElement( 20 ), "removeElement removes existing element" )
+    assertFalse( values.removeElement( 999 ), "removeElement returns false for missing element" )
+
+    values.add( 1 )
+    values.add( 2 )
+    values.clear()
+    assertEqI64( 0, values.length, "clear empties list" )
+    assertTrue( values.empty, "clear makes list empty" )
+
+public function testArrayListLookupAndBounds() -> Void:
+
+    """
+    Verify lookup, index, first/last and boundary checks.
+
+    Raises:
+        AssertionError: When lookup behavior does not match.
+    """
+
+    ArrayList<I64> values = makeList()
+    assertTrue( values.hasIndex( 0 ), "hasIndex accepts zero" )
+    assertTrue( values.hasIndex( 3 ), "hasIndex accepts last index" )
+    assertFalse( values.hasIndex( -1 ), "hasIndex rejects negative index" )
+    assertFalse( values.hasIndex( 4 ), "hasIndex rejects out-of-range index" )
+    assertTrue( values.contains( 30 ), "contains finds existing element" )
+    assertTrue( values.exists( 20 ), "exists finds existing element" )
+    assertFalse( values.contains( 999 ), "contains rejects missing element" )
+    assertEqI64( 1, values.indexOf( 20 ), "indexOf returns first match" )
+    assertEqI64( 3, values.lastIndexOf( 20 ), "lastIndexOf returns last match" )
+    assertEqI64( -1, values.indexOf( 999 ), "indexOf returns -1 for missing" )
+    assertEqI64( 10, values.first, "first returns first element" )
+    assertEqI64( 20, values.last, "last returns last element" )
+
+    ArrayList<I64> empty = new ArrayList<I64>()
+    Boolean getRaised = False
+    try:
+        I64 gotValue = empty.get( 0 )
+        assertEqI64( 0, gotValue, "get should not return on empty list" )
+    except Error as error:
+        getRaised = True
+    assertTrue( getRaised, "get raises on out-of-range index" )
+
+    Boolean removeFirstRaised = False
+    try:
+        I64 firstRemoved = empty.removeFirst()
+        assertEqI64( 0, firstRemoved, "removeFirst should not return on empty list" )
+    except Error as error:
+        removeFirstRaised = True
+    assertTrue( removeFirstRaised, "removeFirst raises on empty list" )
+
+    Boolean removeLastRaised = False
+    try:
+        I64 lastRemoved = empty.removeLast()
+        assertEqI64( 0, lastRemoved, "removeLast should not return on empty list" )
+    except Error as error:
+        removeLastRaised = True
+    assertTrue( removeLastRaised, "removeLast raises on empty list" )
+
+public function testArrayListCopySliceAndOrder() -> Void:
+
+    """
+    Verify copy, slice/subSequence, reverse/reversed, sort/sorted, swap/fill/resize.
+
+    Raises:
+        AssertionError: When derived or in-place order operations do not match.
+    """
+
+    ArrayList<I64> values = makeList()
+    ArrayList<I64> copied = values.copy as ArrayList<I64>
+    assertEqI64( 4, copied.length, "copy preserves length" )
+    copied.set( 0, 99 )
+    assertEqI64( 10, values.get( 0 ), "copy is independent" )
+
+    ArrayList<I64> sliced = values.slice( 1, 3 )
+    assertEqI64( 2, sliced.length, "slice length" )
+    assertEqI64( 20, sliced.get( 0 ), "slice first element" )
+    assertEqI64( 30, sliced.get( 1 ), "slice second element" )
+
+    ArrayList<I64> sub = values.subSequence( 0, 2 )
+    assertEqI64( 2, sub.length, "subSequence length" )
+    assertEqI64( 10, sub.get( 0 ), "subSequence first element" )
+    assertEqI64( 20, sub.get( 1 ), "subSequence second element" )
+
+    ArrayList<I64> reversed = values.reversed
+    assertEqI64( 20, reversed.get( 0 ), "reversed first element" )
+    assertEqI64( 10, reversed.get( 3 ), "reversed last element" )
+
+    ArrayList<I64> mutable = makeList()
+    mutable.reverse()
+    assertEqI64( 20, mutable.get( 0 ), "reverse mutates in place" )
+    assertEqI64( 10, mutable.get( 3 ), "reverse mutates last element" )
+
+    ArrayList<I64> unsorted = new ArrayList<I64>()
+    unsorted.add( 3 )
+    unsorted.add( 1 )
+    unsorted.add( 2 )
+    ArrayList<I64> sortedCopy = unsorted.sorted( compareI64 )
+    assertEqI64( 1, sortedCopy.get( 0 ), "sorted returns sorted copy" )
+    assertEqI64( 2, sortedCopy.get( 1 ), "sorted copy middle" )
+    assertEqI64( 3, sortedCopy.get( 2 ), "sorted copy last" )
+    assertEqI64( 3, unsorted.get( 0 ), "sorted leaves original order (copy sorted by implementation)" )
+
+    ArrayList<I64> toSort = new ArrayList<I64>()
+    toSort.add( 3 )
+    toSort.add( 1 )
+    toSort.add( 2 )
+    toSort.sort()
+    assertEqI64( 1, toSort.get( 0 ), "sort sorts in place" )
+    assertEqI64( 3, toSort.get( 2 ), "sort sorts last element" )
+
+    toSort.swap( 0, 2 )
+    assertEqI64( 3, toSort.get( 0 ), "swap exchanges first" )
+    assertEqI64( 1, toSort.get( 2 ), "swap exchanges second" )
+
+    toSort.fill( 7 )
+    assertEqI64( 7, toSort.get( 0 ), "fill sets first" )
+    assertEqI64( 7, toSort.get( 2 ), "fill sets last" )
+
+    toSort.resize( 2 )
+    assertEqI64( 2, toSort.length, "resize changes logical size" )
+
+public function testArrayListFunctionalOps() -> Void:
+
+    """
+    Verify map/filter/flatMap/forEach/any/all/noneMatch/count/reduce/find/findIndex.
+
+    Raises:
+        AssertionError: When functional operations do not match.
+    """
+
+    ArrayList<I64> values = makeList()
+    ArrayList<I64> mapped = values.map( doubleValue )
+    assertEqI64( 20, mapped.get( 0 ), "map transforms first element" )
+    assertEqI64( 40, mapped.get( 3 ), "map transforms last element" )
+
+    ArrayList<I64> filtered = values.filter( isEven )
+    assertEqI64( 4, filtered.length, "all sample values are even" )
+
+    ArrayList<I64> small = new ArrayList<I64>()
+    small.add( 1 )
+    small.add( 2 )
+    ArrayList<I64> flatMapped = small.flatMap( duplicateAsList )
+    assertEqI64( 4, flatMapped.length, "flatMap flattens results" )
+    assertEqI64( 1, flatMapped.get( 0 ), "flatMap first element" )
+    assertEqI64( 11, flatMapped.get( 1 ), "flatMap second element" )
+    assertEqI64( 2, flatMapped.get( 2 ), "flatMap third element" )
+    assertEqI64( 12, flatMapped.get( 3 ), "flatMap fourth element" )
+
+    I64Sum collector = new I64Sum()
+    values.forEach( collector.add )
+    assertEqI64( 80, collector.total, "forEach visits all elements" )
+
+    assertTrue( values.any( isGreaterThanTwo ), "any finds matching element" )
+    assertFalse( values.any( isNegative ), "any returns false when no match" )
+    assertTrue( values.all( isGreaterThanTwo ), "all returns true when all match" )
+    assertTrue( values.all( isEven ), "all returns true for even values" )
+    assertTrue( values.noneMatch( isNegative ), "noneMatch returns true when none match" )
+    assertFalse( values.noneMatch( isEven ), "noneMatch returns false when some match" )
+    assertEqI64( 4, values.count( isEven ), "count returns matching count" )
+
+    I64 reduced = values.reduce( sumValues )
+    assertEqI64( 80, reduced, "reduce accumulates values" )
+
+    I64 foundIndex = values.findIndex( isGreaterThanTwo )
+    assertEqI64( 0, foundIndex, "findIndex returns first match index" )
+    assertEqI64( -1, values.findIndex( isNegative ), "findIndex returns -1 when missing" )
+
+    I64 found = values.find( isGreaterThanTwo ) as I64
+    assertEqI64( 10, found, "find returns first matching element" )
+    ?I64 missing = values.find( isNegative )
+    assertTrue( missing == None, "find returns None when missing" )
+
+public function testArrayListSelectionAndUtilities() -> Void:
+
+    """
+    Verify take/drop/takeWhile/dropWhile/distinct/chunked/partition/enumerate/zip/addAll.
+
+    Raises:
+        AssertionError: When selection or utility operations do not match.
+    """
+
+    ArrayList<I64> values = makeList()
+    ArrayList<I64> taken = values.take( 2 )
+    assertEqI64( 2, taken.length, "take returns requested count" )
+    assertEqI64( 10, taken.get( 0 ), "take first element" )
+    assertEqI64( 20, taken.get( 1 ), "take second element" )
+
+    ArrayList<I64> dropped = values.drop( 2 )
+    assertEqI64( 2, dropped.length, "drop returns remaining elements" )
+    assertEqI64( 30, dropped.get( 0 ), "drop first remaining element" )
+    assertEqI64( 20, dropped.get( 1 ), "drop second remaining element" )
+
+    ArrayList<I64> takeWhile = values.takeWhile( isGreaterThanTwo )
+    assertEqI64( 4, takeWhile.length, "takeWhile keeps matching prefix" )
+
+    ArrayList<I64> dropWhile = values.dropWhile( isGreaterThanTwo )
+    assertEqI64( 0, dropWhile.length, "dropWhile drops while predicate matches" )
+
+    ArrayList<I64> distinct = values.distinct()
+    assertEqI64( 3, distinct.length, "distinct removes duplicates" )
+    assertEqI64( 10, distinct.get( 0 ), "distinct keeps first" )
+    assertEqI64( 20, distinct.get( 1 ), "distinct keeps second" )
+    assertEqI64( 30, distinct.get( 2 ), "distinct keeps third" )
+
+    ArrayList<ArrayList<I64>> chunks = values.chunked( 2 )
+    assertEqI64( 2, chunks.length, "chunked creates expected chunk count" )
+    assertEqI64( 2, chunks.get( 0 ).length, "first chunk size" )
+    assertEqI64( 2, chunks.get( 1 ).length, "second chunk size" )
+    assertEqI64( 30, chunks.get( 1 ).get( 0 ), "chunk content" )
+
+    Pair<ArrayList<I64>, ArrayList<I64>> partitioned = values.partition( isGreaterThanTwo )
+    assertEqI64( 4, partitioned.key.length, "partition matching side" )
+    assertEqI64( 0, partitioned.value.length, "partition non-matching side" )
+
+    ArrayList<Pair<Int, I64>> enumerated = values.enumerate()
+    assertEqI64( 4, enumerated.length, "enumerate preserves length" )
+    assertEqI64( 0, enumerated.get( 0 ).key, "enumerate first index" )
+    assertEqI64( 10, enumerated.get( 0 ).value, "enumerate first value" )
+    assertEqI64( 3, enumerated.get( 3 ).key, "enumerate last index" )
+
+    ArrayList<I64> left = new ArrayList<I64>()
+    left.add( 1 )
+    left.add( 2 )
+    ArrayList<I64> right = new ArrayList<I64>()
+    right.add( 9 )
+    right.add( 8 )
+    right.add( 7 )
+    ArrayList<I64> zipped = left.zip( right )
+    assertEqI64( 4, zipped.length, "zip interleaves up to shorter length" )
+    assertEqI64( 1, zipped.get( 0 ), "zip first" )
+    assertEqI64( 9, zipped.get( 1 ), "zip second" )
+    assertEqI64( 2, zipped.get( 2 ), "zip third" )
+    assertEqI64( 8, zipped.get( 3 ), "zip fourth" )
+
+    ArrayList<I64> target = new ArrayList<I64>()
+    target.add( 1 )
+    target.addAll( left )
+    assertEqI64( 3, target.length, "addAll appends elements" )
+    assertEqI64( 2, target.get( 2 ), "addAll preserves appended order" )
+
+public function testArrayListErrorsAndMisc() -> Void:
+
+    """
+    Verify error cases and miscellaneous utilities.
+
+    Raises:
+        AssertionError: When error/utility behavior does not match.
+    """
+
+    ArrayList<I64> values = new ArrayList<I64>()
+    values.add( 1 )
+    assertEqStr( "[1]", values.toString(), "toString formats single-element list" )
+
+    Boolean badTake = False
+    try:
+        ArrayList<I64> taken = values.take( -1 )
+        assertEqI64( 0, taken.length, "take should not return for negative amount" )
+    except Error as error:
+        badTake = True
+    assertTrue( badTake, "take raises for negative amount" )
+
+    Boolean badDrop = False
+    try:
+        ArrayList<I64> dropped = values.drop( -1 )
+        assertEqI64( 0, dropped.length, "drop should not return for negative amount" )
+    except Error as error:
+        badDrop = True
+    assertTrue( badDrop, "drop raises for negative amount" )
+
+    Boolean badChunk = False
+    try:
+        ArrayList<ArrayList<I64>> chunks = values.chunked( 0 )
+        assertEqI64( 0, chunks.length, "chunked should not return for invalid size" )
+    except Error as error:
+        badChunk = True
+    assertTrue( badChunk, "chunked raises for invalid size" )
+
+    ArrayList<I64> empty = new ArrayList<I64>()
+    Boolean reduceRaised = False
+    try:
+        I64 reduced = empty.reduce( sumValues )
+        assertEqI64( 0, reduced, "reduce should not return for empty list" )
+    except Error as error:
+        reduceRaised = True
+    assertTrue( reduceRaised, "reduce raises on empty list" )
+
+    ArrayList<I64> one = new ArrayList<I64>()
+    one.add( 1 )
+    ArrayList<I64> two = new ArrayList<I64>()
+    two.add( 1 )
+    ArrayList<I64> three = new ArrayList<I64>()
+    three.add( 2 )
+    assertTrue( one.equals( two ), "equals returns true for same elements" )
+    assertFalse( one.equals( three ), "equals returns false for different elements" )
+
+    ?I64 firstNone = empty.firstOrNone()
+    ?I64 lastNone = empty.lastOrNone()
+    assertTrue( firstNone == None, "firstOrNone returns None for empty list" )
+    assertTrue( lastNone == None, "lastOrNone returns None for empty list" )
+    ?I64 firstSome = one.firstOrNone()
+    ?I64 lastSome = one.lastOrNone()
+    assertEqI64( 1, firstSome as I64, "firstOrNone returns first element" )
+    assertEqI64( 1, lastSome as I64, "lastOrNone returns last element" )
+
+    Iterator<I64> iterator = one.iterator
+    assertTrue( iterator.has, "iterator has first element" )
+    assertEqI64( 1, iterator.next, "iterator returns first element" )
+    assertFalse( iterator.has, "iterator exhausted after one element" )
+
+    ArrayList<I64> owned = new ArrayList<I64>()
+    owned.add( 1 )
+    owned.destroy()
+
+public function main() -> I32:
+
+    """
+    Execute ArrayList collection tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "ArrayList" )
+    suite.run( "constructors and basic ops", testArrayListConstructorsAndBasicOps )
+    suite.run( "insert and remove", testArrayListInsertAndRemove )
+    suite.run( "lookup and bounds", testArrayListLookupAndBounds )
+    suite.run( "copy slice and order", testArrayListCopySliceAndOrder )
+    suite.run( "functional ops", testArrayListFunctionalOps )
+    suite.run( "selection and utilities", testArrayListSelectionAndUtilities )
+    suite.run( "errors and misc", testArrayListErrorsAndMisc )
+    return suite.exitCode()
