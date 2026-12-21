@@ -1,0 +1,167 @@
+package uranite.testing.test-encoding-pem
+
+from uranite.encoding.pem import PemBlock, pemDecode, pemDecodeString
+from uranite.io.syscall import stringLen
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import ptrToString, readByteAt, stringToPtr, writeByteAt
+from uranite.testing import Test, assertEqI64, assertEqStr, assertTrue
+
+private const String CERTIFICATE_PEM = "-----BEGIN CERTIFICATE-----\nAQIDBA==\n-----END CERTIFICATE-----\n"
+private const String PRIVATE_KEY_PEM = "-----BEGIN RSA PRIVATE KEY-----\nAAEC\nAw==\n-----END RSA PRIVATE KEY-----\n"
+private const String INVALID_PEM = "not a pem block"
+
+public function testPemDecodeStringCertificate() -> Void:
+
+    """
+    Verify pemDecodeString extracts the label and decoded DER bytes.
+
+    Raises:
+        AssertionError: When label, length, or decoded bytes are wrong.
+
+    Complexity:
+        Time: O(n) where n is the PEM text length
+        Space: O(n) for the label and DER buffers
+    """
+
+    PemBlock block = pemDecodeString( CERTIFICATE_PEM )
+    assertEqI64( 11, block.labelLength, "certificate label length" )
+    assertEqStr( "CERTIFICATE", ptrToString( block.labelAddress ), "certificate label text" )
+    assertEqI64( 4, block.derLength, "four DER bytes were decoded" )
+    assertEqI64( 1, readByteAt( block.derAddress, 0 ), "first DER byte" )
+    assertEqI64( 2, readByteAt( block.derAddress, 1 ), "second DER byte" )
+    assertEqI64( 3, readByteAt( block.derAddress, 2 ), "third DER byte" )
+    assertEqI64( 4, readByteAt( block.derAddress, 3 ), "fourth DER byte" )
+
+    block.destroy()
+    assertEqI64( 0, block.derAddress, "destroy clears the DER address" )
+    assertEqI64( 0, block.labelAddress, "destroy clears the label address" )
+
+public function testPemDecodeRawAddress() -> Void:
+
+    """
+    Verify address-based pemDecode returns the same block as the string wrapper.
+
+    Raises:
+        AssertionError: When raw decoding differs from the expected block.
+
+    Complexity:
+        Time: O(n) where n is the PEM text length
+        Space: O(n) for the label and DER buffers
+    """
+
+    I64 pemAddress = stringToPtr( CERTIFICATE_PEM )
+    I64 pemLength = stringLen( CERTIFICATE_PEM )
+    PemBlock block = pemDecode( pemAddress, pemLength )
+
+    assertEqI64( 4, block.derLength, "raw decode produces four DER bytes" )
+    assertEqStr( "CERTIFICATE", ptrToString( block.labelAddress ), "raw decode preserves the label" )
+    assertEqI64( 1, readByteAt( block.derAddress, 0 ), "raw decode preserves the first byte" )
+    assertEqI64( 4, readByteAt( block.derAddress, 3 ), "raw decode preserves the last byte" )
+
+    block.destroy()
+
+public function testPemWhitespaceAndSpacedLabel() -> Void:
+
+    """
+    Verify PEM parsing strips wrapped base64 and keeps labels with spaces.
+
+    Raises:
+        AssertionError: When wrapped content or a spaced label is mishandled.
+
+    Complexity:
+        Time: O(n) where n is the PEM text length
+        Space: O(n) for the label and DER buffers
+    """
+
+    PemBlock block = pemDecodeString( PRIVATE_KEY_PEM )
+    assertEqI64( 15, block.labelLength, "spaced label length" )
+    assertEqStr( "RSA PRIVATE KEY", ptrToString( block.labelAddress ), "spaced label text" )
+    assertEqI64( 4, block.derLength, "wrapped base64 decodes to four bytes" )
+    assertEqI64( 0, readByteAt( block.derAddress, 0 ), "first DER byte" )
+    assertEqI64( 1, readByteAt( block.derAddress, 1 ), "second DER byte" )
+    assertEqI64( 2, readByteAt( block.derAddress, 2 ), "third DER byte" )
+    assertEqI64( 3, readByteAt( block.derAddress, 3 ), "fourth DER byte" )
+
+    block.destroy()
+
+public function testPemInvalidInput() -> Void:
+
+    """
+    Verify text without BEGIN/END markers yields an empty block.
+
+    Raises:
+        AssertionError: When an invalid PEM string produces a non-empty block.
+
+    Complexity:
+        Time: O(n) where n is the input length
+        Space: O(1)
+    """
+
+    PemBlock block = pemDecodeString( INVALID_PEM )
+    assertEqI64( 0, block.derAddress, "invalid input has no DER address" )
+    assertEqI64( 0, block.derLength, "invalid input has no DER length" )
+    assertEqI64( 0, block.labelAddress, "invalid input has no label address" )
+    assertEqI64( 0, block.labelLength, "invalid input has no label length" )
+    assertTrue( block.derAddress == 0, "empty block is safely destroyable" )
+
+    block.destroy()
+
+public function testPemCopiesInputBytes() -> Void:
+
+    """
+    Verify decoded output is independent from the caller's PEM buffer.
+
+    Raises:
+        AssertionError: When later mutation of the input changes the block.
+
+    Complexity:
+        Time: O(n) where n is the PEM text length
+        Space: O(n) for the mutable copy and decoded block
+    """
+
+    I64 mutableLength = stringLen( CERTIFICATE_PEM )
+    I64 mutableAddress = alloc( mutableLength + 1 )
+    I64 inputIndex = 0
+    while inputIndex < mutableLength:
+        writeByteAt( mutableAddress, inputIndex, 65 )
+        inputIndex = inputIndex + 1
+    writeByteAt( mutableAddress, mutableLength, 0 )
+
+    I64 sourceAddress = stringToPtr( CERTIFICATE_PEM )
+    I64 sourceIndex = 0
+    while sourceIndex < mutableLength:
+        writeByteAt( mutableAddress, sourceIndex, readByteAt( sourceAddress, sourceIndex ) )
+        sourceIndex = sourceIndex + 1
+
+    PemBlock block = pemDecode( mutableAddress, mutableLength )
+    assertEqI64( 4, block.derLength, "block is decoded before the input changes" )
+
+    I64 overwriteIndex = 0
+    while overwriteIndex < mutableLength:
+        writeByteAt( mutableAddress, overwriteIndex, 65 )
+        overwriteIndex = overwriteIndex + 1
+
+    assertEqI64( 4, block.derLength, "block length is independent of input mutation" )
+    assertEqI64( 1, readByteAt( block.derAddress, 0 ), "decoded bytes are independent of input mutation" )
+    assertEqStr( "CERTIFICATE", ptrToString( block.labelAddress ), "label is independent of input mutation" )
+
+    block.destroy()
+    dealloc( mutableAddress )
+
+public function main() -> I32:
+
+    """
+    Execute the PEM test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "EncodingPem" )
+    suite.run( "decode string certificate", testPemDecodeStringCertificate )
+    suite.run( "decode raw address", testPemDecodeRawAddress )
+    suite.run( "whitespace and spaced label", testPemWhitespaceAndSpacedLabel )
+    suite.run( "invalid input", testPemInvalidInput )
+    suite.run( "input copy independence", testPemCopiesInputBytes )
+    return suite.exitCode()
