@@ -1,77 +1,171 @@
-package testing
+package uranite.testing.test-encoding-base64
 
 from uranite.encoding.base64 import {
+    Base64Error,
     base64Decode,
+    base64DecodeString,
     base64DecodedLength,
     base64Encode,
+    base64EncodeString,
     base64EncodedLength,
     initializeBase64Tables
 }
-from uranite.encoding.binary import readI8, writeI8
-from uranite.io.console import putsln
-from uranite.io.syscall import stringLen, stringToPtr
+from uranite.io.syscall import stringLen
 from uranite.memory.allocator import alloc, dealloc
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.os.arch.native.memory import ptrToString, stringToPtr, writeByteAt
+from uranite.testing import Test, assertEqI64, assertEqStr, assertTrue
+
+public function testBase64EncodedLength() -> Void:
+
+    """
+    Verify base64EncodedLength accounts for padding on every remainder class.
+
+    Raises:
+        AssertionError: When a length calculation does not match RFC 4648.
+
+    Complexity:
+        Time: O(1) for fixed-size vectors
+        Space: O(1)
+    """
+
+    assertEqI64( 0, base64EncodedLength( 0 ), "zero input encodes to zero characters" )
+    assertEqI64( 4, base64EncodedLength( 1 ), "one byte encodes to four characters" )
+    assertEqI64( 4, base64EncodedLength( 2 ), "two bytes encode to four characters" )
+    assertEqI64( 4, base64EncodedLength( 3 ), "three bytes encode to four characters" )
+    assertEqI64( 8, base64EncodedLength( 4 ), "four bytes encode to eight characters" )
+    assertEqI64( 8, base64EncodedLength( 5 ), "five bytes encode to eight characters" )
+
+public function testBase64KnownEncodeVectors() -> Void:
+
+    """
+    Verify base64EncodeString matches the RFC 4648 reference vectors.
+
+    Raises:
+        AssertionError: When an encoded value does not match a known vector.
+
+    Complexity:
+        Time: O(n) where n is the number of vectors
+        Space: O(1)
+    """
+
+    initializeBase64Tables()
+    assertEqStr( "", base64EncodeString( "" ), "empty vector" )
+    assertEqStr( "Zg==", base64EncodeString( "f" ), "one-byte vector" )
+    assertEqStr( "Zm8=", base64EncodeString( "fo" ), "two-byte vector" )
+    assertEqStr( "Zm9v", base64EncodeString( "foo" ), "three-byte vector" )
+    assertEqStr( "Zm9vYg==", base64EncodeString( "foob" ), "four-byte vector" )
+    assertEqStr( "Zm9vYmE=", base64EncodeString( "fooba" ), "five-byte vector" )
+    assertEqStr( "Zm9vYmFy", base64EncodeString( "foobar" ), "six-byte vector" )
+
+public function testBase64KnownDecodeVectors() -> Void:
+
+    """
+    Verify base64DecodeString reverses the RFC 4648 reference vectors.
+
+    Raises:
+        AssertionError: When a decoded value does not match a known vector.
+
+    Complexity:
+        Time: O(n) where n is the number of vectors
+        Space: O(1)
+    """
+
+    assertEqStr( "", base64DecodeString( "" ), "empty vector" )
+    assertEqStr( "f", base64DecodeString( "Zg==" ), "one-byte vector" )
+    assertEqStr( "fo", base64DecodeString( "Zm8=" ), "two-byte vector" )
+    assertEqStr( "foo", base64DecodeString( "Zm9v" ), "three-byte vector" )
+    assertEqStr( "foob", base64DecodeString( "Zm9vYg==" ), "four-byte vector" )
+    assertEqStr( "fooba", base64DecodeString( "Zm9vYmE=" ), "five-byte vector" )
+    assertEqStr( "foobar", base64DecodeString( "Zm9vYmFy" ), "six-byte vector" )
+
+public function testBase64RawBuffers() -> Void:
+
+    """
+    Verify the address-based encode/decode pair writes exact byte counts.
+
+    Raises:
+        AssertionError: When lengths or decoded bytes do not match.
+
+    Complexity:
+        Time: O(n) where n is the source length
+        Space: O(n) for the two scratch buffers
+    """
+
+    String source = "foobar"
+    I64 sourceLength = stringLen( source )
+    I64 encodedLength = base64EncodedLength( sourceLength )
+    I64 encodedAddress = alloc( encodedLength + 1 )
+    I64 encodedWritten = base64Encode( stringToPtr( source ), sourceLength, encodedAddress )
+    writeByteAt( encodedAddress, encodedWritten, 0 )
+
+    assertEqI64( encodedLength, encodedWritten, "base64Encode reports the padded length" )
+    assertEqStr( "Zm9vYmFy", ptrToString( encodedAddress ), "raw encode output matches the reference vector" )
+
+    I64 decodedLength = base64DecodedLength( encodedAddress, encodedWritten )
+    assertEqI64( sourceLength, decodedLength, "base64DecodedLength removes padding" )
+
+    I64 decodedAddress = alloc( decodedLength + 1 )
+    I64 decodedWritten = base64Decode( encodedAddress, encodedWritten, decodedAddress )
+    writeByteAt( decodedAddress, decodedWritten, 0 )
+
+    assertEqI64( sourceLength, decodedWritten, "base64Decode reports the raw byte count" )
+    assertEqStr( source, ptrToString( decodedAddress ), "raw decode output matches the source" )
+
+    dealloc( decodedAddress )
+    dealloc( encodedAddress )
+
+public function testBase64RoundTrip() -> Void:
+
+    """
+    Verify a longer mixed-content string survives an encode/decode round trip.
+
+    Raises:
+        AssertionError: When the decoded string differs from the source.
+
+    Complexity:
+        Time: O(n) where n is the source length
+        Space: O(n)
+    """
+
+    String source = "Uranite Base64: ABCxyz012+/!?"
+    assertEqStr( source, base64DecodeString( base64EncodeString( source ) ), "mixed content round trips" )
+
+public function testBase64InvalidCharacter() -> Void:
+
+    """
+    Verify invalid Base64 input raises Base64Error with a useful message.
+
+    Raises:
+        AssertionError: When invalid input is accepted or reports a wrong message.
+
+    Complexity:
+        Time: O(1) for a fixed invalid vector
+        Space: O(1)
+    """
+
+    Boolean caught = False
+    try:
+        base64DecodeString( "@@@@" )
+    except Base64Error as decodeError:
+        caught = True
+        assertEqStr( "invalid base64 character", decodeError.getMessage(), "decode error keeps its message" )
+    assertTrue( caught, "invalid characters raise Base64Error" )
 
 public function main() -> I32:
-    putsln( "Encoding Base64 Tests" )
-    initializeBase64Tables()
-    I64 encodedLength = base64EncodedLength( 0 )
-    assertEqualI64( 0, encodedLength, "empty encoded length" )
-    encodedLength = base64EncodedLength( 1 )
-    assertEqualI64( 4, encodedLength, "1 byte encoded length" )
-    encodedLength = base64EncodedLength( 2 )
-    assertEqualI64( 4, encodedLength, "2 bytes encoded length" )
-    encodedLength = base64EncodedLength( 3 )
-    assertEqualI64( 4, encodedLength, "3 bytes encoded length" )
-    encodedLength = base64EncodedLength( 4 )
-    assertEqualI64( 8, encodedLength, "4 bytes encoded length" )
-    putsln( "encoded length OK" )
-    I64 inputBuffer = alloc( 16 )
-    I64 encodeOutput = alloc( 32 )
-    I64 decodeOutput = alloc( 16 )
-    writeI8( inputBuffer, 0, 0x4D )
-    writeI8( inputBuffer, 1, 0x61 )
-    writeI8( inputBuffer, 2, 0x6E )
-    I64 actualEncodedLength = base64Encode( inputBuffer, 3, encodeOutput )
-    assertEqualI64( 4, actualEncodedLength, "Man encoded length 4" )
-    assertEqualI64( 0x54, readI8( encodeOutput, 0 ), "Man base64 byte 0 = T" )
-    assertEqualI64( 0x57, readI8( encodeOutput, 1 ), "Man base64 byte 1 = W" )
-    assertEqualI64( 0x46, readI8( encodeOutput, 2 ), "Man base64 byte 2 = F" )
-    assertEqualI64( 0x75, readI8( encodeOutput, 3 ), "Man base64 byte 3 = u" )
-    putsln( "encode Man -> TWFu OK" )
-    I64 decodedLength = base64Decode( encodeOutput, 4, decodeOutput )
-    assertEqualI64( 3, decodedLength, "decode TWFu length 3" )
-    assertEqualI64( 0x4D, readI8( decodeOutput, 0 ), "decode byte 0 = M" )
-    assertEqualI64( 0x61, readI8( decodeOutput, 1 ), "decode byte 1 = a" )
-    assertEqualI64( 0x6E, readI8( decodeOutput, 2 ), "decode byte 2 = n" )
-    putsln( "decode TWFu -> Man OK" )
-    writeI8( inputBuffer, 0, 0x4D )
-    actualEncodedLength = base64Encode( inputBuffer, 1, encodeOutput )
-    assertEqualI64( 4, actualEncodedLength, "single byte encoded length" )
-    decodedLength = base64Decode( encodeOutput, 4, decodeOutput )
-    assertEqualI64( 1, decodedLength, "single byte round-trip length" )
-    assertEqualI64( 0x4D, readI8( decodeOutput, 0 ), "single byte round-trip value" )
-    putsln( "single byte round-trip OK" )
-    I64 byteIndex = 0
-    while byteIndex < 8:
-        writeI8( inputBuffer, byteIndex, byteIndex * 31 + 17 )
-        byteIndex = byteIndex + 1
-    actualEncodedLength = base64Encode( inputBuffer, 8, encodeOutput )
-    assertTrue( actualEncodedLength > 0, "8 byte encode positive" )
-    decodedLength = base64Decode( encodeOutput, actualEncodedLength, decodeOutput )
-    assertEqualI64( 8, decodedLength, "8 byte round-trip length" )
-    byteIndex = 0
-    while byteIndex < 8:
-        I64 expectedByte = byteIndex * 31 + 17
-        I64 signedExpected = expectedByte % 256
-        if signedExpected >= 128:
-            signedExpected = signedExpected - 256
-        assertEqualI64( signedExpected, readI8( decodeOutput, byteIndex ), "8 byte round-trip" )
-        byteIndex = byteIndex + 1
-    putsln( "multi-byte round-trip OK" )
-    dealloc( inputBuffer )
-    dealloc( encodeOutput )
-    dealloc( decodeOutput )
-    putsln( "All Encoding Base64 Tests Passed" )
-    return 0
+
+    """
+    Execute the Base64 test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "EncodingBase64" )
+    suite.run( "encoded length", testBase64EncodedLength )
+    suite.run( "known encode vectors", testBase64KnownEncodeVectors )
+    suite.run( "known decode vectors", testBase64KnownDecodeVectors )
+    suite.run( "raw buffers", testBase64RawBuffers )
+    suite.run( "round trip", testBase64RoundTrip )
+    suite.run( "invalid character", testBase64InvalidCharacter )
+    return suite.exitCode()
