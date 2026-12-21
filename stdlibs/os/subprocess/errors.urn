@@ -1,0 +1,82 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/subprocess/errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Subprocess and pipe error types.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.subprocess.errors
+
+from uranite.errors.error import Error
+
+public class SubprocessError extends Error:
+
+	"""
+	Raised when a subprocess operation fails.
+	"""
+
+	public function SubprocessError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Create a subprocess error.
+
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+			code (I64):
+				Numeric error code.
+			cause (?Error):
+				Optional underlying cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
+
+public class PipeError extends Error:
+
+	"""
+	Raised when a pipe operation fails.
+	"""
+
+	public function PipeError( self, String message, I64 code, ?Error cause ) -> Void:
+
+		"""
+		Create a pipe error.
+
+		Parameters:
+			message (String):
+				Human-readable description of the failure.
+			code (I64):
+				Numeric error code.
+			cause (?Error):
+				Optional underlying cause.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( message, code, cause )
+
+export {
+	PipeError,
+	SubprocessError
+}
