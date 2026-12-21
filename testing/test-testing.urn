@@ -1,0 +1,292 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-11 00:00
+# @update 2026-12-16 00:09
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-testing.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# End-to-end usage of the rewritten uranite.testing module:
+# Test as suite and runner, TestCase fixtures with virtual lifecycle,
+# standalone assert* helpers, generic assertions, FAIL/ERROR classification,
+# and exitCode(). Intentional failures are isolated in demo runners so this
+# program still exits 0 when every demonstration behaves as asserted.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-testing
+
+from uranite.errors.error import Error
+from uranite.io.console import putsln
+from uranite.testing import {
+    AssertionError,
+    Test,
+    TestCase,
+    assertEq,
+    assertEqF64,
+    assertEqI64,
+    assertEqStr,
+    assertFail,
+    assertFalse,
+    assertGt,
+    assertLt,
+    assertTrue
+}
+
+public class CalculatorTests extends TestCase:
+
+    """
+    Fixture demonstrating per-test lifecycle with standalone assertions.
+
+    setUp seeds the accumulator, tearDown resets it, and test methods use
+    the top-level assert* functions rather than duplicated methods on
+    TestCase.
+    """
+
+    public I64 accumulator
+    """ Fixture value created by setUp and cleared by tearDown. """
+
+    public I64 setUpCalls
+    """ Number of times setUp has run for this instance. """
+
+    public I64 tearDownCalls
+    """ Number of times tearDown has run for this instance. """
+
+    public function CalculatorTests( self ) -> Void:
+
+        """
+        Create a CalculatorTests case with an empty fixture and zeroed
+        lifecycle counters.
+        """
+
+        parent( "CalculatorTests" )
+        self.accumulator = 0
+        self.setUpCalls = 0
+        self.tearDownCalls = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Seed the accumulator before each test and count the invocation.
+        """
+
+        self.setUpCalls++
+        self.accumulator = 40
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear the accumulator after each test and count the invocation.
+        """
+
+        self.tearDownCalls++
+        self.accumulator = 0
+
+    public function testAccumulator( self ) -> Void:
+
+        """
+        Verify that setUp seeded the fixture and that mutations apply.
+
+        Raises:
+            AssertionError: If the accumulator does not hold the expected
+                seeded or incremented value.
+        """
+
+        assertEqI64( 40, self.accumulator, "setUp seeded the accumulator" )
+        self.accumulator+= 2
+        assertEqI64( 42, self.accumulator, "accumulator incremented by two" )
+
+    public function testFloatingPoint( self ) -> Void:
+
+        """
+        Verify floating-point assertions on the fixture.
+
+        Raises:
+            AssertionError: If a comparison is outside its tolerance.
+        """
+
+        assertEqF64( 3.141592, 3.141593, 0.001, "pi approximation within epsilon" )
+        assertEqF64( 2.5, 2.5, 0.000001, "exact float value" )
+
+    public function testOrdering( self ) -> Void:
+
+        """
+        Verify generic ordering assertions.
+
+        Raises:
+            AssertionError: If an ordering expectation does not hold.
+        """
+
+        assertGt<I64>( 10, 3, "ten is greater than three" )
+        assertLt<I64>( 3, 10, "three is less than ten" )
+
+    public function testGenericEquality( self ) -> Void:
+
+        """
+        Verify generic equality assertions for primitive values.
+
+        Raises:
+            AssertionError: If a generic comparison does not hold.
+        """
+
+        assertEq<I64>( self.accumulator + 2, 42, "generic I64 equality" )
+        assertEq<String>( "ura" + "nite", "uranite", "generic String equality" )
+
+    public function testIntentionalFailure( self ) -> Void:
+
+        """
+        Deliberately fail an assertion for the FAIL classification demo.
+
+        Raises:
+            AssertionError: Always.
+        """
+
+        assertFail( "intentional assertion failure" )
+
+public class SetupFailureFixture extends TestCase:
+
+    """
+    Fixture whose setUp always raises, used to demonstrate ERROR reporting.
+    """
+
+    public I64 tearDownCalls
+    """ Number of times tearDown ran despite the setup failure. """
+
+    public function SetupFailureFixture( self ) -> Void:
+
+        """
+        Create the setup-failure fixture with a zeroed tearDown counter.
+        """
+
+        parent( "SetupFailureFixture" )
+        self.tearDownCalls = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Raise the intentional setup error.
+
+        Raises:
+            Error: Always.
+        """
+
+        raise new Error( "intentional setup failure" )
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Count the cleanup call that runs after the setup failure.
+        """
+
+        self.tearDownCalls++
+
+    public function testNeverRuns( self ) -> Void:
+
+        """
+        Mark the body that must be skipped when setUp fails.
+
+        Raises:
+            AssertionError: Always, if the runner incorrectly executes it.
+        """
+
+        assertFail( "test body should not run after setUp failure" )
+
+public function runAssertionLibrary() -> Void:
+
+    """
+    Exercise standalone assertion helpers and catch a deliberate failure.
+
+    Raises:
+        AssertionError: If an assertion helper does not behave as documented.
+    """
+
+    assertTrue( 1 < 2, "one is less than two" )
+    assertFalse( 2 < 1, "two is not less than one" )
+    assertEqI64( 7, 3 + 4, "integer addition" )
+    assertEqStr( "uranite", "ura" + "nite", "string concatenation" )
+    assertEqF64( 0.5, 0.25 + 0.25, 0.000001, "float addition within epsilon" )
+    assertGt<I64>( 9, 4, "nine is greater than four" )
+    assertLt<I64>( 4, 9, "four is less than nine" )
+
+    Boolean failureCaught = False
+    try:
+        assertFail( "intentional top-level assertion failure" )
+    except AssertionError as failure:
+        failureCaught = True
+        assertEqStr( "intentional top-level assertion failure", failure.getMessage(), "assertFail keeps the supplied message" )
+    assertTrue( failureCaught, "assertFail raised AssertionError" )
+
+public function intentionalUnexpectedError() -> Void:
+
+    """
+    Raise a plain Error so the runner records ERROR.
+
+    Raises:
+        Error: Always.
+    """
+
+    raise new Error( "intentional unexpected runtime error" )
+
+public function main() -> I32:
+
+    """
+    Run the green suite and three isolated failure/error demonstrations.
+
+    Returns:
+        I32:
+            Zero when every demonstration behaves as asserted, otherwise the
+            green suite's exit code is still reported through an assertion.
+
+    Raises:
+        AssertionError: If a demonstration does not produce its expected
+            counters or lifecycle behavior.
+    """
+
+    CalculatorTests testCase = new CalculatorTests()
+    Test suite = new Test( "CalculatorTests" )
+    suite.runCase( "accumulator", testCase, testCase.testAccumulator )
+    suite.runCase( "floating point", testCase, testCase.testFloatingPoint )
+    suite.runCase( "ordering", testCase, testCase.testOrdering )
+    suite.runCase( "generic equality", testCase, testCase.testGenericEquality )
+
+    assertTrue( suite.allPassed(), "green suite is fully green" )
+    assertEq<I32>( 0, suite.exitCode(), "green suite exits zero" )
+    assertEqI64( 4, testCase.setUpCalls, "setUp ran once per green test" )
+    assertEqI64( 4, testCase.tearDownCalls, "tearDown ran once per green test" )
+    assertEqI64( 0, testCase.accumulator, "tearDown reset the fixture" )
+    assertEqStr( "CalculatorTests", testCase.name, "TestCase stores its name" )
+
+    putsln( "" )
+    putsln( "Assertion helpers" )
+    runAssertionLibrary()
+
+    putsln( "" )
+    putsln( "Demonstrating FAIL and ERROR classification" )
+    Test demos = new Test( "IntentionalDemos" )
+    demos.run( "assertion failure", testCase.testIntentionalFailure )
+    demos.run( "unexpected error", intentionalUnexpectedError )
+    demos.summary()
+    assertEqI64( 1, demos.failedCount, "one assertion failure was recorded" )
+    assertEqI64( 1, demos.errorCount, "one unexpected error was recorded" )
+    assertFalse( demos.allPassed(), "demo suite reports failure" )
+
+    SetupFailureFixture setupFixture = new SetupFailureFixture()
+    Test setupDemo = new Test( "SetupDemo" )
+    setupDemo.runCase( "setup failure", setupFixture, setupFixture.testNeverRuns )
+    setupDemo.summary()
+    assertEqI64( 1, setupDemo.errorCount, "setup failure was recorded as ERROR" )
+    assertEqI64( 1, setupFixture.tearDownCalls, "tearDown still ran after setup failure" )
+    assertFalse( setupDemo.allPassed(), "setup demo reports failure" )
+
+    putsln( "" )
+    putsln( "All uranite.testing demonstrations behaved as asserted; exiting 0." )
+    return 0
