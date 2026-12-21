@@ -431,7 +431,7 @@ public class Kwargs<T> implements ImmutableMapping<String,T>:
         """
         
         I64 elementIndex = 0
-        I64 elementCount = element.length()
+        I64 elementCount = element.length
         while elementIndex < elementCount:
             if self.containsValue( element.get( elementIndex ) ) == False:
                 return False
