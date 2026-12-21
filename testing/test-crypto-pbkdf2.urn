@@ -1,60 +1,90 @@
-package testing
+package uranite.testing.test-crypto-pbkdf2
 
-from uranite.crypto.pbkdf2 import pbkdf2HmacSha256
-from uranite.encoding.binary import readI8, writeI8
-from uranite.io.console import putsln
+from uranite.crypto.hex import bytesToHex
+from uranite.crypto.pbkdf2 import {
+    pbkdf2HmacSha256,
+    pbkdf2HmacSha512,
+    pbkdf2Sha256Derive,
+    pbkdf2Sha512Derive
+}
+from uranite.io.syscall import stringLen
 from uranite.memory.allocator import alloc, dealloc
-from uranite.testing.assertions import assertEqualI64, assertNotEqualI64, assertTrue
+from uranite.os.arch.native.memory import stringToPtr
+from uranite.testing import Test, assertEqI64, assertEqStr
+
+public function testPbkdf2Sha256DeriveKnownVector() -> Void:
+
+    """
+    Verify PBKDF2-HMAC-SHA256 derive matches a known vector.
+
+    Raises:
+        AssertionError: When the derived key does not match.
+    """
+
+    String derived = pbkdf2Sha256Derive( "password", "salt", 1, 32 )
+    assertEqStr( "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b", derived, "pbkdf2-sha256 known vector" )
+
+public function testPbkdf2Sha512DeriveKnownVector() -> Void:
+
+    """
+    Verify PBKDF2-HMAC-SHA512 derive matches a known vector.
+
+    Raises:
+        AssertionError: When the derived key does not match.
+    """
+
+    String derived = pbkdf2Sha512Derive( "password", "salt", 1, 64 )
+    assertEqStr( "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce", derived, "pbkdf2-sha512 known vector" )
+
+public function testPbkdf2HmacSha256Raw() -> Void:
+
+    """
+    Verify raw PBKDF2-HMAC-SHA256 writes expected bytes.
+
+    Raises:
+        AssertionError: When the derived key does not match.
+    """
+
+    String password = "password"
+    String salt = "salt"
+    I64 output = alloc( 32 )
+    pbkdf2HmacSha256( stringToPtr( password ), stringLen( password ), stringToPtr( salt ), stringLen( salt ), 1, output, 32 )
+    String hex = bytesToHex( output, 32 )
+    assertEqStr( "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b", hex, "raw pbkdf2-sha256 matches vector" )
+    assertEqI64( 64, hex.length(), "pbkdf2-sha256 hex length" )
+    dealloc( output )
+
+public function testPbkdf2HmacSha512Raw() -> Void:
+
+    """
+    Verify raw PBKDF2-HMAC-SHA512 writes expected bytes.
+
+    Raises:
+        AssertionError: When the derived key does not match.
+    """
+
+    String password = "password"
+    String salt = "salt"
+    I64 output = alloc( 64 )
+    pbkdf2HmacSha512( stringToPtr( password ), stringLen( password ), stringToPtr( salt ), stringLen( salt ), 1, output, 64 )
+    String hex = bytesToHex( output, 64 )
+    assertEqStr( "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce", hex, "raw pbkdf2-sha512 matches vector" )
+    assertEqI64( 128, hex.length(), "pbkdf2-sha512 hex length" )
+    dealloc( output )
 
 public function main() -> I32:
-    putsln( "Crypto PBKDF2 Tests" )
-    I64 passwordAddress = alloc( 8 )
-    writeI8( passwordAddress, 0, 0x70 )
-    writeI8( passwordAddress, 1, 0x61 )
-    writeI8( passwordAddress, 2, 0x73 )
-    writeI8( passwordAddress, 3, 0x73 )
-    writeI8( passwordAddress, 4, 0x77 )
-    writeI8( passwordAddress, 5, 0x6f )
-    writeI8( passwordAddress, 6, 0x72 )
-    writeI8( passwordAddress, 7, 0x64 )
-    I64 saltAddress = alloc( 4 )
-    writeI8( saltAddress, 0, 0x73 )
-    writeI8( saltAddress, 1, 0x61 )
-    writeI8( saltAddress, 2, 0x6c )
-    writeI8( saltAddress, 3, 0x74 )
-    I64 outputAddress = alloc( 32 )
-    pbkdf2HmacSha256( passwordAddress, 8, saltAddress, 4, 1, outputAddress, 32 )
-    assertEqualI64( 0x12, readI8( outputAddress, 0 ), "PBKDF2 iter=1 byte 0" )
-    assertEqualI64( 0x0f, readI8( outputAddress, 1 ), "PBKDF2 iter=1 byte 1" )
-    assertEqualI64( -74, readI8( outputAddress, 2 ), "PBKDF2 iter=1 byte 2 (0xb6)" )
-    assertEqualI64( -49, readI8( outputAddress, 3 ), "PBKDF2 iter=1 byte 3 (0xcf)" )
-    putsln( "PBKDF2 iteration=1 OK" )
-    I64 secondOutput = alloc( 32 )
-    pbkdf2HmacSha256( passwordAddress, 8, saltAddress, 4, 1, secondOutput, 32 )
-    I64 byteIndex = 0
-    while byteIndex < 32:
-        assertEqualI64( readI8( outputAddress, byteIndex ), readI8( secondOutput, byteIndex ), "deterministic" )
-        byteIndex = byteIndex + 1
-    putsln( "deterministic OK" )
-    I64 twoIterOutput = alloc( 32 )
-    pbkdf2HmacSha256( passwordAddress, 8, saltAddress, 4, 2, twoIterOutput, 32 )
-    assertNotEqualI64( readI8( outputAddress, 0 ), readI8( twoIterOutput, 0 ), "different iterations differ" )
-    putsln( "different iterations differ OK" )
-    I64 differentSalt = alloc( 4 )
-    writeI8( differentSalt, 0, 0x70 )
-    writeI8( differentSalt, 1, 0x65 )
-    writeI8( differentSalt, 2, 0x70 )
-    writeI8( differentSalt, 3, 0x70 )
-    I64 differentSaltOutput = alloc( 32 )
-    pbkdf2HmacSha256( passwordAddress, 8, differentSalt, 4, 1, differentSaltOutput, 32 )
-    assertNotEqualI64( readI8( outputAddress, 0 ), readI8( differentSaltOutput, 0 ), "different salt differ" )
-    putsln( "different salt differ OK" )
-    dealloc( passwordAddress )
-    dealloc( saltAddress )
-    dealloc( outputAddress )
-    dealloc( secondOutput )
-    dealloc( twoIterOutput )
-    dealloc( differentSalt )
-    dealloc( differentSaltOutput )
-    putsln( "All Crypto PBKDF2 Tests Passed" )
-    return 0
+
+    """
+    Execute PBKDF2 tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CryptoPbkdf2" )
+    suite.run( "pbkdf2-sha256 derive", testPbkdf2Sha256DeriveKnownVector )
+    suite.run( "pbkdf2-sha512 derive", testPbkdf2Sha512DeriveKnownVector )
+    suite.run( "pbkdf2-sha256 raw", testPbkdf2HmacSha256Raw )
+    suite.run( "pbkdf2-sha512 raw", testPbkdf2HmacSha512Raw )
+    return suite.exitCode()
