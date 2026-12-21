@@ -21,13 +21,11 @@
 
 package uranite.requests.errors
 
-from uranite.errors.exception import Exception
+from uranite.errors.error import Error
 
-public class RequestError extends Exception:
+public class RequestError extends Error:
 
-	"""
-	Base error for all request failures.
-	"""
+	""" Base error for all request failures """
 
 	public function RequestError( self, String message, I64 code ) -> Void:
 
@@ -43,63 +41,27 @@ public class RequestError extends Exception:
 
 public class ConnectionError extends RequestError:
 
-	"""
-	Raised when a network connection cannot be established.
-	"""
-
-	public function ConnectionError( self, String message ) -> Void:
-
-		"""Create a connection error."""
-
-		parent( message, 0 )
+	""" Raised when a network connection cannot be established """
 
 public class TimeoutError extends RequestError:
 
-	"""
-	Raised when a request exceeds its time limit.
-	"""
-
-	public function TimeoutError( self, String message ) -> Void:
-
-		"""Create a timeout error."""
-
-		parent( message, 0 )
+	""" Raised when a request exceeds its time limit """
 
 public class InvalidUrlError extends RequestError:
 
-	"""
-	Raised when a URL cannot be parsed.
-	"""
-
-	public function InvalidUrlError( self, String message ) -> Void:
-
-		"""Create an invalid URL error."""
-
-		parent( message, 0 )
+	""" Raised when a URL cannot be parsed """
 
 public class HTTPError extends RequestError:
 
-	"""
-	Raised for non-success HTTP status codes.
-	"""
+	""" Raised for non-success HTTP status codes """
+	
+	public function HTTPError( self, String message, public Readonly I64 statusCode ) -> Void:
 
-	public I64 statusCode
-
-	public function HTTPError( self, String message, I64 statusCode ) -> Void:
-
-		"""Create an HTTP error."""
+		""" Create an HTTP error """
 
 		parent( message, statusCode )
 		self.statusCode = statusCode
 
 public class TooManyRedirectsError extends RequestError:
 
-	"""
-	Raised when redirect limit is exceeded.
-	"""
-
-	public function TooManyRedirectsError( self, String message ) -> Void:
-
-		"""Create a too-many-redirects error."""
-
-		parent( message, 0 )
+	""" Raised when redirect limit is exceeded """
