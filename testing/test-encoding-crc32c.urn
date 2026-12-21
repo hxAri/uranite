@@ -1,42 +1,140 @@
-package testing
+package uranite.testing.test-encoding-crc32c
 
-from uranite.encoding.binary import writeI8
-from uranite.encoding.crc32c import crc32c, crc32cFinalize, crc32cUpdate, initializeCrc32cTable
-from uranite.io.console import putsln
+from uranite.encoding.crc32c import {
+    CRC32C_INITIAL,
+    crc32c,
+    crc32cFinalize,
+    crc32cString,
+    crc32cUpdate
+}
+from uranite.io.syscall import stringLen
 from uranite.memory.allocator import alloc, dealloc
-from uranite.testing.assertions import assertEqualI64, assertNotEqualI64, assertTrue
+from uranite.os.arch.native.memory import stringToPtr, writeByteAt
+from uranite.testing import Test, assertEqI64
+
+public function testCrc32cKnownVectors() -> Void:
+
+    """
+    Verify CRC-32C matches Castagnoli check values for fixed strings.
+
+    Raises:
+        AssertionError: When a checksum does not match a known vector.
+
+    Complexity:
+        Time: O(n) where n is the total vector length
+        Space: O(1)
+    """
+
+    assertEqI64( 0, crc32cString( "" ), "empty string checksum" )
+    assertEqI64( 3808858755, crc32cString( "123456789" ), "standard check value" )
+    assertEqI64( 2591144780, crc32cString( "hello" ), "hello checksum" )
+    assertEqI64( 576848900, crc32cString( "The quick brown fox jumps over the lazy dog" ), "pangram checksum" )
+
+public function testCrc32cRawBuffer() -> Void:
+
+    """
+    Verify address-based CRC-32C matches the string convenience wrapper.
+
+    Raises:
+        AssertionError: When the raw checksum differs from the expected value.
+
+    Complexity:
+        Time: O(n) where n is the payload length
+        Space: O(n) for the scratch buffer
+    """
+
+    String source = "123456789"
+    I64 buffer = alloc( 9 )
+    I64 byteIndex = 0
+    while byteIndex < 9:
+        writeByteAt( buffer, byteIndex, 49 + byteIndex )
+        byteIndex = byteIndex + 1
+
+    assertEqI64( 3808858755, crc32c( buffer, stringLen( source ) ), "raw buffer checksum" )
+    dealloc( buffer )
+
+public function testCrc32cIncrementalUpdate() -> Void:
+
+    """
+    Verify split CRC-32C updates equal a single-shot computation.
+
+    Raises:
+        AssertionError: When the incremental checksum differs from the vector.
+
+    Complexity:
+        Time: O(n) where n is the total payload length
+        Space: O(n) for the two scratch buffers
+    """
+
+    I64 firstPart = alloc( 4 )
+    writeByteAt( firstPart, 0, 49 )
+    writeByteAt( firstPart, 1, 50 )
+    writeByteAt( firstPart, 2, 51 )
+    writeByteAt( firstPart, 3, 52 )
+
+    I64 secondPart = alloc( 5 )
+    writeByteAt( secondPart, 0, 53 )
+    writeByteAt( secondPart, 1, 54 )
+    writeByteAt( secondPart, 2, 55 )
+    writeByteAt( secondPart, 3, 56 )
+    writeByteAt( secondPart, 4, 57 )
+
+    I64 runningCrc = crc32cUpdate( CRC32C_INITIAL, firstPart, 4 )
+    assertEqI64( 4131058926, crc32cFinalize( runningCrc ), "first part update is finalized correctly" )
+
+    runningCrc = crc32cUpdate( runningCrc, secondPart, 5 )
+    assertEqI64( 3808858755, crc32cFinalize( runningCrc ), "combined parts match the standard check value" )
+
+    dealloc( secondPart )
+    dealloc( firstPart )
+
+public function testCrc32cFinalize() -> Void:
+
+    """
+    Verify crc32cFinalize toggles the high bits of a running CRC.
+
+    Raises:
+        AssertionError: When finalization does not match the expected value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    assertEqI64( 0, crc32cFinalize( CRC32C_INITIAL ), "fresh state finalizes to zero" )
+    assertEqI64( 4294967295, crc32cFinalize( 0 ), "zero state finalizes to all ones" )
+
+public function testCrc32cStringAddress() -> Void:
+
+    """
+    Verify crc32cString uses the same bytes exposed by stringToPtr.
+
+    Raises:
+        AssertionError: When address-based and string-based checks disagree.
+
+    Complexity:
+        Time: O(n) where n is the source length
+        Space: O(1)
+    """
+
+    String source = "foobar"
+    I64 bufferAddress = stringToPtr( source )
+    assertEqI64( crc32c( bufferAddress, stringLen( source ) ), crc32cString( source ), "string wrapper matches raw bytes" )
 
 public function main() -> I32:
-    putsln( "Encoding CRC-32C Tests" )
-    initializeCrc32cTable()
-    I64 emptyChecksum = crc32c( 0, 0 )
-    assertEqualI64( 0, emptyChecksum, "crc32c empty input" )
-    putsln( "empty input OK" )
-    I64 singleByteBuffer = alloc( 1 )
-    writeI8( singleByteBuffer, 0, 0 )
-    I64 zeroByteChecksum = crc32c( singleByteBuffer, 1 )
-    assertTrue( zeroByteChecksum >= 0, "crc32c single zero byte non-negative" )
-    putsln( "single zero byte OK" )
-    writeI8( singleByteBuffer, 0, 0xFF )
-    I64 ffByteChecksum = crc32c( singleByteBuffer, 1 )
-    assertNotEqualI64( zeroByteChecksum, ffByteChecksum, "different byte different checksum" )
-    putsln( "different bytes differ OK" )
-    dealloc( singleByteBuffer )
-    I64 multiByteBuffer = alloc( 4 )
-    writeI8( multiByteBuffer, 0, 0x01 )
-    writeI8( multiByteBuffer, 1, 0x02 )
-    writeI8( multiByteBuffer, 2, 0x03 )
-    writeI8( multiByteBuffer, 3, 0x04 )
-    I64 fourByteChecksum = crc32c( multiByteBuffer, 4 )
-    I64 fourByteChecksumAgain = crc32c( multiByteBuffer, 4 )
-    assertEqualI64( fourByteChecksum, fourByteChecksumAgain, "deterministic" )
-    putsln( "deterministic OK" )
-    I64 incrementalCrc = 0xFFFFFFFF
-    incrementalCrc = crc32cUpdate( incrementalCrc, multiByteBuffer, 2 )
-    incrementalCrc = crc32cUpdate( incrementalCrc, multiByteBuffer + 2, 2 )
-    incrementalCrc = crc32cFinalize( incrementalCrc )
-    assertEqualI64( fourByteChecksum, incrementalCrc, "incremental matches whole" )
-    putsln( "incremental update OK" )
-    dealloc( multiByteBuffer )
-    putsln( "All Encoding CRC-32C Tests Passed" )
-    return 0
+
+    """
+    Execute the CRC-32C test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "EncodingCrc32c" )
+    suite.run( "known vectors", testCrc32cKnownVectors )
+    suite.run( "raw buffer", testCrc32cRawBuffer )
+    suite.run( "incremental update", testCrc32cIncrementalUpdate )
+    suite.run( "finalize", testCrc32cFinalize )
+    suite.run( "string address", testCrc32cStringAddress )
+    return suite.exitCode()
