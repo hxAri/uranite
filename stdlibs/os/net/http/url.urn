@@ -1,0 +1,197 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/net/http/url.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# URL parsing and formatting helpers.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.net.http.url
+
+from uranite.convert.convert import {
+	intToString,
+	stringToInt
+}
+from uranite.string.builder import StringBuilder
+from uranite.string.utils import contains, indexOf, split, startsWith
+
+public class Url:
+
+	"""
+	Parsed URL components.
+	"""
+
+	public String scheme
+	public String host
+	public I64 port
+	public String path
+	public String query
+	public String fragment
+
+	public function Url( self, String scheme, String host, I64 port, String path, String query, String fragment ) -> Void:
+
+		"""
+		Construct a URL.
+
+		Parameters:
+			scheme (String):
+				URL scheme.
+			host (String):
+				Host name.
+			port (I64):
+				Port number.
+			path (String):
+				Path component.
+			query (String):
+				Query string without leading '?'.
+			fragment (String):
+				Fragment without leading '#'.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.scheme = scheme
+		self.host = host
+		self.port = port
+		self.path = path
+		self.query = query
+		self.fragment = fragment
+
+	public function isSecure( self ) -> Boolean:
+
+		"""
+		Check whether URL uses HTTPS.
+
+		Returns:
+			Boolean:
+				True for https scheme.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.scheme == "https"
+
+	public function toString( self ) -> String:
+
+		"""
+		Format URL as string.
+
+		Returns:
+			String:
+				Formatted URL.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		StringBuilder builder = new StringBuilder()
+		if self.scheme.length() > 0:
+			builder.append( self.scheme )
+			builder.append( "://" )
+		builder.append( self.host )
+		Boolean includePort = self.port > 0
+		if self.scheme == "http" and self.port == 80:
+			includePort = False
+		if self.scheme == "https" and self.port == 443:
+			includePort = False
+		if includePort:
+			builder.append( ":" )
+			builder.append( intToString( self.port ) )
+		if self.path.length() == 0:
+			builder.append( "/" )
+		else:
+			if startsWith( self.path, "/" ) == False:
+				builder.append( "/" )
+			builder.append( self.path )
+		if self.query.length() > 0:
+			builder.append( "?" )
+			builder.append( self.query )
+		if self.fragment.length() > 0:
+			builder.append( "#" )
+			builder.append( self.fragment )
+		return builder.toString()
+
+public function parseUrl( String raw ) -> Url:
+
+	"""
+	Parse a URL string.
+
+	Parameters:
+		raw (String):
+			Raw URL string.
+
+	Returns:
+		Url:
+			Parsed URL. Invalid/missing parts use defaults.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	String scheme = ""
+	String rest = raw
+	I64 schemeIndex = indexOf( raw, "://" )
+	if schemeIndex >= 0:
+		scheme = raw.substring( 0, schemeIndex )
+		rest = raw.substring( schemeIndex + 3, raw.length() )
+
+	String fragment = ""
+	I64 fragmentIndex = indexOf( rest, "#" )
+	if fragmentIndex >= 0:
+		fragment = rest.substring( fragmentIndex + 1, rest.length() )
+		rest = rest.substring( 0, fragmentIndex )
+
+	String query = ""
+	I64 queryIndex = indexOf( rest, "?" )
+	if queryIndex >= 0:
+		query = rest.substring( queryIndex + 1, rest.length() )
+		rest = rest.substring( 0, queryIndex )
+
+	String hostPort = rest
+	String path = "/"
+	I64 slashIndex = indexOf( rest, "/" )
+	if slashIndex >= 0:
+		hostPort = rest.substring( 0, slashIndex )
+		path = rest.substring( slashIndex, rest.length() )
+		if path.length() == 0:
+			path = "/"
+
+	String host = hostPort
+	I64 port = 0
+	if scheme == "https":
+		port = 443
+	else:
+		if scheme == "http":
+			port = 80
+	I64 colonIndex = indexOf( hostPort, ":" )
+	if colonIndex >= 0:
+		host = hostPort.substring( 0, colonIndex )
+		String portText = hostPort.substring( colonIndex + 1, hostPort.length() )
+		if portText.length() > 0:
+			port = stringToInt( portText )
+
+	return new Url( scheme, host, port, path, query, fragment )
+
+export {
+	Url,
+	parseUrl
+}
