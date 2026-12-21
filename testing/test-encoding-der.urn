@@ -1,0 +1,242 @@
+package uranite.testing.test-encoding-der
+
+from uranite.encoding.der import {
+    DER_TAG_BIT_STRING,
+    DER_TAG_INTEGER,
+    DER_TAG_OCTET_STRING,
+    DER_TAG_SEQUENCE,
+    DerElement,
+    derCountSequenceElements,
+    derGetIntegerBytes,
+    derIntegerToI64,
+    derIterateSequence,
+    derParseBitString,
+    derParseElement,
+    derParseInteger,
+    derParseSequence
+}
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import readByteAt, writeByteAt
+from uranite.testing import Test, assertEqI64
+
+private function writeSimpleSequence( I64 address ) -> Void:
+
+    """
+    Write `SEQUENCE { INTEGER 42, INTEGER 3 }` as eight DER bytes.
+
+    Parameters:
+        address (I64):
+            Destination address with at least eight writable bytes.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    writeByteAt( address, 0, DER_TAG_SEQUENCE )
+    writeByteAt( address, 1, 6 )
+    writeByteAt( address, 2, DER_TAG_INTEGER )
+    writeByteAt( address, 3, 1 )
+    writeByteAt( address, 4, 42 )
+    writeByteAt( address, 5, DER_TAG_INTEGER )
+    writeByteAt( address, 6, 1 )
+    writeByteAt( address, 7, 3 )
+
+private function writeLongOctetString( I64 address ) -> Void:
+
+    """
+    Write an OCTET STRING with a one-byte long-form length and 128 bytes.
+
+    Parameters:
+        address (I64):
+            Destination address with at least 131 writable bytes.
+
+    Complexity:
+        Time: O(n) where n is the content length
+        Space: O(1)
+    """
+
+    writeByteAt( address, 0, DER_TAG_OCTET_STRING )
+    writeByteAt( address, 1, 129 )
+    writeByteAt( address, 2, 128 )
+    I64 contentIndex = 0
+    while contentIndex < 128:
+        writeByteAt( address, 3 + contentIndex, 0 )
+        contentIndex = contentIndex + 1
+    writeByteAt( address, 130, 171 )
+
+private function writePaddedInteger( I64 address ) -> Void:
+
+    """
+    Write an INTEGER whose unsigned representation has a leading zero byte.
+
+    Parameters:
+        address (I64):
+            Destination address with at least four writable bytes.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    writeByteAt( address, 0, DER_TAG_INTEGER )
+    writeByteAt( address, 1, 2 )
+    writeByteAt( address, 2, 0 )
+    writeByteAt( address, 3, 127 )
+
+private function writeBitString( I64 address ) -> Void:
+
+    """
+    Write a BIT STRING with zero unused bits and one content byte.
+
+    Parameters:
+        address (I64):
+            Destination address with at least four writable bytes.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    writeByteAt( address, 0, DER_TAG_BIT_STRING )
+    writeByteAt( address, 1, 2 )
+    writeByteAt( address, 2, 0 )
+    writeByteAt( address, 3, 171 )
+
+public function testDerParseSequenceAndChildren() -> Void:
+
+    """
+    Verify SEQUENCE parsing, child iteration, and missing-child behavior.
+
+    Raises:
+        AssertionError: When tags, lengths, or child values do not match.
+
+    Complexity:
+        Time: O(1) for a two-child sequence
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 derAddress = alloc( 8 )
+    writeSimpleSequence( derAddress )
+
+    DerElement sequence = derParseSequence( derAddress, 0, 8 )
+    assertEqI64( DER_TAG_SEQUENCE, sequence.tag, "outer element is a SEQUENCE" )
+    assertEqI64( 6, sequence.contentLength, "sequence content length is six" )
+    assertEqI64( 2, sequence.headerSize, "short-form header uses two bytes" )
+    assertEqI64( 8, sequence.totalSize, "total size includes header and content" )
+    assertEqI64( derAddress + 2, sequence.contentAddress, "content starts after the header" )
+    assertEqI64( 2, derCountSequenceElements( sequence ), "sequence contains two children" )
+
+    DerElement first = derIterateSequence( sequence, 0 )
+    assertEqI64( DER_TAG_INTEGER, first.tag, "first child is an INTEGER" )
+    assertEqI64( 1, first.contentLength, "first integer is one byte" )
+    assertEqI64( 42, derIntegerToI64( first ), "first integer value is 42" )
+
+    DerElement second = derIterateSequence( sequence, 1 )
+    assertEqI64( DER_TAG_INTEGER, second.tag, "second child is an INTEGER" )
+    assertEqI64( 3, derIntegerToI64( second ), "second integer value is 3" )
+
+    DerElement missing = derIterateSequence( sequence, 2 )
+    assertEqI64( 0, missing.tag, "missing child has a zero tag" )
+    assertEqI64( 0, missing.contentLength, "missing child has no content" )
+
+    DerElement parsedInteger = derParseInteger( derAddress, 2, 6 )
+    assertEqI64( DER_TAG_INTEGER, parsedInteger.tag, "direct INTEGER parse keeps its tag" )
+    assertEqI64( 42, derIntegerToI64( parsedInteger ), "direct INTEGER parse keeps its value" )
+
+    dealloc( derAddress )
+
+public function testDerLongFormLength() -> Void:
+
+    """
+    Verify long-form DER length parsing for an OCTET STRING.
+
+    Raises:
+        AssertionError: When header size, content length, or content is wrong.
+
+    Complexity:
+        Time: O(n) where n is the content length
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 derAddress = alloc( 131 )
+    writeLongOctetString( derAddress )
+
+    DerElement element = derParseElement( derAddress, 0, 131 )
+    assertEqI64( DER_TAG_OCTET_STRING, element.tag, "element is an OCTET STRING" )
+    assertEqI64( 128, element.contentLength, "long-form length is decoded" )
+    assertEqI64( 3, element.headerSize, "long-form header uses three bytes" )
+    assertEqI64( 131, element.totalSize, "total size includes the length byte" )
+    assertEqI64( derAddress + 3, element.contentAddress, "content starts after the long-form header" )
+    assertEqI64( 171, readByteAt( element.contentAddress, 127 ), "last content byte is preserved" )
+
+    dealloc( derAddress )
+
+public function testDerIntegerConversion() -> Void:
+
+    """
+    Verify integer conversion skips DER sign padding when requested.
+
+    Raises:
+        AssertionError: When padding is not reported or the value is wrong.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 derAddress = alloc( 4 )
+    writePaddedInteger( derAddress )
+
+    DerElement element = derParseInteger( derAddress, 0, 4 )
+    assertEqI64( DER_TAG_INTEGER, element.tag, "element is an INTEGER" )
+    assertEqI64( 2, element.contentLength, "integer content includes padding" )
+    assertEqI64( 127, derIntegerToI64( element ), "integer conversion reads the value" )
+
+    I64 packedBytes = derGetIntegerBytes( element )
+    assertEqI64( 1, packedBytes >> 32, "effective length skips one padding byte" )
+    assertEqI64( 1, packedBytes & 4294967295, "content offset is one byte" )
+    assertEqI64( 127, readByteAt( element.contentAddress, packedBytes & 4294967295 ), "effective byte is preserved" )
+
+    dealloc( derAddress )
+
+public function testDerBitString() -> Void:
+
+    """
+    Verify BIT STRING parsing exposes unused-bit and content bytes.
+
+    Raises:
+        AssertionError: When BIT STRING tag, length, or bytes are wrong.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 derAddress = alloc( 4 )
+    writeBitString( derAddress )
+
+    DerElement element = derParseBitString( derAddress, 0, 4 )
+    assertEqI64( DER_TAG_BIT_STRING, element.tag, "element is a BIT STRING" )
+    assertEqI64( 2, element.contentLength, "BIT STRING content length is two" )
+    assertEqI64( 0, readByteAt( element.contentAddress, 0 ), "no unused bits are present" )
+    assertEqI64( 171, readByteAt( element.contentAddress, 1 ), "content byte is preserved" )
+
+    dealloc( derAddress )
+
+public function main() -> I32:
+
+    """
+    Execute the DER test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "EncodingDer" )
+    suite.run( "sequence and children", testDerParseSequenceAndChildren )
+    suite.run( "long-form length", testDerLongFormLength )
+    suite.run( "integer conversion", testDerIntegerConversion )
+    suite.run( "bit string", testDerBitString )
+    return suite.exitCode()
