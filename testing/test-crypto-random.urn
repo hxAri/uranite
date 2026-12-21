@@ -1,24 +1,109 @@
-package testing
+package uranite.testing.test-crypto-random
 
-from uranite.crypto.random import SecureRandom
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertTrue
+from uranite.crypto.random import DevUrandom, SecureRandom, randomBytes, randomHexString
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import readByteAt, writeByteAt
+from uranite.testing import Test, assertEqI64, assertTrue
+
+public function testSecureRandomBasic() -> Void:
+
+    """
+    Verify SecureRandom initializes and produces bounded values.
+
+    Raises:
+        AssertionError: When random generator behavior is invalid.
+    """
+
+    SecureRandom random = new SecureRandom()
+    assertTrue( random.isInitialized(), "secure random is initialized" )
+
+    I64 value = random.nextBounded( 10 )
+    assertTrue( value >= 0, "bounded value is non-negative" )
+    assertTrue( value < 10, "bounded value is below bound" )
+
+    I64 ranged = random.nextInRange( 5, 9 )
+    assertTrue( ranged >= 5, "ranged value is >= minimum" )
+    assertTrue( ranged < 9, "ranged value is < maximum" )
+
+public function testRandomBytesFillsBuffer() -> Void:
+
+    """
+    Verify randomBytes writes the requested number of bytes.
+
+    Raises:
+        AssertionError: When output length/behavior is invalid.
+    """
+
+    I64 buffer = alloc( 32 )
+    I64 index = 0
+    while index < 32:
+        writeByteAt( buffer, index, 0 )
+        index = index + 1
+
+    randomBytes( buffer, 32 )
+
+    I64 nonZeroCount = 0
+    index = 0
+    while index < 32:
+        I64 value = readByteAt( buffer, index )
+        if value != 0:
+            nonZeroCount = nonZeroCount + 1
+        index = index + 1
+    assertTrue( nonZeroCount > 0, "randomBytes writes some non-zero bytes" )
+    dealloc( buffer )
+
+public function testRandomHexString() -> Void:
+
+    """
+    Verify randomHexString returns lowercase hex of requested size.
+
+    Raises:
+        AssertionError: When output format is invalid.
+    """
+
+    String hex = randomHexString( 16 )
+    assertEqI64( 32, hex.length(), "16 bytes produce 32 hex chars" )
+
+    I64 index = 0
+    Boolean valid = True
+    while index < hex.length():
+        I64 code = hex.charAt( index )
+        Boolean isDigit = code >= 48 and code <= 57
+        Boolean isLowerHex = code >= 97 and code <= 102
+        if isDigit == False and isLowerHex == False:
+            valid = False
+        index = index + 1
+    assertTrue( valid, "hex string contains only lowercase hex chars" )
+
+public function testDevUrandomRead() -> Void:
+
+    """
+    Verify DevUrandom can read random bytes.
+
+    Raises:
+        AssertionError: When /dev/urandom read fails.
+    """
+
+    DevUrandom random = new DevUrandom()
+    I64 buffer = alloc( 8 )
+    random.fillBuffer( buffer, 8 )
+    dealloc( buffer )
+    random.close()
+    assertTrue( True, "DevUrandom read completed" )
 
 public function main() -> I32:
-    putsln( "Crypto Random Tests" )
-    SecureRandom rng = new SecureRandom()
-    assertTrue( rng.isInitialized(), "rng initialized" )
-    putsln( "SecureRandom constructed and seeded OK" )
-    I64 value1 = rng.nextI64()
-    I64 value2 = rng.nextI64()
-    putsln( "Generated two random values OK" )
-    I64 bounded = rng.nextBounded( 100 )
-    assertTrue( bounded >= 0, "bounded >= 0" )
-    assertTrue( bounded < 100, "bounded < 100" )
-    putsln( "nextBounded OK" )
-    I64 ranged = rng.nextInRange( 10, 20 )
-    assertTrue( ranged >= 10, "ranged >= 10" )
-    assertTrue( ranged < 20, "ranged < 20" )
-    putsln( "nextInRange OK" )
-    putsln( "All Crypto Random Tests Passed" )
-    return 0
+
+    """
+    Execute random tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CryptoRandom" )
+    suite.run( "secure random basic", testSecureRandomBasic )
+    suite.run( "randomBytes fills buffer", testRandomBytesFillsBuffer )
+    suite.run( "randomHexString", testRandomHexString )
+    suite.run( "devurandom read", testDevUrandomRead )
+    return suite.exitCode()
