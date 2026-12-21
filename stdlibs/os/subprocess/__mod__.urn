@@ -1,0 +1,91 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/os/subprocess/__mod__.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# OS subprocess package uranite.os.subprocess
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.os.subprocess
+
+from uranite.os.subprocess.errors import PipeError, SubprocessError
+from uranite.os.subprocess.executor import {
+	DEFAULT_PROCESS_QUEUE_CAPACITY,
+	EXECUTOR_PROCESS_STACK_PAGES,
+	FUTURE_POOL_PAGES,
+	FUTURE_SLOT_SIZE,
+	ProcessPoolExecutor,
+	ProcessSubmitter0,
+	ProcessSubmitter1,
+	ProcessSubmitter2,
+	ProcessSubmitter3
+}
+from uranite.os.subprocess.pipe import Pipe
+from uranite.os.subprocess.process-future import {
+	PFUTURE_CANCELLED,
+	PFUTURE_ERROR,
+	PFUTURE_FINISHED,
+	PFUTURE_PENDING,
+	PFUTURE_RUNNING,
+	ProcessFuture,
+	ProcessFutureBase,
+	ProcessFutureState
+}
+from uranite.os.subprocess.process-pool import {
+	POOL_PROC_COMPLETED,
+	POOL_PROC_FAILED,
+	POOL_PROC_PENDING,
+	POOL_PROC_RUNNING,
+	ProcessPool,
+	ProcessPoolHandle,
+	ProcessPoolTask
+}
+from uranite.os.subprocess.scope import ScopedProcess
+from uranite.os.subprocess.subprocess import Subprocess, SubprocessResult, run
+
+export {
+	DEFAULT_PROCESS_QUEUE_CAPACITY,
+	EXECUTOR_PROCESS_STACK_PAGES,
+	FUTURE_POOL_PAGES,
+	FUTURE_SLOT_SIZE,
+	PFUTURE_CANCELLED,
+	PFUTURE_ERROR,
+	PFUTURE_FINISHED,
+	PFUTURE_PENDING,
+	PFUTURE_RUNNING,
+	POOL_PROC_COMPLETED,
+	POOL_PROC_FAILED,
+	POOL_PROC_PENDING,
+	POOL_PROC_RUNNING,
+	Pipe,
+	PipeError,
+	ProcessFuture,
+	ProcessFutureBase,
+	ProcessFutureState,
+	ProcessPool,
+	ProcessPoolExecutor,
+	ProcessPoolHandle,
+	ProcessPoolTask,
+	ProcessSubmitter0,
+	ProcessSubmitter1,
+	ProcessSubmitter2,
+	ProcessSubmitter3,
+	ScopedProcess,
+	Subprocess,
+	SubprocessError,
+	SubprocessResult,
+	run
+}
