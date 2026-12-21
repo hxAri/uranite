@@ -1,0 +1,61 @@
+package uranite.testing.test-crypto-hex
+
+from uranite.crypto.hex import bytesToHex
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import stringToPtr
+from uranite.testing import Test, assertEqI64, assertEqStr
+
+public function testBytesToHexEmpty() -> Void:
+
+    """
+    Verify bytesToHex returns an empty string for zero-length input.
+
+    Raises:
+        AssertionError: When the encoded value is not empty.
+    """
+
+    String source = ""
+    String hex = bytesToHex( stringToPtr( source ), 0 )
+    assertEqStr( "", hex, "empty input produces empty hex" )
+
+public function testBytesToHexKnownValues() -> Void:
+
+    """
+    Verify bytesToHex encodes bytes to lowercase hexadecimal.
+
+    Raises:
+        AssertionError: When the encoded value does not match.
+    """
+
+    String source = "abc"
+    String hex = bytesToHex( stringToPtr( source ), stringLen( source ) )
+    assertEqStr( "616263", hex, "abc encodes to 616263" )
+
+public function testBytesToHexAllDigits() -> Void:
+
+    """
+    Verify bytesToHex encodes numeric ASCII bytes correctly.
+
+    Raises:
+        AssertionError: When the encoded value does not match.
+    """
+
+    String source = "012"
+    String hex = bytesToHex( stringToPtr( source ), stringLen( source ) )
+    assertEqStr( "303132", hex, "012 encodes to 303132" )
+
+public function main() -> I32:
+
+    """
+    Execute hex encoding tests.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "CryptoHex" )
+    suite.run( "empty", testBytesToHexEmpty )
+    suite.run( "known values", testBytesToHexKnownValues )
+    suite.run( "digits", testBytesToHexAllDigits )
+    return suite.exitCode()
