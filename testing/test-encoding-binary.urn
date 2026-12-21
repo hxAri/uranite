@@ -1,92 +1,283 @@
-package testing
+package uranite.testing.test-encoding-binary
 
 from uranite.encoding.binary import {
     copyBytes,
+    readI8,
     readI16Be,
     readI32Be,
     readI64Be,
-    readI8,
     readUnsignedVarI32,
     readVarI32,
+    readVarI64,
+    readVarI64WithLength,
+    writeI8,
     writeI16Be,
     writeI32Be,
     writeI64Be,
-    writeI8,
     writeUnsignedVarI32,
-    writeVarI32
+    writeVarI32,
+    writeVarI64
 }
-from uranite.io.console import putsln
 from uranite.memory.allocator import alloc, dealloc
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.os.arch.native.memory import readByteAt, readI64At, writeByteAt
+from uranite.testing import Test, assertEqI64
+
+private function unpackPackedVarI32( I64 packed ) -> I64:
+
+    """
+    Extract the signed low 32-bit value from a packed VarI32 result.
+
+    Parameters:
+        packed (I64):
+            Packed result where the high 32 bits hold the byte count.
+
+    Returns:
+        I64:
+            The sign-extended 32-bit value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 value = packed & 4294967295
+    if value >= 2147483648:
+        value = value - 4294967296
+    return value
+
+public function testFixedWidthBigEndian() -> Void:
+
+    """
+    Verify 8/16/32/64-bit big-endian writes and reads agree byte-for-byte.
+
+    Raises:
+        AssertionError: When any written value or byte does not match.
+
+    Complexity:
+        Time: O(1) for fixed-width values
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 buffer = alloc( 32 )
+
+    writeI8( buffer, 0, 0 - 5 )
+    assertEqI64( 251, readByteAt( buffer, 0 ), "I8 writes the low byte" )
+    assertEqI64( 0 - 5, readI8( buffer, 0 ), "I8 read sign-extends" )
+
+    writeI16Be( buffer, 2, 258 )
+    assertEqI64( 1, readByteAt( buffer, 2 ), "I16 high byte comes first" )
+    assertEqI64( 2, readByteAt( buffer, 3 ), "I16 low byte comes second" )
+    assertEqI64( 258, readI16Be( buffer, 2 ), "I16 round trips" )
+
+    writeI16Be( buffer, 4, 0 - 2 )
+    assertEqI64( 0 - 2, readI16Be( buffer, 4 ), "negative I16 round trips" )
+
+    writeI32Be( buffer, 8, 16909060 )
+    assertEqI64( 1, readByteAt( buffer, 8 ), "I32 first byte" )
+    assertEqI64( 2, readByteAt( buffer, 9 ), "I32 second byte" )
+    assertEqI64( 3, readByteAt( buffer, 10 ), "I32 third byte" )
+    assertEqI64( 4, readByteAt( buffer, 11 ), "I32 fourth byte" )
+    assertEqI64( 16909060, readI32Be( buffer, 8 ), "I32 round trips" )
+
+    writeI32Be( buffer, 12, 0 - 2 )
+    assertEqI64( 0 - 2, readI32Be( buffer, 12 ), "negative I32 round trips" )
+
+    writeI64Be( buffer, 16, 72623859790382856 )
+    assertEqI64( 1, readByteAt( buffer, 16 ), "I64 first byte" )
+    assertEqI64( 8, readByteAt( buffer, 23 ), "I64 last byte" )
+    assertEqI64( 72623859790382856, readI64Be( buffer, 16 ), "I64 round trips" )
+
+    dealloc( buffer )
+
+public function testVarI32ZigZagVectors() -> Void:
+
+    """
+    Verify signed 32-bit VarInt encoding follows standard zig-zag mapping.
+
+    Raises:
+        AssertionError: When a byte sequence or decoded value is wrong.
+
+    Complexity:
+        Time: O(1) for fixed vectors
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 buffer = alloc( 32 )
+
+    assertEqI64( 1, writeVarI32( buffer, 0, 0 ), "zero uses one byte" )
+    assertEqI64( 0, readByteAt( buffer, 0 ), "zero byte pattern" )
+    assertEqI64( 1, readVarI32( buffer, 0 ) >> 32, "zero byte count" )
+    assertEqI64( 0, unpackPackedVarI32( readVarI32( buffer, 0 ) ), "zero decodes to zero" )
+
+    assertEqI64( 1, writeVarI32( buffer, 4, 1 ), "one uses one byte" )
+    assertEqI64( 2, readByteAt( buffer, 4 ), "one zig-zags to two" )
+    assertEqI64( 1, unpackPackedVarI32( readVarI32( buffer, 4 ) ), "one decodes to one" )
+
+    assertEqI64( 1, writeVarI32( buffer, 8, 0 - 1 ), "minus one uses one byte" )
+    assertEqI64( 1, readByteAt( buffer, 8 ), "minus one zig-zags to one" )
+    assertEqI64( 0 - 1, unpackPackedVarI32( readVarI32( buffer, 8 ) ), "minus one decodes to minus one" )
+
+    assertEqI64( 2, writeVarI32( buffer, 12, 300 ), "300 uses two bytes" )
+    assertEqI64( 216, readByteAt( buffer, 12 ), "300 low byte" )
+    assertEqI64( 4, readByteAt( buffer, 13 ), "300 high byte" )
+    assertEqI64( 300, unpackPackedVarI32( readVarI32( buffer, 12 ) ), "300 decodes to 300" )
+
+    assertEqI64( 5, writeVarI32( buffer, 16, 2147483647 ), "max positive uses five bytes" )
+    assertEqI64( 254, readByteAt( buffer, 16 ), "max positive first byte" )
+    assertEqI64( 15, readByteAt( buffer, 20 ), "max positive last byte" )
+    assertEqI64( 2147483647, unpackPackedVarI32( readVarI32( buffer, 16 ) ), "max positive decodes correctly" )
+
+    assertEqI64( 5, writeVarI32( buffer, 24, -2147483648 ), "min negative uses five bytes" )
+    assertEqI64( 255, readByteAt( buffer, 24 ), "min negative first byte" )
+    assertEqI64( 15, readByteAt( buffer, 28 ), "min negative last byte" )
+    assertEqI64( -2147483648, unpackPackedVarI32( readVarI32( buffer, 24 ) ), "min negative decodes correctly" )
+
+    dealloc( buffer )
+
+public function testVarI64RoundTrips() -> Void:
+
+    """
+    Verify signed 64-bit VarInt writes and reads report consistent lengths.
+
+    Raises:
+        AssertionError: When a value or consumed-byte count is wrong.
+
+    Complexity:
+        Time: O(1) for fixed vectors
+        Space: O(1) for one scratch buffer and length storage
+    """
+
+    I64 buffer = alloc( 64 )
+    I64 lengthStore = alloc( 8 )
+
+    assertEqI64( 1, writeVarI64( buffer, 0, 0 ), "zero uses one byte" )
+    assertEqI64( 0, readByteAt( buffer, 0 ), "zero byte pattern" )
+    assertEqI64( 0, readVarI64WithLength( buffer, 0, lengthStore ), "zero decodes to zero" )
+    assertEqI64( 1, readI64At( lengthStore, 0 ), "zero consumed one byte" )
+
+    assertEqI64( 1, writeVarI64( buffer, 8, 0 - 1 ), "minus one uses one byte" )
+    assertEqI64( 1, readByteAt( buffer, 8 ), "minus one zig-zags to one" )
+    assertEqI64( 0 - 1, readVarI64( buffer, 8 ), "minus one decodes to minus one" )
+
+    assertEqI64( 2, writeVarI64( buffer, 16, 300 ), "300 uses two bytes" )
+    assertEqI64( 216, readByteAt( buffer, 16 ), "300 low byte" )
+    assertEqI64( 4, readByteAt( buffer, 17 ), "300 high byte" )
+    assertEqI64( 300, readVarI64WithLength( buffer, 16, lengthStore ), "300 decodes to 300" )
+    assertEqI64( 2, readI64At( lengthStore, 0 ), "300 consumed two bytes" )
+
+    assertEqI64( 2, writeVarI64( buffer, 24, 0 - 300 ), "negative 300 uses two bytes" )
+    assertEqI64( 215, readByteAt( buffer, 24 ), "negative 300 low byte" )
+    assertEqI64( 4, readByteAt( buffer, 25 ), "negative 300 high byte" )
+    assertEqI64( 0 - 300, readVarI64( buffer, 24 ), "negative 300 decodes correctly" )
+
+    I64 largeValue = 1234567890123
+    I64 largeWritten = writeVarI64( buffer, 32, largeValue )
+    assertEqI64( largeValue, readVarI64WithLength( buffer, 32, lengthStore ), "large value round trips" )
+    assertEqI64( largeWritten, readI64At( lengthStore, 0 ), "large value reports its byte count" )
+
+    I64 largeNegative = 0 - largeValue
+    I64 negativeWritten = writeVarI64( buffer, 48, largeNegative )
+    assertEqI64( largeNegative, readVarI64WithLength( buffer, 48, lengthStore ), "large negative round trips" )
+    assertEqI64( negativeWritten, readI64At( lengthStore, 0 ), "large negative reports its byte count" )
+
+    dealloc( lengthStore )
+    dealloc( buffer )
+
+public function testUnsignedVarI32Vectors() -> Void:
+
+    """
+    Verify unsigned 32-bit VarInt encoding and packed read results.
+
+    Raises:
+        AssertionError: When a byte sequence or packed value is wrong.
+
+    Complexity:
+        Time: O(1) for fixed vectors
+        Space: O(1) for one scratch buffer
+    """
+
+    I64 buffer = alloc( 32 )
+
+    assertEqI64( 1, writeUnsignedVarI32( buffer, 0, 0 ), "zero uses one byte" )
+    assertEqI64( 4294967296, readUnsignedVarI32( buffer, 0 ), "zero packs one byte and value zero" )
+
+    assertEqI64( 1, writeUnsignedVarI32( buffer, 4, 127 ), "127 uses one byte" )
+    assertEqI64( 127, readByteAt( buffer, 4 ), "127 byte pattern" )
+    assertEqI64( 4294967423, readUnsignedVarI32( buffer, 4 ), "127 packs one byte and value 127" )
+
+    assertEqI64( 2, writeUnsignedVarI32( buffer, 8, 128 ), "128 uses two bytes" )
+    assertEqI64( 128, readByteAt( buffer, 8 ), "128 continuation byte" )
+    assertEqI64( 1, readByteAt( buffer, 9 ), "128 final byte" )
+    assertEqI64( 8589934720, readUnsignedVarI32( buffer, 8 ), "128 packs two bytes and value 128" )
+
+    assertEqI64( 2, writeUnsignedVarI32( buffer, 16, 300 ), "300 uses two bytes" )
+    assertEqI64( 172, readByteAt( buffer, 16 ), "300 low byte" )
+    assertEqI64( 2, readByteAt( buffer, 17 ), "300 high byte" )
+    assertEqI64( 8589934892, readUnsignedVarI32( buffer, 16 ), "300 packs two bytes and value 300" )
+
+    assertEqI64( 5, writeUnsignedVarI32( buffer, 24, 4294967295 ), "max unsigned uses five bytes" )
+    assertEqI64( 15, readByteAt( buffer, 28 ), "max unsigned final byte" )
+    assertEqI64( 25769803775, readUnsignedVarI32( buffer, 24 ), "max unsigned packs five bytes and full value" )
+
+    dealloc( buffer )
+
+public function testCopyBytes() -> Void:
+
+    """
+    Verify copyBytes handles disjoint and overlapping forward-safe copies.
+
+    Raises:
+        AssertionError: When copied bytes do not match the source order.
+
+    Complexity:
+        Time: O(n) where n is the byte count
+        Space: O(1)
+    """
+
+    I64 source = alloc( 8 )
+    I64 destination = alloc( 8 )
+    I64 sourceIndex = 0
+    while sourceIndex < 8:
+        writeByteAt( source, sourceIndex, sourceIndex + 1 )
+        sourceIndex = sourceIndex + 1
+
+    copyBytes( source, 0, destination, 0, 8 )
+    I64 destinationIndex = 0
+    while destinationIndex < 8:
+        assertEqI64( destinationIndex + 1, readByteAt( destination, destinationIndex ), "disjoint copy preserves byte order" )
+        destinationIndex = destinationIndex + 1
+
+    I64 overlapped = alloc( 8 )
+    writeByteAt( overlapped, 0, 10 )
+    writeByteAt( overlapped, 1, 20 )
+    writeByteAt( overlapped, 2, 30 )
+    writeByteAt( overlapped, 3, 40 )
+    copyBytes( overlapped, 0, overlapped, 2, 4 )
+    assertEqI64( 10, readByteAt( overlapped, 0 ), "overlap keeps first byte" )
+    assertEqI64( 20, readByteAt( overlapped, 1 ), "overlap keeps second byte" )
+    assertEqI64( 10, readByteAt( overlapped, 2 ), "overlap copies first byte" )
+    assertEqI64( 20, readByteAt( overlapped, 3 ), "overlap copies second byte" )
+    assertEqI64( 30, readByteAt( overlapped, 4 ), "overlap copies third byte" )
+    assertEqI64( 40, readByteAt( overlapped, 5 ), "overlap copies fourth byte" )
+
+    dealloc( overlapped )
+    dealloc( destination )
+    dealloc( source )
 
 public function main() -> I32:
-    putsln( "Encoding Binary Tests" )
-    I64 bufferAddress = alloc( 64 )
-    writeI8( bufferAddress, 0, 42 )
-    assertEqualI64( 42, readI8( bufferAddress, 0 ), "writeI8/readI8 42" )
-    writeI8( bufferAddress, 1, 255 )
-    assertEqualI64( -1, readI8( bufferAddress, 1 ), "writeI8/readI8 255 sign-extended" )
-    writeI8( bufferAddress, 2, 0 )
-    assertEqualI64( 0, readI8( bufferAddress, 2 ), "writeI8/readI8 0" )
-    putsln( "I8 OK" )
-    writeI16Be( bufferAddress, 0, 0x0102 )
-    assertEqualI64( 0x0102, readI16Be( bufferAddress, 0 ), "I16Be 0x0102" )
-    writeI16Be( bufferAddress, 0, 0x7FFF )
-    assertEqualI64( 0x7FFF, readI16Be( bufferAddress, 0 ), "I16Be 0x7FFF" )
-    writeI16Be( bufferAddress, 0, 0 )
-    assertEqualI64( 0, readI16Be( bufferAddress, 0 ), "I16Be 0" )
-    putsln( "I16Be OK" )
-    writeI32Be( bufferAddress, 0, 0x01020304 )
-    assertEqualI64( 0x01020304, readI32Be( bufferAddress, 0 ), "I32Be 0x01020304" )
-    writeI32Be( bufferAddress, 0, 0x7FFFFFFF )
-    assertEqualI64( 0x7FFFFFFF, readI32Be( bufferAddress, 0 ), "I32Be max" )
-    writeI32Be( bufferAddress, 0, 0 )
-    assertEqualI64( 0, readI32Be( bufferAddress, 0 ), "I32Be 0" )
-    putsln( "I32Be OK" )
-    writeI64Be( bufferAddress, 0, 0x0102030405060708 )
-    assertEqualI64( 0x0102030405060708, readI64Be( bufferAddress, 0 ), "I64Be 0x0102030405060708" )
-    writeI64Be( bufferAddress, 0, 0 )
-    assertEqualI64( 0, readI64Be( bufferAddress, 0 ), "I64Be 0" )
-    putsln( "I64Be OK" )
-    I64 bytesWritten = writeVarI32( bufferAddress, 0, 0 )
-    assertEqualI64( 1, bytesWritten, "varI32 zero length" )
-    I64 packedVarI32 = readVarI32( bufferAddress, 0 )
-    assertEqualI64( 0, packedVarI32 & 4294967295, "varI32 zero value" )
-    assertEqualI64( 1, packedVarI32 >> 32, "varI32 zero bytes consumed" )
-    bytesWritten = writeVarI32( bufferAddress, 0, 1 )
-    assertEqualI64( 1, bytesWritten, "varI32(1) length" )
-    packedVarI32 = readVarI32( bufferAddress, 0 )
-    assertEqualI64( 1, packedVarI32 & 4294967295, "varI32(1) value" )
-    bytesWritten = writeVarI32( bufferAddress, 0, 300 )
-    assertTrue( bytesWritten > 1, "varI32(300) multi-byte" )
-    packedVarI32 = readVarI32( bufferAddress, 0 )
-    assertEqualI64( 300, packedVarI32 & 4294967295, "varI32(300) round-trip" )
-    putsln( "VarI32 OK" )
-    bytesWritten = writeUnsignedVarI32( bufferAddress, 0, 0 )
-    assertEqualI64( 1, bytesWritten, "unsignedVarI32(0) length" )
-    I64 packedUVarI32 = readUnsignedVarI32( bufferAddress, 0 )
-    assertEqualI64( 0, packedUVarI32 & 4294967295, "unsignedVarI32(0) value" )
-    bytesWritten = writeUnsignedVarI32( bufferAddress, 0, 127 )
-    assertEqualI64( 1, bytesWritten, "unsignedVarI32(127) length" )
-    packedUVarI32 = readUnsignedVarI32( bufferAddress, 0 )
-    assertEqualI64( 127, packedUVarI32 & 4294967295, "unsignedVarI32(127) value" )
-    bytesWritten = writeUnsignedVarI32( bufferAddress, 0, 128 )
-    assertEqualI64( 2, bytesWritten, "unsignedVarI32(128) length" )
-    packedUVarI32 = readUnsignedVarI32( bufferAddress, 0 )
-    assertEqualI64( 128, packedUVarI32 & 4294967295, "unsignedVarI32(128) value" )
-    putsln( "UnsignedVarI32 OK" )
-    I64 sourceAddress = alloc( 16 )
-    I64 destinationAddress = alloc( 16 )
-    writeI8( sourceAddress, 0, 0xAA )
-    writeI8( sourceAddress, 1, 0xBB )
-    writeI8( sourceAddress, 2, 0xCC )
-    copyBytes( sourceAddress, 0, destinationAddress, 0, 3 )
-    assertEqualI64( -86, readI8( destinationAddress, 0 ), "copyBytes byte 0 (0xAA sign-extended)" )
-    assertEqualI64( -69, readI8( destinationAddress, 1 ), "copyBytes byte 1 (0xBB sign-extended)" )
-    assertEqualI64( -52, readI8( destinationAddress, 2 ), "copyBytes byte 2 (0xCC sign-extended)" )
-    putsln( "copyBytes OK" )
-    dealloc( sourceAddress )
-    dealloc( destinationAddress )
-    dealloc( bufferAddress )
-    putsln( "All Encoding Binary Tests Passed" )
-    return 0
+
+    """
+    Execute the binary encoding test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "EncodingBinary" )
+    suite.run( "fixed-width big endian", testFixedWidthBigEndian )
+    suite.run( "VarI32 zig-zag vectors", testVarI32ZigZagVectors )
+    suite.run( "VarI64 round trips", testVarI64RoundTrips )
+    suite.run( "unsigned VarI32 vectors", testUnsignedVarI32Vectors )
+    suite.run( "copy bytes", testCopyBytes )
+    return suite.exitCode()
