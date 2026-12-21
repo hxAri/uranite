@@ -1,32 +1,1764 @@
-package testing
+package uranite.testing.test-ffi
 
-from uranite.io.console import putsln
-from uranite.ffi.library import DynamicLibrary
+from uranite.ffi import {
+    DynamicLibrary,
+    FFIError,
+    ForeignSymbol,
+    LibraryLoadError,
+    SymbolNotFoundError
+}
+from uranite.io.syscall import stringLen
+from uranite.testing import Test, TestCase, assertEqI64, assertEqStr, assertFalse, assertTrue
 
+private const String LIBCURL_PATH = "libcurl.so.4"
+private const String MISSING_LIBRARY_PATH = "/tmp/opencode/uranite-missing-ffi-library.so"
+private const String LOCAL_SOURCE_URL = "file:///etc/hostname"
+private const String MISSING_SYMBOL_NAME = "uranite_ffi_symbol_that_does_not_exist"
+
+private const String HTTPBIN_BASE_URL = "https://httpbin.io"
+private const I64 CURL_GLOBAL_DEFAULT = 3
+private const I64 CURLOPT_URL = 10002
+private const I64 CURLOPT_NOBODY = 44
+private const I64 CURLOPT_TIMEOUT = 13
+private const I64 CURLOPT_CONNECTTIMEOUT = 78
+private const I64 CURLOPT_FOLLOWLOCATION = 52
+private const I64 CURLOPT_MAXREDIRS = 68
+private const I64 CURLOPT_CUSTOMREQUEST = 10036
+private const I64 CURLOPT_USERPWD = 10005
+private const I64 CURLOPT_HTTPAUTH = 107
+private const I64 CURLOPT_XOAUTH2_BEARER = 10220
+private const I64 CURLINFO_RESPONSE_CODE = 2097154
+private const I64 CURLAUTH_BASIC = 1
+private const I64 CURLAUTH_DIGEST = 2
+private const I64 CURLAUTH_BEARER = 64
+
+public function testFFIErrors() -> Void:
+
+    """
+    Verify FFI error classes preserve message, code, and metadata fields.
+
+    Raises:
+        AssertionError: When an error field does not match its constructor input.
+
+    Complexity:
+        Time: O(1) for three constructions
+        Space: O(1)
+    """
+
+    FFIError genericError = new FFIError( "generic ffi failure", 7, None )
+    assertEqStr( "generic ffi failure", genericError.getMessage(), "FFIError message is preserved" )
+    assertEqI64( 7, genericError.getCode(), "FFIError code is preserved" )
+
+    LibraryLoadError loadError = new LibraryLoadError( MISSING_LIBRARY_PATH, "cannot open shared object" )
+    assertEqStr( MISSING_LIBRARY_PATH, loadError.libraryPath, "LibraryLoadError stores the library path" )
+    assertEqStr( "cannot open shared object", loadError.getMessage(), "LibraryLoadError stores the linker message" )
+    assertEqI64( 0, loadError.getCode(), "LibraryLoadError uses the generic FFI code" )
+
+    SymbolNotFoundError symbolError = new SymbolNotFoundError( MISSING_SYMBOL_NAME, LIBCURL_PATH )
+    assertEqStr( MISSING_SYMBOL_NAME, symbolError.symbolName, "SymbolNotFoundError stores the symbol name" )
+    assertEqStr( LIBCURL_PATH, symbolError.libraryPath, "SymbolNotFoundError stores the library path" )
+    assertEqStr( MISSING_SYMBOL_NAME, symbolError.getMessage(), "SymbolNotFoundError uses the symbol as its message" )
+
+public function testDynamicLibraryLifecycle() -> Void:
+
+    """
+    Verify DynamicLibrary opens, reports state, resolves symbols, and closes.
+
+    Raises:
+        AssertionError: When lifecycle state or symbol lookup is wrong.
+
+    Complexity:
+        Time: O(n) where n is the number of library symbols
+        Space: O(1)
+    """
+
+    DynamicLibrary library = new DynamicLibrary( LIBCURL_PATH )
+    assertFalse( library.isOpen(), "library starts closed" )
+
+    library.open()
+    assertTrue( library.isOpen(), "open loads the shared library" )
+
+    I64 symbolAddress = library.lookupSymbol( "curl_global_init" )
+    assertTrue( symbolAddress != 0, "curl_global_init resolves to a non-zero address" )
+
+    library.close()
+    assertFalse( library.isOpen(), "close unloads the shared library" )
+
+    library.close()
+    assertFalse( library.isOpen(), "close is idempotent" )
+
+public function testLibraryLoadError() -> Void:
+
+    """
+    Verify opening a missing shared library raises LibraryLoadError.
+
+    Raises:
+        AssertionError: When the load failure is not raised or lacks metadata.
+
+    Complexity:
+        Time: O(1) for a failed dlopen
+        Space: O(1)
+    """
+
+    DynamicLibrary library = new DynamicLibrary( MISSING_LIBRARY_PATH )
+    Boolean caught = False
+    try:
+        library.open()
+    except LibraryLoadError as loadError:
+        caught = True
+        assertEqStr( MISSING_LIBRARY_PATH, loadError.libraryPath, "load error identifies the missing library" )
+        assertTrue( stringLen( loadError.getMessage() ) > 0, "linker supplies a failure message" )
+    assertTrue( caught, "opening a missing library raises LibraryLoadError" )
+    assertFalse( library.isOpen(), "failed open leaves the library closed" )
+
+public function testSymbolNotFoundError() -> Void:
+
+    """
+    Verify resolving a missing symbol raises SymbolNotFoundError.
+
+    Raises:
+        AssertionError: When the lookup failure is not raised or lacks metadata.
+
+    Complexity:
+        Time: O(1) for a failed dlsym
+        Space: O(1)
+    """
+
+    DynamicLibrary library = new DynamicLibrary( LIBCURL_PATH )
+    library.open()
+
+    Boolean caught = False
+    try:
+        library.lookupSymbol( MISSING_SYMBOL_NAME )
+    except SymbolNotFoundError as symbolError:
+        caught = True
+        assertEqStr( MISSING_SYMBOL_NAME, symbolError.symbolName, "lookup error identifies the missing symbol" )
+        assertEqStr( LIBCURL_PATH, symbolError.libraryPath, "lookup error identifies the searched library" )
+    assertTrue( caught, "resolving a missing symbol raises SymbolNotFoundError" )
+
+    library.close()
+
+public function testForeignSymbol() -> Void:
+
+    """
+    Verify ForeignSymbol exposes a resolved address and descriptive metadata.
+
+    Raises:
+        AssertionError: When address, name, or path accessors are wrong.
+
+    Complexity:
+        Time: O(n) where n is the number of library symbols
+        Space: O(1)
+    """
+
+    DynamicLibrary library = new DynamicLibrary( LIBCURL_PATH )
+    library.open()
+    I64 symbolAddress = library.lookupSymbol( "curl_easy_init" )
+    library.close()
+
+    ForeignSymbol symbol = new ForeignSymbol( "curl_easy_init", symbolAddress, LIBCURL_PATH )
+    assertEqI64( symbolAddress, symbol.address(), "ForeignSymbol.address returns the raw address" )
+    assertEqI64( symbolAddress, symbol.symbolAddress, "symbolAddress field matches the address accessor" )
+    assertEqStr( "curl_easy_init", symbol.name(), "ForeignSymbol.name returns the symbol name" )
+    assertEqStr( "curl_easy_init", symbol.symbolName, "symbolName field matches the name accessor" )
+    assertEqStr( LIBCURL_PATH, symbol.libraryPath, "libraryPath field is preserved" )
+
+public function testLibcurlFFICalls() -> Void:
+
+    """
+    Verify resolved libcurl symbols can be invoked through typed Callable casts.
+
+    Uses CURLOPT_NOBODY with a local file URL so the FFI call performs real work
+    without requiring network access or producing response-body output.
+
+    Raises:
+        AssertionError: When any libcurl call returns an unexpected result.
+
+    Complexity:
+        Time: O(n) where n is the number of library symbols
+        Space: O(1)
+    """
+
+    DynamicLibrary curl = new DynamicLibrary( LIBCURL_PATH )
+    curl.open()
+
+    Callable<I64, <I64>> globalInit = curl.lookupSymbol( "curl_global_init" ) as Callable<I64, <I64>>
+    assertEqI64( 0, globalInit( CURL_GLOBAL_DEFAULT ), "curl_global_init succeeds" )
+
+    Callable<String, <>> version = curl.lookupSymbol( "curl_version" ) as Callable<String, <>>
+    assertTrue( stringLen( version() ) > 0, "curl_version returns a non-empty version string" )
+
+    Callable<I64, <>> easyInit = curl.lookupSymbol( "curl_easy_init" ) as Callable<I64, <>>
+    I64 easyHandle = easyInit()
+    assertTrue( easyHandle != 0, "curl_easy_init returns a non-null handle" )
+
+    Callable<I64, <I64, I64, String>> setOptionString = curl.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, String>>
+    assertEqI64( 0, setOptionString( easyHandle, CURLOPT_URL, LOCAL_SOURCE_URL ), "CURLOPT_URL is accepted" )
+
+    Callable<I64, <I64, I64, I64>> setOptionNumber = curl.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, I64>>
+    assertEqI64( 0, setOptionNumber( easyHandle, CURLOPT_NOBODY, 1 ), "CURLOPT_NOBODY is accepted" )
+    assertEqI64( 0, setOptionNumber( easyHandle, CURLOPT_TIMEOUT, 10 ), "CURLOPT_TIMEOUT is accepted" )
+
+    Callable<I64, <I64>> perform = curl.lookupSymbol( "curl_easy_perform" ) as Callable<I64, <I64>>
+    assertEqI64( 0, perform( easyHandle ), "curl_easy_perform completes without error" )
+
+    Callable<Void, <I64>> easyCleanup = curl.lookupSymbol( "curl_easy_cleanup" ) as Callable<Void, <I64>>
+    easyCleanup( easyHandle )
+
+    Callable<Void, <>> globalCleanup = curl.lookupSymbol( "curl_global_cleanup" ) as Callable<Void, <>>
+    globalCleanup()
+
+    curl.close()
+
+public class HttpbinFFITest extends TestCase:
+
+    """
+    Exercise every documented httpbin.io endpoint through libcurl FFI.
+
+    Each test sends a real HTTPS request with a freshly initialized easy
+    handle and verifies that libcurl completes the transfer and receives an
+    HTTP status code. Response bodies are suppressed with CURLOPT_NOBODY
+    because Uranite cannot currently pass callbacks into C APIs.
+    """
+
+    public DynamicLibrary curlLibrary
+    """ Dynamic library handle loaded once per test method. """
+
+    public Callable<I64, <I64>> curlGlobalInit
+    """ Typed curl_global_init function pointer. """
+
+    public Callable<I64, <>> curlEasyInit
+    """ Typed curl_easy_init function pointer. """
+
+    public Callable<I64, <I64, I64, String>> curlSetOptionString
+    """ Typed curl_easy_setopt function pointer for string options. """
+
+    public Callable<I64, <I64, I64, I64>> curlSetOptionNumber
+    """ Typed curl_easy_setopt function pointer for numeric options. """
+
+    public Callable<I64, <I64, I64, I64>> curlGetInfo
+    """ Typed curl_easy_getinfo function pointer using a pointer argument. """
+
+    public Callable<I64, <I64>> curlPerform
+    """ Typed curl_easy_perform function pointer. """
+
+    public Callable<Void, <I64>> curlEasyCleanup
+    """ Typed curl_easy_cleanup function pointer. """
+
+    public Callable<Void, <>> curlGlobalCleanup
+    """ Typed curl_global_cleanup function pointer. """
+
+    public Boolean libraryOpened
+    """ Tracks whether tearDown must release the loaded library. """
+
+    public function HttpbinFFITest( self ) -> Void:
+
+        """
+        Create the httpbin FFI fixture with safe default field values.
+
+        Every field is initialized here so later calls never dereference a
+        missing Callable or library handle, even before setUp has run.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.curlLibrary = new DynamicLibrary( LIBCURL_PATH )
+        self.curlGlobalInit = 0 as Callable<I64, <I64>>
+        self.curlEasyInit = 0 as Callable<I64, <>>
+        self.curlSetOptionString = 0 as Callable<I64, <I64, I64, String>>
+        self.curlSetOptionNumber = 0 as Callable<I64, <I64, I64, I64>>
+        self.curlGetInfo = 0 as Callable<I64, <I64, I64, I64>>
+        self.curlPerform = 0 as Callable<I64, <I64>>
+        self.curlEasyCleanup = 0 as Callable<Void, <I64>>
+        self.curlGlobalCleanup = 0 as Callable<Void, <>>
+        self.libraryOpened = False
+
+    private function globalInit( self, I64 flags ) -> I64:
+
+        """
+        Invoke the stored curl_global_init function pointer.
+
+        Parameters:
+            flags (I64):
+                libcurl global initialization flags.
+
+        Returns:
+            I64:
+                CURLcode returned by libcurl.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <I64>> initializer = self.curlGlobalInit
+        return initializer( flags )
+
+    private function easyInit( self ) -> I64:
+
+        """
+        Invoke the stored curl_easy_init function pointer.
+
+        Returns:
+            I64:
+                Raw easy handle, or zero when allocation fails.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <>> initializer = self.curlEasyInit
+        return initializer()
+
+    private function setOptionString( self, I64 handle, I64 option, String value ) -> I64:
+
+        """
+        Set a libcurl option whose argument is a C string.
+
+        Parameters:
+            handle (I64):
+                Borrowed easy handle.
+            option (I64):
+                CURLOPT_* numeric identifier.
+            value (String):
+                Borrowed null-terminated option value.
+
+        Returns:
+            I64:
+                CURLcode returned by libcurl.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <I64, I64, String>> setter = self.curlSetOptionString
+        return setter( handle, option, value )
+
+    private function setOptionNumber( self, I64 handle, I64 option, I64 value ) -> I64:
+
+        """
+        Set a libcurl option whose argument is a long.
+
+        Parameters:
+            handle (I64):
+                Borrowed easy handle.
+            option (I64):
+                CURLOPT_* numeric identifier.
+            value (I64):
+                Numeric option value.
+
+        Returns:
+            I64:
+                CURLcode returned by libcurl.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <I64, I64, I64>> setter = self.curlSetOptionNumber
+        return setter( handle, option, value )
+
+    private function getInfo( self, I64 handle, I64 info, I64 valuePointer ) -> I64:
+
+        """
+        Read easy-handle information through a typed function pointer.
+
+        Parameters:
+            handle (I64):
+                Borrowed easy handle.
+            info (I64):
+                CURLINFO_* numeric identifier.
+            valuePointer (I64):
+                Raw pointer to the receiving value.
+
+        Returns:
+            I64:
+                CURLcode returned by libcurl.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <I64, I64, I64>> reader = self.curlGetInfo
+        return reader( handle, info, valuePointer )
+
+    private function perform( self, I64 handle ) -> I64:
+
+        """
+        Execute the configured libcurl transfer.
+
+        Parameters:
+            handle (I64):
+                Borrowed easy handle.
+
+        Returns:
+            I64:
+                CURLcode returned by libcurl.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        Callable<I64, <I64>> runner = self.curlPerform
+        return runner( handle )
+
+    private function easyCleanup( self, I64 handle ) -> Void:
+
+        """
+        Release an easy handle through the stored function pointer.
+
+        Parameters:
+            handle (I64):
+                Easy handle to release.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<Void, <I64>> cleanup = self.curlEasyCleanup
+        cleanup( handle )
+
+    private function globalCleanup( self ) -> Void:
+
+        """
+        Release libcurl global state through the stored function pointer.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<Void, <>> cleanup = self.curlGlobalCleanup
+        cleanup()
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Load libcurl, resolve every symbol, and initialize the curl runtime.
+
+        Raises:
+            LibraryLoadError: When libcurl cannot be loaded.
+            SymbolNotFoundError: When a required libcurl symbol is missing.
+            AssertionError: When curl_global_init reports failure.
+
+        Complexity:
+            Time: O(n) where n is the number of resolved symbols
+            Space: O(1)
+        """
+
+        self.curlLibrary = new DynamicLibrary( LIBCURL_PATH )
+        self.curlLibrary.open()
+        self.libraryOpened = True
+
+        self.curlGlobalInit = self.curlLibrary.lookupSymbol( "curl_global_init" ) as Callable<I64, <I64>>
+        self.curlEasyInit = self.curlLibrary.lookupSymbol( "curl_easy_init" ) as Callable<I64, <>>
+        self.curlSetOptionString = self.curlLibrary.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, String>>
+        self.curlSetOptionNumber = self.curlLibrary.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, I64>>
+        self.curlGetInfo = self.curlLibrary.lookupSymbol( "curl_easy_getinfo" ) as Callable<I64, <I64, I64, I64>>
+        self.curlPerform = self.curlLibrary.lookupSymbol( "curl_easy_perform" ) as Callable<I64, <I64>>
+        self.curlEasyCleanup = self.curlLibrary.lookupSymbol( "curl_easy_cleanup" ) as Callable<Void, <I64>>
+        self.curlGlobalCleanup = self.curlLibrary.lookupSymbol( "curl_global_cleanup" ) as Callable<Void, <>>
+
+        assertEqI64( 0, self.globalInit( CURL_GLOBAL_DEFAULT ), "curl_global_init succeeds for httpbin tests" )
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Release the curl runtime and unload libcurl after a test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.libraryOpened:
+            self.globalCleanup()
+            self.curlLibrary.close()
+            self.libraryOpened = False
+
+    private function send( self, String path, String method, String userPassword, I64 httpAuth, String bearerToken, Boolean followRedirects ) -> I64:
+
+        """
+        Send one HTTPS request and return the HTTP status code.
+
+        The easy handle is configured with a bounded timeout, body suppression,
+        and only the options required by the caller. Response bodies are not
+        captured because C callback support is unavailable in Uranite.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+            method (String):
+                HTTP method sent with CURLOPT_CUSTOMREQUEST.
+            userPassword (String):
+                Optional user:password pair for HTTP authentication.
+            httpAuth (I64):
+                libcurl authentication bitmask, or zero when unused.
+            bearerToken (String):
+                Optional OAuth2 bearer token for the bearer endpoint.
+            followRedirects (Boolean):
+                Whether libcurl should follow redirect responses.
+
+        Returns:
+            I64:
+                HTTP status code reported by curl_easy_getinfo.
+
+        Raises:
+            AssertionError: When a libcurl call fails or no status is received.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        String url = HTTPBIN_BASE_URL + path
+        I64 handle = self.easyInit()
+        assertTrue( handle != 0, "curl_easy_init returns a handle for " + path )
+
+        assertEqI64( 0, self.setOptionString( handle, CURLOPT_URL, url ), "CURLOPT_URL accepts " + url )
+        assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_NOBODY, 1 ), "CURLOPT_NOBODY suppresses bodies for " + path )
+        assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_TIMEOUT, 20 ), "CURLOPT_TIMEOUT is accepted for " + path )
+        assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_CONNECTTIMEOUT, 10 ), "CURLOPT_CONNECTTIMEOUT is accepted for " + path )
+
+        if method != "GET":
+            assertEqI64( 0, self.setOptionString( handle, CURLOPT_CUSTOMREQUEST, method ), "CURLOPT_CUSTOMREQUEST accepts " + method + " for " + path )
+        if userPassword != "":
+            assertEqI64( 0, self.setOptionString( handle, CURLOPT_USERPWD, userPassword ), "CURLOPT_USERPWD is accepted for " + path )
+        if httpAuth != 0:
+            assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_HTTPAUTH, httpAuth ), "CURLOPT_HTTPAUTH is accepted for " + path )
+        if bearerToken != "":
+            assertEqI64( 0, self.setOptionString( handle, CURLOPT_XOAUTH2_BEARER, bearerToken ), "CURLOPT_XOAUTH2_BEARER is accepted for " + path )
+            assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_HTTPAUTH, CURLAUTH_BEARER ), "bearer authentication is selected for " + path )
+        if followRedirects:
+            assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_FOLLOWLOCATION, 1 ), "CURLOPT_FOLLOWLOCATION is accepted for " + path )
+            assertEqI64( 0, self.setOptionNumber( handle, CURLOPT_MAXREDIRS, 8 ), "CURLOPT_MAXREDIRS is accepted for " + path )
+
+        I64 performResult = self.perform( handle )
+        I64 statusCode = 0
+        assertEqI64( 0, self.getInfo( handle, CURLINFO_RESPONSE_CODE, addressof statusCode ), "curl_easy_getinfo reads the status for " + path )
+        self.easyCleanup( handle )
+
+        assertEqI64( 0, performResult, "libcurl sends " + method + " " + path + " without a transport error" )
+        assertTrue( statusCode > 0, "httpbin returns an HTTP status for " + path )
+        return statusCode
+
+    private function get( self, String path ) -> I64:
+
+        """
+        Send a plain GET request to an httpbin path.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+
+        Returns:
+            I64:
+                HTTP status code reported by libcurl.
+
+        Raises:
+            AssertionError: When the request or status lookup fails.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        return self.send( path, "GET", "", 0, "", False )
+
+    private function follow( self, String path ) -> I64:
+
+        """
+        Send a GET request that follows redirect responses.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+
+        Returns:
+            I64:
+                Final HTTP status code after redirects.
+
+        Raises:
+            AssertionError: When the request or status lookup fails.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        return self.send( path, "GET", "", 0, "", True )
+
+    private function sendMethod( self, String path, String method ) -> I64:
+
+        """
+        Send an httpbin request with a non-default HTTP method.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+            method (String):
+                HTTP method sent through CURLOPT_CUSTOMREQUEST.
+
+        Returns:
+            I64:
+                HTTP status code reported by libcurl.
+
+        Raises:
+            AssertionError: When the request or status lookup fails.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        return self.send( path, method, "", 0, "", False )
+
+    private function sendBasicAuth( self, String path ) -> I64:
+
+        """
+        Send an authenticated request using HTTP Basic credentials.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+
+        Returns:
+            I64:
+                HTTP status code reported by libcurl.
+
+        Raises:
+            AssertionError: When the request or status lookup fails.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        return self.send( path, "GET", "user:passwd", CURLAUTH_BASIC, "", False )
+
+    private function sendDigestAuth( self, String path ) -> I64:
+
+        """
+        Send an authenticated request using HTTP Digest credentials.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+
+        Returns:
+            I64:
+                HTTP status code reported by libcurl.
+
+        Raises:
+            AssertionError: When the request or status lookup fails.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        return self.send( path, "GET", "user:passwd", CURLAUTH_DIGEST, "", False )
+
+    private function sendBearer( self, String path, String token ) -> I64:
+
+        """
+        Send an authenticated request using an OAuth2 bearer token.
+
+        Parameters:
+            path (String):
+                httpbin path and query string, borrowed for the request.
+            token (String):
+                Bearer token value passed through CURLOPT_XOAUTH2_BEARER.
+
+        Returns:
+            I64:
+                HTTP status code reported by libcurl.
+
+        Raises:
+            AssertionError: When the request or status lookup fails.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        return self.send( path, "GET", "", 0, token, False )
+
+    public function testRoot( self ) -> Void:
+
+        """
+        Verify GET / returns the httpbin service page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/" ), "GET / returns HTTP 200" )
+
+    public function testHeaders( self ) -> Void:
+
+        """
+        Verify GET /headers returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/headers" ), "GET /headers returns HTTP 200" )
+
+    public function testHtml( self ) -> Void:
+
+        """
+        Verify GET /html returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/html" ), "GET /html returns HTTP 200" )
+
+    public function testImage( self ) -> Void:
+
+        """
+        Verify GET /image reports its unsupported-Accept response.
+
+        The endpoint selects an image type from the Accept header. Sending a
+        custom header requires a curl_slist, which Uranite cannot construct
+        through the current FFI, so the request necessarily returns 415.
+
+        Raises:
+            AssertionError: When the status is not HTTP 415.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 415, self.get( "/image" ), "GET /image without an image Accept header returns HTTP 415" )
+
+    public function testIp( self ) -> Void:
+
+        """
+        Verify GET /ip returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/ip" ), "GET /ip returns HTTP 200" )
+
+    public function testJson( self ) -> Void:
+
+        """
+        Verify GET /json returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/json" ), "GET /json returns HTTP 200" )
+
+    public function testStatus( self ) -> Void:
+
+        """
+        Verify GET /status/418 preserves the requested teapot status.
+
+        Raises:
+            AssertionError: When the status is not HTTP 418.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 418, self.get( "/status/418" ), "GET /status/418 returns HTTP 418" )
+
+    public function testXhrGet( self ) -> Void:
+
+        """
+        Verify GET /xhr/get returns the XHR demonstration page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/xhr/get" ), "GET /xhr/get returns HTTP 200" )
+
+    public function testAbsoluteRedirect( self ) -> Void:
+
+        """
+        Verify GET /absolute-redirect/2 reaches its final target.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/absolute-redirect/2" ), "GET /absolute-redirect/2 follows to HTTP 200" )
+
+    public function testAnything( self ) -> Void:
+
+        """
+        Verify GET /anything/uranite returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/anything/uranite" ), "GET /anything/uranite returns HTTP 200" )
+
+    public function testBase64Decode( self ) -> Void:
+
+        """
+        Verify GET /base64/:value decodes a valid Base64 segment.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/base64/aHR0cGJpbi5pbw==" ), "GET /base64/:value returns HTTP 200" )
+
+    public function testBase64DecodeExplicit( self ) -> Void:
+
+        """
+        Verify GET /base64/decode/:value accepts the explicit decode route.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/base64/decode/aHR0cGJpbi5pbw==" ), "GET /base64/decode/:value returns HTTP 200" )
+
+    public function testBase64Encode( self ) -> Void:
+
+        """
+        Verify GET /base64/encode/:value accepts the explicit encode route.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/base64/encode/httpbin.io" ), "GET /base64/encode/:value returns HTTP 200" )
+
+    public function testBasicAuth( self ) -> Void:
+
+        """
+        Verify GET /basic-auth/:user/:passwd accepts matching credentials.
+
+        Raises:
+            AssertionError: When basic authentication does not return HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendBasicAuth( "/basic-auth/user/passwd" ), "GET /basic-auth with credentials returns HTTP 200" )
+
+    public function testBearer( self ) -> Void:
+
+        """
+        Verify GET /bearer accepts a bearer token through libcurl.
+
+        Raises:
+            AssertionError: When bearer authentication does not return HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendBearer( "/bearer", "test-token" ), "GET /bearer with a token returns HTTP 200" )
+
+    public function testBrotli( self ) -> Void:
+
+        """
+        Verify GET /brotli is reachable through libcurl.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/brotli" ), "GET /brotli returns HTTP 200" )
+
+    public function testBytes( self ) -> Void:
+
+        """
+        Verify GET /bytes/:n returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/bytes/64" ), "GET /bytes/64 returns HTTP 200" )
+
+    public function testCache( self ) -> Void:
+
+        """
+        Verify GET /cache returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/cache" ), "GET /cache returns HTTP 200" )
+
+    public function testCacheSeconds( self ) -> Void:
+
+        """
+        Verify GET /cache/:n returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/cache/30" ), "GET /cache/30 returns HTTP 200" )
+
+    public function testCookies( self ) -> Void:
+
+        """
+        Verify GET /cookies returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/cookies" ), "GET /cookies returns HTTP 200" )
+
+    public function testCookiesDelete( self ) -> Void:
+
+        """
+        Verify GET /cookies/delete completes its redirect chain.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/cookies/delete?name=uranite" ), "GET /cookies/delete follows to HTTP 200" )
+
+    public function testCookiesSet( self ) -> Void:
+
+        """
+        Verify GET /cookies/set completes its redirect chain.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/cookies/set?name=uranite" ), "GET /cookies/set follows to HTTP 200" )
+
+    public function testDeflate( self ) -> Void:
+
+        """
+        Verify GET /deflate is reachable through libcurl.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/deflate" ), "GET /deflate returns HTTP 200" )
+
+    public function testDelay( self ) -> Void:
+
+        """
+        Verify GET /delay/1 completes within the configured timeout.
+
+        Raises:
+            AssertionError: When the delayed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/delay/1" ), "GET /delay/1 returns HTTP 200" )
+
+    public function testDelete( self ) -> Void:
+
+        """
+        Verify DELETE /delete is accepted by httpbin.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendMethod( "/delete", "DELETE" ), "DELETE /delete returns HTTP 200" )
+
+    public function testDeny( self ) -> Void:
+
+        """
+        Verify GET /deny is reachable despite its robots policy.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/deny" ), "GET /deny returns HTTP 200" )
+
+    public function testDigestAuthAlgorithm( self ) -> Void:
+
+        """
+        Verify GET /digest-auth with an explicit algorithm authenticates.
+
+        Raises:
+            AssertionError: When digest authentication does not return HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendDigestAuth( "/digest-auth/auth/user/passwd/MD5" ), "GET /digest-auth/:algorithm returns HTTP 200" )
+
+    public function testDigestAuthDefault( self ) -> Void:
+
+        """
+        Verify GET /digest-auth without an explicit algorithm authenticates.
+
+        Raises:
+            AssertionError: When digest authentication does not return HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendDigestAuth( "/digest-auth/auth/user/passwd" ), "GET /digest-auth returns HTTP 200" )
+
+    public function testDrip( self ) -> Void:
+
+        """
+        Verify GET /drip completes with bounded size and duration.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/drip?numbytes=8&duration=1&delay=0&code=200" ), "GET /drip returns HTTP 200" )
+
+    public function testDumpRequest( self ) -> Void:
+
+        """
+        Verify GET /dump/request returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/dump/request" ), "GET /dump/request returns HTTP 200" )
+
+    public function testEncodingUtf8( self ) -> Void:
+
+        """
+        Verify GET /encoding/utf8 returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/encoding/utf8" ), "GET /encoding/utf8 returns HTTP 200" )
+
+    public function testEtag( self ) -> Void:
+
+        """
+        Verify GET /etag/:etag returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/etag/etag" ), "GET /etag/etag returns HTTP 200" )
+
+    public function testFormsPost( self ) -> Void:
+
+        """
+        Verify GET /forms/post returns the form demonstration page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/forms/post" ), "GET /forms/post returns HTTP 200" )
+
+    public function testGet( self ) -> Void:
+
+        """
+        Verify GET /get returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/get" ), "GET /get returns HTTP 200" )
+
+    public function testGzip( self ) -> Void:
+
+        """
+        Verify GET /gzip is reachable through libcurl.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/gzip" ), "GET /gzip returns HTTP 200" )
+
+    public function testHead( self ) -> Void:
+
+        """
+        Verify HEAD /head returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendMethod( "/head", "HEAD" ), "HEAD /head returns HTTP 200" )
+
+    public function testHiddenBasicAuth( self ) -> Void:
+
+        """
+        Verify GET /hidden-basic-auth accepts matching credentials.
+
+        Raises:
+            AssertionError: When the authenticated request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendBasicAuth( "/hidden-basic-auth/user/passwd" ), "GET /hidden-basic-auth with credentials returns HTTP 200" )
+
+    public function testHtmlSchema( self ) -> Void:
+
+        """
+        Verify GET /html/schema returns the schema demonstration page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/html/schema" ), "GET /html/schema returns HTTP 200" )
+
+    public function testHostname( self ) -> Void:
+
+        """
+        Verify GET /hostname returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/hostname" ), "GET /hostname returns HTTP 200" )
+
+    public function testImageJpeg( self ) -> Void:
+
+        """
+        Verify GET /image/jpeg returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/image/jpeg" ), "GET /image/jpeg returns HTTP 200" )
+
+    public function testImagePng( self ) -> Void:
+
+        """
+        Verify GET /image/png returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/image/png" ), "GET /image/png returns HTTP 200" )
+
+    public function testImageSvg( self ) -> Void:
+
+        """
+        Verify GET /image/svg returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/image/svg" ), "GET /image/svg returns HTTP 200" )
+
+    public function testImageWebp( self ) -> Void:
+
+        """
+        Verify GET /image/webp returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/image/webp" ), "GET /image/webp returns HTTP 200" )
+
+    public function testLinks( self ) -> Void:
+
+        """
+        Verify GET /links/:n follows its redirect to the link list.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/links/3" ), "GET /links/3 follows to HTTP 200" )
+
+    public function testPatch( self ) -> Void:
+
+        """
+        Verify PATCH /patch is accepted by httpbin.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendMethod( "/patch", "PATCH" ), "PATCH /patch returns HTTP 200" )
+
+    public function testPost( self ) -> Void:
+
+        """
+        Verify POST /post is accepted by httpbin.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendMethod( "/post", "POST" ), "POST /post returns HTTP 200" )
+
+    public function testPut( self ) -> Void:
+
+        """
+        Verify PUT /put is accepted by httpbin.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.sendMethod( "/put", "PUT" ), "PUT /put returns HTTP 200" )
+
+    public function testRange( self ) -> Void:
+
+        """
+        Verify GET /range/1024 with bounded streaming parameters.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/range/1024?duration=1&chunk_size=256" ), "GET /range/1024 returns HTTP 200" )
+
+    public function testRedirectTo( self ) -> Void:
+
+        """
+        Verify GET /redirect-to follows the default redirect target.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/redirect-to?url=/get" ), "GET /redirect-to follows to HTTP 200" )
+
+    public function testRedirectToWithStatus( self ) -> Void:
+
+        """
+        Verify GET /redirect-to follows an explicit 307 redirect.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/redirect-to?url=/get&status_code=307" ), "GET /redirect-to with status_code follows to HTTP 200" )
+
+    public function testRedirect( self ) -> Void:
+
+        """
+        Verify GET /redirect/2 follows redirect responses to the target.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/redirect/2" ), "GET /redirect/2 follows to HTTP 200" )
+
+    public function testRelativeRedirect( self ) -> Void:
+
+        """
+        Verify GET /relative-redirect/2 follows relative redirects.
+
+        Raises:
+            AssertionError: When the followed request is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request and redirects)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.follow( "/relative-redirect/2" ), "GET /relative-redirect/2 follows to HTTP 200" )
+
+    public function testResponseHeaders( self ) -> Void:
+
+        """
+        Verify GET /response-headers accepts a custom response header.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/response-headers?key=uranite" ), "GET /response-headers returns HTTP 200" )
+
+    public function testRobotsTxt( self ) -> Void:
+
+        """
+        Verify GET /robots.txt returns the robots policy.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/robots.txt" ), "GET /robots.txt returns HTTP 200" )
+
+    public function testStreamBytes( self ) -> Void:
+
+        """
+        Verify GET /stream-bytes/:n is reachable with a small size.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/stream-bytes/16" ), "GET /stream-bytes/16 returns HTTP 200" )
+
+    public function testStream( self ) -> Void:
+
+        """
+        Verify GET /stream/:n is reachable with a small line count.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/stream/2" ), "GET /stream/2 returns HTTP 200" )
+
+    public function testUnstable( self ) -> Void:
+
+        """
+        Verify GET /unstable returns an HTTP response without transport error.
+
+        The endpoint deliberately fails half the time, so only the presence
+        of a status code is asserted.
+
+        Raises:
+            AssertionError: When no HTTP status is received.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertTrue( self.get( "/unstable" ) > 0, "GET /unstable returns an HTTP status" )
+
+    public function testUserAgent( self ) -> Void:
+
+        """
+        Verify GET /user-agent returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/user-agent" ), "GET /user-agent returns HTTP 200" )
+
+    public function testUuid( self ) -> Void:
+
+        """
+        Verify GET /uuid returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/uuid" ), "GET /uuid returns HTTP 200" )
+
+    public function testXhrPost( self ) -> Void:
+
+        """
+        Verify GET /xhr/post returns the XHR POST demonstration page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/xhr/post" ), "GET /xhr/post returns HTTP 200" )
+
+    public function testXhrStatus400( self ) -> Void:
+
+        """
+        Verify GET /xhr/status/400 returns its demonstration page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/xhr/status/400" ), "GET /xhr/status/400 returns HTTP 200" )
+
+    public function testXhrStatus429( self ) -> Void:
+
+        """
+        Verify GET /xhr/status/429 returns an HTTP response.
+
+        The page may be rate limited, so only a positive status is asserted.
+
+        Raises:
+            AssertionError: When no HTTP status is received.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertTrue( self.get( "/xhr/status/429" ) > 0, "GET /xhr/status/429 returns an HTTP status" )
+
+    public function testXhrStatus500( self ) -> Void:
+
+        """
+        Verify GET /xhr/status/500 returns its demonstration page.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/xhr/status/500" ), "GET /xhr/status/500 returns HTTP 200" )
+
+    public function testXml( self ) -> Void:
+
+        """
+        Verify GET /xml returns a successful response.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/xml" ), "GET /xml returns HTTP 200" )
+
+    public function testZstd( self ) -> Void:
+
+        """
+        Verify GET /zstd is reachable through libcurl.
+
+        Raises:
+            AssertionError: When the status is not HTTP 200.
+
+        Complexity:
+            Time: O(duration of the HTTP request)
+            Space: O(1)
+        """
+
+        assertEqI64( 200, self.get( "/zstd" ), "GET /zstd returns HTTP 200" )
 
 public function main() -> I32:
-    DynamicLibrary curlLib = new DynamicLibrary( "libcurl.so.4" )
-    curlLib.open()
-    I64 CURL_GLOBAL_DEFAULT = 3
-    I64 CURLOPT_URL = 10002
-    Callable<I64,<I64>> globalInitFn = curlLib.lookupSymbol( "curl_global_init" ) as Callable<I64,<I64>>
-    I64 initResult = globalInitFn( CURL_GLOBAL_DEFAULT )
-    putsln( "curl_global_init: ", initResult )
-    Callable<I64,<>> easyInitFn = curlLib.lookupSymbol( "curl_easy_init" ) as Callable<I64,<>>
-    I64 handle = easyInitFn()
-    putsln( "curl handle: ", handle )
-    Callable<I64,<I64,I64,String>> setoptStrFn = curlLib.lookupSymbol( "curl_easy_setopt" ) as Callable<I64,<I64,I64,String>>
-    I64 setResult = setoptStrFn( handle, CURLOPT_URL, "https://httpbin.org/get" )
-    putsln( "curl_easy_setopt: ", setResult )
-    putsln( "--- response start ---" )
-    Callable<I64,<I64>> performFn = curlLib.lookupSymbol( "curl_easy_perform" ) as Callable<I64,<I64>>
-    I64 performResult = performFn( handle )
-    putsln( "--- response end ---" )
-    putsln( "curl_easy_perform: ", performResult )
-    Callable<Void,<I64>> cleanupFn = curlLib.lookupSymbol( "curl_easy_cleanup" ) as Callable<Void,<I64>>
-    cleanupFn( handle )
-    Callable<Void,<>> globalCleanupFn = curlLib.lookupSymbol( "curl_global_cleanup" ) as Callable<Void,<>>
-    globalCleanupFn()
-    curlLib.close()
-    putsln( "done" )
-    return 0
+
+    """
+    Execute the FFI test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    Test suite = new Test( "FFI" )
+    suite.run( "ffi errors", testFFIErrors )
+    suite.run( "dynamic library lifecycle", testDynamicLibraryLifecycle )
+    suite.run( "library load error", testLibraryLoadError )
+    suite.run( "symbol not found error", testSymbolNotFoundError )
+    suite.run( "foreign symbol", testForeignSymbol )
+    suite.run( "libcurl FFI calls", testLibcurlFFICalls )
+
+    HttpbinFFITest httpbin = new HttpbinFFITest()
+    suite.runCase( "httpbin /", httpbin, httpbin.testRoot )
+    suite.runCase( "httpbin /headers", httpbin, httpbin.testHeaders )
+    suite.runCase( "httpbin /html", httpbin, httpbin.testHtml )
+    suite.runCase( "httpbin /image", httpbin, httpbin.testImage )
+    suite.runCase( "httpbin /ip", httpbin, httpbin.testIp )
+    suite.runCase( "httpbin /json", httpbin, httpbin.testJson )
+    suite.runCase( "httpbin /status/:code", httpbin, httpbin.testStatus )
+    suite.runCase( "httpbin /xhr/get", httpbin, httpbin.testXhrGet )
+    suite.runCase( "httpbin /absolute-redirect/:n", httpbin, httpbin.testAbsoluteRedirect )
+    suite.runCase( "httpbin /anything/:anything", httpbin, httpbin.testAnything )
+    suite.runCase( "httpbin /base64/:value", httpbin, httpbin.testBase64Decode )
+    suite.runCase( "httpbin /base64/decode/:value", httpbin, httpbin.testBase64DecodeExplicit )
+    suite.runCase( "httpbin /base64/encode/:value", httpbin, httpbin.testBase64Encode )
+    suite.runCase( "httpbin /basic-auth/:user/:passwd", httpbin, httpbin.testBasicAuth )
+    suite.runCase( "httpbin /bearer", httpbin, httpbin.testBearer )
+    suite.runCase( "httpbin /brotli", httpbin, httpbin.testBrotli )
+    suite.runCase( "httpbin /bytes/:n", httpbin, httpbin.testBytes )
+    suite.runCase( "httpbin /cache", httpbin, httpbin.testCache )
+    suite.runCase( "httpbin /cache/:n", httpbin, httpbin.testCacheSeconds )
+    suite.runCase( "httpbin /cookies", httpbin, httpbin.testCookies )
+    suite.runCase( "httpbin /cookies/delete", httpbin, httpbin.testCookiesDelete )
+    suite.runCase( "httpbin /cookies/set", httpbin, httpbin.testCookiesSet )
+    suite.runCase( "httpbin /deflate", httpbin, httpbin.testDeflate )
+    suite.runCase( "httpbin /delay/:n", httpbin, httpbin.testDelay )
+    suite.runCase( "httpbin /delete", httpbin, httpbin.testDelete )
+    suite.runCase( "httpbin /deny", httpbin, httpbin.testDeny )
+    suite.runCase( "httpbin /digest-auth/:algorithm", httpbin, httpbin.testDigestAuthAlgorithm )
+    suite.runCase( "httpbin /digest-auth", httpbin, httpbin.testDigestAuthDefault )
+    suite.runCase( "httpbin /drip", httpbin, httpbin.testDrip )
+    suite.runCase( "httpbin /dump/request", httpbin, httpbin.testDumpRequest )
+    suite.runCase( "httpbin /encoding/utf8", httpbin, httpbin.testEncodingUtf8 )
+    suite.runCase( "httpbin /etag/:etag", httpbin, httpbin.testEtag )
+    suite.runCase( "httpbin /forms/post", httpbin, httpbin.testFormsPost )
+    suite.runCase( "httpbin /get", httpbin, httpbin.testGet )
+    suite.runCase( "httpbin /gzip", httpbin, httpbin.testGzip )
+    suite.runCase( "httpbin /head", httpbin, httpbin.testHead )
+    suite.runCase( "httpbin /hidden-basic-auth", httpbin, httpbin.testHiddenBasicAuth )
+    suite.runCase( "httpbin /html/schema", httpbin, httpbin.testHtmlSchema )
+    suite.runCase( "httpbin /hostname", httpbin, httpbin.testHostname )
+    suite.runCase( "httpbin /image/jpeg", httpbin, httpbin.testImageJpeg )
+    suite.runCase( "httpbin /image/png", httpbin, httpbin.testImagePng )
+    suite.runCase( "httpbin /image/svg", httpbin, httpbin.testImageSvg )
+    suite.runCase( "httpbin /image/webp", httpbin, httpbin.testImageWebp )
+    suite.runCase( "httpbin /links/:n", httpbin, httpbin.testLinks )
+    suite.runCase( "httpbin /patch", httpbin, httpbin.testPatch )
+    suite.runCase( "httpbin /post", httpbin, httpbin.testPost )
+    suite.runCase( "httpbin /put", httpbin, httpbin.testPut )
+    suite.runCase( "httpbin /range/1024", httpbin, httpbin.testRange )
+    suite.runCase( "httpbin /redirect-to", httpbin, httpbin.testRedirectTo )
+    suite.runCase( "httpbin /redirect-to?status_code", httpbin, httpbin.testRedirectToWithStatus )
+    suite.runCase( "httpbin /redirect/:n", httpbin, httpbin.testRedirect )
+    suite.runCase( "httpbin /relative-redirect/:n", httpbin, httpbin.testRelativeRedirect )
+    suite.runCase( "httpbin /response-headers", httpbin, httpbin.testResponseHeaders )
+    suite.runCase( "httpbin /robots.txt", httpbin, httpbin.testRobotsTxt )
+    suite.runCase( "httpbin /stream-bytes/:n", httpbin, httpbin.testStreamBytes )
+    suite.runCase( "httpbin /stream/:n", httpbin, httpbin.testStream )
+    suite.runCase( "httpbin /unstable", httpbin, httpbin.testUnstable )
+    suite.runCase( "httpbin /user-agent", httpbin, httpbin.testUserAgent )
+    suite.runCase( "httpbin /uuid", httpbin, httpbin.testUuid )
+    suite.runCase( "httpbin /xhr/post", httpbin, httpbin.testXhrPost )
+    suite.runCase( "httpbin /xhr/status/400", httpbin, httpbin.testXhrStatus400 )
+    suite.runCase( "httpbin /xhr/status/429", httpbin, httpbin.testXhrStatus429 )
+    suite.runCase( "httpbin /xhr/status/500", httpbin, httpbin.testXhrStatus500 )
+    suite.runCase( "httpbin /xml", httpbin, httpbin.testXml )
+    suite.runCase( "httpbin /zstd", httpbin, httpbin.testZstd )
+    return suite.exitCode()
