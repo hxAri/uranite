@@ -61,7 +61,7 @@ private function printIndented( String text, String indent ) -> Void:
 
     ArrayList<String> lines = split( text, "\n" )
     I64 index = 0
-    while index < lines.size():
+    while index < lines.size:
         putsln( indent + lines.get( index ) )
         index = index + 1
 
@@ -209,7 +209,7 @@ private function printFailureDetails( ?Error failure ) -> Void:
 
     if tracebackText != "":
         ArrayList<String> frameLines = split( tracebackText, "\n" )
-        I64 selectionIndex = frameLines.size() - 1
+        I64 selectionIndex = frameLines.size - 1
         while selectionIndex >= 0:
             String frameLine = frameLines.get( selectionIndex )
             String parsedFilename = callerFilenameFrom( frameLine )
@@ -221,7 +221,7 @@ private function printFailureDetails( ?Error failure ) -> Void:
             selectionIndex = selectionIndex - 1
 
         putsln( "             Traceback:" )
-        I64 printIndex = frameLines.size() - 1
+        I64 printIndex = frameLines.size - 1
         while printIndex >= 0:
             putsln( "               " + frameLines.get( printIndex ) )
             printIndex = printIndex - 1
@@ -239,15 +239,15 @@ private function printFailureDetails( ?Error failure ) -> Void:
 
     ArrayList<String> lines = split( content, "\n" )
     I64 target = lineNumber - 1
-    if target < 0 or target >= lines.size():
+    if target < 0 or target >= lines.size:
         return
 
     I64 first = target - 1
     if first < 0:
         first = 0
     I64 last = target + 1
-    if last >= lines.size():
-        last = lines.size() - 1
+    if last >= lines.size:
+        last = lines.size - 1
 
     String rendered = "at " + filename + ":" + intToString( lineNumber )
     I64 position = first
