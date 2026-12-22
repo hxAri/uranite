@@ -259,37 +259,28 @@ namespace uranite::semantic {
 	using FloatTypeSharedPointer = std::shared_ptr<FloatType>;
 	
 	/**
-	 * @brief Represents an array type with a fixed or dynamic size.
+	 * @brief Represents a dynamic array type.
 	 */
 	struct ArrayType : Type {
 		
 		/** @brief The type of the elements contained in the array. */
 		TypeSharedPointer elementType;
 		
-		/** @brief The static size of the array; -1 indicates the array is dynamic. */
-		int64_t size;
-		
 		/**
-		 * @brief Constructs an ArrayType with an element type and size.
+		 * @brief Constructs an ArrayType with an element type.
 		 * @param element The type of the individual elements.
-		 * @param size The total number of elements, or -1 for dynamic arrays.
 		 */
 		ArrayType(
-			TypeSharedPointer element,
-			int64_t size
+			TypeSharedPointer element
 		) : Type( Type::Kind::Array, "" ),
-			elementType( std::move( element ) ),
-			size( size ) {
+			elementType( std::move( element ) ) {
 		}
 		
 		/**
 		 * @brief Returns a string representation of the array type.
-		 * @return A string formatted as "[Type; Size]" or "[Type]".
+		 * @return A string formatted as "[Type]".
 		 */
 		std::string toString() const override {
-			if( this->size >= 0 ) {
-				return fmt::format( "[ {}; {} ]", this->elementType->toString(), this->size );
-			}
 			return fmt::format( "[ {} ]", this->elementType->toString() );
 		}
 	
@@ -517,6 +508,25 @@ namespace uranite::semantic {
 		std::string toString() const override {
 			return ( this->isMutable ? "*mut " : "*" ) + this->inner->toString();
 		}
+		
+		/**
+		 * @brief Compares pointer identity by pointee type and mutability.
+		 * @param other The other type reference to compare against.
+		 * @return True when both are pointers with the same pointee type and mutability.
+		 */
+		bool equals( const std::shared_ptr<Type>& other ) const override {
+			if( other == nullptr || other->kind != Type::Kind::Pointer ) {
+				return false;
+			}
+			std::shared_ptr<PointerType> otherPointer = std::static_pointer_cast<PointerType>( other );
+			if( this->isMutable != otherPointer->isMutable ) {
+				return false;
+			}
+			if( this->inner == nullptr || otherPointer->inner == nullptr ) {
+				return this->inner == otherPointer->inner;
+			}
+			return this->inner->equals( otherPointer->inner );
+		}
 	
 	};
 	
@@ -552,6 +562,25 @@ namespace uranite::semantic {
 		 */
 		std::string toString() const override {
 			return ( isMutable ? "&mut " : "&" ) + inner->toString();
+		}
+		
+		/**
+		 * @brief Compares reference identity by referenced type and mutability.
+		 * @param other The other type reference to compare against.
+		 * @return True when both are references with the same inner type and mutability.
+		 */
+		bool equals( const std::shared_ptr<Type>& other ) const override {
+			if( other == nullptr || other->kind != Type::Kind::Reference ) {
+				return false;
+			}
+			std::shared_ptr<ReferenceType> otherReference = std::static_pointer_cast<ReferenceType>( other );
+			if( this->isMutable != otherReference->isMutable ) {
+				return false;
+			}
+			if( this->inner == nullptr || otherReference->inner == nullptr ) {
+				return this->inner == otherReference->inner;
+			}
+			return this->inner->equals( otherReference->inner );
 		}
 	
 	};
@@ -1512,7 +1541,7 @@ namespace uranite::semantic {
 			 * @param size The static size of the array (default is -1 for dynamic).
 			 * @return A TypeSharedPointererence representing the array.
 			 */
-			TypeSharedPointer makeArray( TypeSharedPointer element, int64_t size = -1 );
+			TypeSharedPointer makeArray( TypeSharedPointer element );
 			
 			/**
 			 * @brief Creates a callable type for high-level function references.
