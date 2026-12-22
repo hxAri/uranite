@@ -85,6 +85,19 @@ namespace uranite::ir::mir {
 		void generateBitwise( const MIRInstruction& instruction );
 		void generateCastType( const MIRInstruction& instruction );
 		void generateCallFunction( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition );
+		/**
+		 * @brief Appends one call argument lowered to the target C ABI.
+		 *
+		 * Struct arguments are flattened into SysV AMD64 eightbyte values
+		 * (INTEGER/SSE) at the C boundary; every other type keeps its normal
+		 * Uranite representation.
+		 *
+		 * @param parameterType Declared parameter type at the call boundary.
+		 * @param argumentValue Raw LLVM value produced by Uranite lowering.
+		 * @param paramTypes Receives the LLVM parameter types for this argument.
+		 * @param arguments Receives the LLVM argument values for this argument.
+		 */
+		void appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments );
 		llvm::Value* emitCallOrInvoke( const MIRInstruction& instruction, llvm::Function* callee, std::vector<llvm::Value*>& arguments );
 		llvm::Value* emitIndirectCallOrInvoke( const MIRInstruction& instruction, llvm::FunctionType* calleeType, llvm::Value* calleePointer, std::vector<llvm::Value*>& arguments );
 		llvm::Value* reinterpretErasedPrimitiveResult( const MIRInstruction& instruction, llvm::Value* callResult );
