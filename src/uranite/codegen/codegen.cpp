@@ -3399,7 +3399,7 @@ namespace uranite::codegen {
 		}
 		if( forStatement.iterable->semanticType && forStatement.iterable->semanticType->kind == semantic::Type::Kind::Array ) {
 			semantic::ArrayTypeSharedPointer forArrayType = std::static_pointer_cast<semantic::ArrayType>( forStatement.iterable->semanticType );
-			int64_t forArraySizeLimit = forArrayType->size >= 0 ? forArrayType->size : 0;
+			int64_t forArraySizeLimit = 0;
 			llvm::Type* forArrayIndexType = llvm::Type::getInt64Ty( this->context );
 			llvm::Type* forArrayElemType = this->toLLVMType( forArrayType->elementType );
 			llvm::Value* forArrayIndexAlloca = this->createEntryBlockAllocation( forFunction, fmt::format( "{}.idx", forStatement.variable ), forArrayIndexType );
@@ -8700,9 +8700,6 @@ namespace uranite::codegen {
 			case semantic::Type::Kind::Array: {
 				semantic::ArrayTypeSharedPointer arrayType = std::static_pointer_cast<semantic::ArrayType>( type );
 				llvm::Type* arrayElementLLVMType = this->toLLVMType( arrayType->elementType );
-				if( arrayType->size >= 0 ) {
-					return llvm::ArrayType::get( arrayElementLLVMType, arrayType->size );
-				}
 				return llvm::StructType::get( this->context, {
 					llvm::PointerType::getUnqual( arrayElementLLVMType ),
 					llvm::Type::getInt64Ty( this->context )
