@@ -56,7 +56,7 @@ TEST_F( SemanticTypeTest, PrimitiveLookup ) {
 
 TEST_F( SemanticTypeTest, TypeArray ) {
 	uranite::semantic::TypeSharedPointer i32( this->registry->getInteger32() );
-	uranite::semantic::TypeSharedPointer array( this->registry->makeArray( i32, 10 ) );
+	uranite::semantic::TypeSharedPointer array( this->registry->makeArray( i32 ) );
 	EXPECT_NE( array, nullptr );
 	EXPECT_EQ( array->kind, uranite::semantic::Type::Kind::Array );
 }
