@@ -86,19 +86,7 @@ namespace uranite::formatter {
 			}
 			case ast::Node::Kind::ArrayType: {
 				ast::nodes::ArrayTypeNode& arrayType = static_cast<ast::nodes::ArrayTypeNode&>( *typeNode );
-				std::string result = "[" + this->typeToString( arrayType.elementType );
-				if( arrayType.size ) {
-					result+= "; ";
-					SourceWriter temporaryWriter( this->formattingRules_ );
-					std::swap( this->writer_, temporaryWriter );
-					this->isInlineExpression_ = true;
-					this->emitExpression( arrayType.size );
-					this->isInlineExpression_ = false;
-					result+= this->writer_.finalize();
-					std::swap( this->writer_, temporaryWriter );
-				}
-				result+= "]";
-				return result;
+				return "[" + this->typeToString( arrayType.elementType ) + "]";
 			}
 			case ast::Node::Kind::FunctionType: {
 				ast::nodes::FunctionTypeNode& functionType = static_cast<ast::nodes::FunctionTypeNode&>( *typeNode );
