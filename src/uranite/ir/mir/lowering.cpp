@@ -5021,6 +5021,47 @@ namespace uranite::ir::mir {
 		}
 	}
 	
+	int MIRLowering::typeSizeInBytes( const semantic::TypeSharedPointer& type ) {
+		if( type == nullptr ) {
+			return 1;
+		}
+		if( type->kind == semantic::Type::Kind::Pointer ||
+			type->kind == semantic::Type::Kind::Reference ||
+			type->kind == semantic::Type::Kind::Callable ||
+			type->kind == semantic::Type::Kind::Function ) {
+			return 8;
+		}
+		const std::string& sizeName = type->name;
+		if( sizeName == "I8" || sizeName == "U8" || sizeName == "Byte" || sizeName == "Char" ||
+			sizeName == "Boolean" || sizeName == "Bool" ) {
+			return 1;
+		}
+		if( sizeName == "I16" || sizeName == "U16" ) {
+			return 2;
+		}
+		if( sizeName == "I32" || sizeName == "U32" || sizeName == "F32" || sizeName == "Float" ) {
+			return 4;
+		}
+		if( sizeName == "I64" || sizeName == "U64" || sizeName == "F64" || sizeName == "Double" ||
+			sizeName == "Int" || sizeName == "UInt" || sizeName == "Integer" || sizeName == "Long" ) {
+			return 8;
+		}
+		std::string layoutName = type->qualified.empty() ? type->name : type->qualified;
+		size_t genericPosition = layoutName.find( '<' );
+		if( genericPosition != std::string::npos ) {
+			layoutName = layoutName.substr( 0, genericPosition );
+		}
+		if( this->currentModule != nullptr ) {
+			std::unordered_map<std::string, TypeLayoutDescriptor>::iterator layoutIterator =
+				this->currentModule->typeLayoutTable.find( layoutName );
+			if( layoutIterator != this->currentModule->typeLayoutTable.end() &&
+				layoutIterator->second.typeSizeInBytes > 0 ) {
+				return layoutIterator->second.typeSizeInBytes;
+			}
+		}
+		return 8;
+	}
+	
 	MIRVariableIdentifier MIRLowering::lowerBinaryOperation( hir::HIRBinaryOperation& hirBinaryOp ) {
 		if( hirBinaryOp.operatorKind == token::Type::KeywordAnd || hirBinaryOp.operatorKind == token::Type::KeywordOr ) {
 			return this->lowerLogicalOperation( hirBinaryOp );
@@ -5236,6 +5277,27 @@ namespace uranite::ir::mir {
 					return this->emitInstruction( negateInstruction );
 				}
 				return callResult;
+			}
+		}
+		if( leftType != nullptr && leftType->kind == semantic::Type::Kind::Pointer &&
+			( hirBinaryOp.operatorKind == token::Type::Plus || hirBinaryOp.operatorKind == token::Type::Minus ) ) {
+			semantic::PointerTypeSharedPointer pointerType = std::static_pointer_cast<semantic::PointerType>( leftType );
+			int elementSize = this->typeSizeInBytes( pointerType->inner );
+			if( elementSize > 1 ) {
+				semantic::TypeSharedPointer i64Type = this->typeRegistry != nullptr ? this->typeRegistry->getInteger64() : nullptr;
+				MIRInstruction strideConstant( MIRInstructionKind::ConstantInteger );
+				strideConstant.integerConstantValue = static_cast<uint64_t>( elementSize );
+				strideConstant.operandType = i64Type;
+				strideConstant.sourceLocation = hirBinaryOp.sourceLocation;
+				strideConstant.destinationVariable = this->currentFunction->allocateVariable( "_ptr_stride", i64Type, false );
+				MIRVariableIdentifier strideVariable = this->emitInstruction( strideConstant );
+				MIRInstruction scaleInstruction( MIRInstructionKind::MultiplyInteger );
+				scaleInstruction.sourceOperands.push_back( rightVariable );
+				scaleInstruction.sourceOperands.push_back( strideVariable );
+				scaleInstruction.operandType = i64Type;
+				scaleInstruction.sourceLocation = hirBinaryOp.sourceLocation;
+				scaleInstruction.destinationVariable = this->currentFunction->allocateVariable( "_ptr_offset", i64Type, false );
+				rightVariable = this->emitInstruction( scaleInstruction );
 			}
 		}
 		switch( hirBinaryOp.operatorKind ) {
