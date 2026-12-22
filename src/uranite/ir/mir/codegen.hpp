@@ -98,6 +98,13 @@ namespace uranite::ir::mir {
 		 * @param arguments Receives the LLVM argument values for this argument.
 		 */
 		void appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments );
+		/**
+		 * @brief Classifies a C struct into SysV AMD64 eightbyte types.
+		 *
+		 * @param structType LLVM struct type with the exact C layout.
+		 * @return One LLVM type per eightbyte, or empty when the struct must be passed indirectly (>16 bytes).
+		 */
+		std::vector<llvm::Type*> classifyCAbiStruct( llvm::StructType* structType );
 		llvm::Value* emitCallOrInvoke( const MIRInstruction& instruction, llvm::Function* callee, std::vector<llvm::Value*>& arguments );
 		llvm::Value* emitIndirectCallOrInvoke( const MIRInstruction& instruction, llvm::FunctionType* calleeType, llvm::Value* calleePointer, std::vector<llvm::Value*>& arguments );
 		llvm::Value* reinterpretErasedPrimitiveResult( const MIRInstruction& instruction, llvm::Value* callResult );
