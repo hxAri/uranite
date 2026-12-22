@@ -3175,7 +3175,16 @@ namespace uranite::ir::mir {
 				unsigned sourceBits = sourceValue->getType()->getIntegerBitWidth();
 				unsigned destBits = targetStoreType->getIntegerBitWidth();
 				if( sourceBits < destBits ) {
-					sourceValue = this->irBuilder.CreateSExt( sourceValue, targetStoreType, "sext.store" );
+					bool sourceIsUnsigned = sourceSemaType != nullptr &&
+						( descriptor::Builtin::unsignedOopNames.count( sourceSemaType->name ) > 0 ||
+						  ( sourceSemaType->kind == semantic::Type::Kind::Integer && sourceSemaType->name.empty() == false &&
+							sourceSemaType->name[0] == 'u' ) );
+					if( sourceIsUnsigned ) {
+						sourceValue = this->irBuilder.CreateZExt( sourceValue, targetStoreType, "zext.store" );
+					}
+					else {
+						sourceValue = this->irBuilder.CreateSExt( sourceValue, targetStoreType, "sext.store" );
+					}
 				}
 				else if( sourceBits > destBits ) {
 					sourceValue = this->irBuilder.CreateTrunc( sourceValue, targetStoreType, "trunc.store" );
@@ -3772,6 +3781,13 @@ namespace uranite::ir::mir {
 				return;
 		}
 		if( result != nullptr ) {
+			if( instruction.operandType != nullptr &&
+				instruction.operandType->kind == semantic::Type::Kind::Pointer &&
+				result->getType()->isIntegerTy() ) {
+				result = this->irBuilder.CreateIntToPtr(
+					result, llvm::PointerType::getUnqual( this->llvmContext ), "ptr.arith"
+				);
+			}
 			this->setVariableValue( instruction.destinationVariable, result );
 		}
 	}
@@ -4290,6 +4306,124 @@ namespace uranite::ir::mir {
 		if( result != nullptr ) {
 			this->setVariableValue( instruction.destinationVariable, result );
 		}
+	}
+	
+	void MIRCodegen::appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments ) {
+		if( parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct &&
+			argumentValue != nullptr && argumentValue->getType()->isPointerTy() ) {
+			std::string structTypeName = parameterType->qualified.empty() ? parameterType->name : parameterType->qualified;
+			llvm::StructType* cStructType = llvm::StructType::getTypeByName( this->llvmContext, structTypeName );
+			if( cStructType == nullptr ) {
+				cStructType = llvm::StructType::getTypeByName( this->llvmContext, parameterType->name );
+			}
+			if( cStructType != nullptr && cStructType->isOpaque() == false ) {
+				const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+				uint64_t structSize = dataLayout.getTypeAllocSize( cStructType );
+				if( structSize > 0 && structSize <= 16 ) {
+					size_t eightbyteCount = static_cast<size_t>( ( structSize + 7 ) / 8 );
+					std::vector<bool> integerClass( eightbyteCount, false );
+					std::vector<int> floatCounts( eightbyteCount, 0 );
+					std::vector<bool> doubleClass( eightbyteCount, false );
+					const llvm::StructLayout* structLayout = dataLayout.getStructLayout( cStructType );
+					std::function<void( llvm::Type*, uint64_t )> classifyType =
+						[&]( llvm::Type* fieldType, uint64_t fieldOffset ) {
+							uint64_t fieldSize = dataLayout.getTypeAllocSize( fieldType );
+							size_t firstEightbyte = static_cast<size_t>( fieldOffset / 8 );
+							size_t lastEightbyte = static_cast<size_t>( ( fieldOffset + ( fieldSize > 0 ? fieldSize - 1 : 0 ) ) / 8 );
+							if( fieldType->isStructTy() && fieldType->isSized() ) {
+								llvm::StructType* nestedStruct = static_cast<llvm::StructType*>( fieldType );
+								const llvm::StructLayout* nestedLayout = dataLayout.getStructLayout( nestedStruct );
+								for( unsigned nestedIndex = 0; nestedIndex < nestedStruct->getNumElements(); nestedIndex++ ) {
+									classifyType( nestedStruct->getElementType( nestedIndex ), fieldOffset + nestedLayout->getElementOffset( nestedIndex ) );
+								}
+								return;
+							}
+							for( size_t eightbyte = firstEightbyte; eightbyte <= lastEightbyte && eightbyte < eightbyteCount; eightbyte++ ) {
+								if( fieldType->isFloatingPointTy() ) {
+									if( fieldType->isDoubleTy() ) {
+										doubleClass[eightbyte] = true;
+									}
+									else {
+										floatCounts[eightbyte]++;
+									}
+								}
+								else if( fieldType->isVectorTy() ) {
+									llvm::VectorType* vectorType = static_cast<llvm::VectorType*>( fieldType );
+									llvm::Type* elementType = vectorType->getElementType();
+									uint64_t elementSize = dataLayout.getTypeAllocSize( elementType );
+									uint64_t elementCount = elementSize > 0 ? dataLayout.getTypeAllocSize( fieldType ) / elementSize : 0;
+									if( elementType->isDoubleTy() ) {
+										doubleClass[eightbyte] = true;
+									}
+									else {
+										floatCounts[eightbyte] += static_cast<int>( elementCount );
+									}
+								}
+								else {
+									integerClass[eightbyte] = true;
+								}
+							}
+						};
+					for( unsigned fieldIndex = 0; fieldIndex < cStructType->getNumElements(); fieldIndex++ ) {
+						classifyType( cStructType->getElementType( fieldIndex ), structLayout->getElementOffset( fieldIndex ) );
+					}
+					llvm::Value* bytePointer = this->irBuilder.CreateBitCast(
+						argumentValue, llvm::PointerType::getUnqual( this->llvmContext ), "abi.struct.ptr"
+					);
+					llvm::Type* i8Type = llvm::Type::getInt8Ty( this->llvmContext );
+					for( size_t eightbyte = 0; eightbyte < eightbyteCount; eightbyte++ ) {
+						uint64_t remainingBytes = structSize - eightbyte * 8;
+						uint64_t eightbyteBytes = remainingBytes < 8 ? remainingBytes : 8;
+						llvm::Type* abiType = nullptr;
+						if( integerClass[eightbyte] ) {
+							abiType = llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( eightbyteBytes * 8 ) );
+						}
+						else if( doubleClass[eightbyte] ) {
+							abiType = llvm::Type::getDoubleTy( this->llvmContext );
+						}
+						else if( floatCounts[eightbyte] >= 2 ) {
+							abiType = llvm::FixedVectorType::get( llvm::Type::getFloatTy( this->llvmContext ), 2 );
+						}
+						else if( floatCounts[eightbyte] == 1 ) {
+							abiType = llvm::Type::getFloatTy( this->llvmContext );
+						}
+						else {
+							abiType = llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( eightbyteBytes * 8 ) );
+						}
+						llvm::Value* eightbytePointer = this->irBuilder.CreateGEP(
+							i8Type, bytePointer,
+							llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), eightbyte * 8 ),
+							"abi.eb.gep"
+						);
+						llvm::LoadInst* eightbyteLoad = this->irBuilder.CreateLoad( abiType, eightbytePointer, "abi.eb.load" );
+						eightbyteLoad->setAlignment( llvm::Align( 1 ) );
+						paramTypes.push_back( abiType );
+						arguments.push_back( eightbyteLoad );
+					}
+					return;
+				}
+			}
+		}
+		llvm::Type* expectedType = this->toLLVMType( parameterType );
+		paramTypes.push_back( expectedType );
+		if( argumentValue != nullptr && argumentValue->getType() != expectedType ) {
+			if( argumentValue->getType()->isIntegerTy() && expectedType->isFloatingPointTy() ) {
+				argumentValue = this->irBuilder.CreateSIToFP( argumentValue, expectedType, "arg.itof" );
+			}
+			else if( argumentValue->getType()->isFloatingPointTy() && expectedType->isIntegerTy() ) {
+				argumentValue = this->irBuilder.CreateFPToSI( argumentValue, expectedType, "arg.ftoi" );
+			}
+			else if( argumentValue->getType()->isIntegerTy() && expectedType->isIntegerTy() ) {
+				argumentValue = this->irBuilder.CreateIntCast( argumentValue, expectedType, true, "arg.icast" );
+			}
+			else if( argumentValue->getType()->isIntegerTy() && expectedType->isPointerTy() ) {
+				argumentValue = this->irBuilder.CreateIntToPtr( argumentValue, expectedType, "arg.itop" );
+			}
+			else if( argumentValue->getType()->isPointerTy() && expectedType->isIntegerTy() ) {
+				argumentValue = this->irBuilder.CreatePtrToInt( argumentValue, expectedType, "arg.ptoi" );
+			}
+		}
+		arguments.push_back( argumentValue );
 	}
 	
 	void MIRCodegen::generateCallFunction( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition ) {
@@ -7161,30 +7295,25 @@ namespace uranite::ir::mir {
 					semantic::CallableTypeSharedPointer callableType = std::static_pointer_cast<semantic::CallableType>( calleeVariableType );
 					if( callableType->returnType != nullptr ) {
 						returnType = this->toLLVMType( callableType->returnType );
+						if( callableType->returnType->kind == semantic::Type::Kind::Struct ) {
+							std::string returnStructName = callableType->returnType->qualified.empty()
+								? callableType->returnType->name : callableType->returnType->qualified;
+							llvm::StructType* returnStructType = llvm::StructType::getTypeByName( this->llvmContext, returnStructName );
+							if( returnStructType == nullptr ) {
+								returnStructType = llvm::StructType::getTypeByName( this->llvmContext, callableType->returnType->name );
+							}
+							if( returnStructType != nullptr ) {
+								returnType = returnStructType;
+							}
+						}
 					}
 					if( callableType->parameterTypes.empty() == false ) {
+						std::vector<llvm::Value*> rawArguments = arguments;
 						paramTypes.clear();
-						for( const semantic::TypeSharedPointer& parameterType : callableType->parameterTypes ) {
-							paramTypes.push_back( this->toLLVMType( parameterType ) );
-						}
-						for( size_t argumentIndex = 0; argumentIndex < arguments.size(); argumentIndex++ ) {
-							if( argumentIndex < paramTypes.size() && arguments[argumentIndex]->getType() != paramTypes[argumentIndex] ) {
-								if( arguments[argumentIndex]->getType()->isIntegerTy() && paramTypes[argumentIndex]->isFloatingPointTy() ) {
-									arguments[argumentIndex] = this->irBuilder.CreateSIToFP( arguments[argumentIndex], paramTypes[argumentIndex], "arg.itof" );
-								}
-								else if( arguments[argumentIndex]->getType()->isFloatingPointTy() && paramTypes[argumentIndex]->isIntegerTy() ) {
-									arguments[argumentIndex] = this->irBuilder.CreateFPToSI( arguments[argumentIndex], paramTypes[argumentIndex], "arg.ftoi" );
-								}
-								else if( arguments[argumentIndex]->getType()->isIntegerTy() && paramTypes[argumentIndex]->isIntegerTy() ) {
-									arguments[argumentIndex] = this->irBuilder.CreateIntCast( arguments[argumentIndex], paramTypes[argumentIndex], true, "arg.icast" );
-								}
-								else if( arguments[argumentIndex]->getType()->isIntegerTy() && paramTypes[argumentIndex]->isPointerTy() ) {
-									arguments[argumentIndex] = this->irBuilder.CreateIntToPtr( arguments[argumentIndex], paramTypes[argumentIndex], "arg.itop" );
-								}
-								else if( arguments[argumentIndex]->getType()->isPointerTy() && paramTypes[argumentIndex]->isIntegerTy() ) {
-									arguments[argumentIndex] = this->irBuilder.CreatePtrToInt( arguments[argumentIndex], paramTypes[argumentIndex], "arg.ptoi" );
-								}
-							}
+						arguments.clear();
+						for( size_t argumentIndex = 0; argumentIndex < callableType->parameterTypes.size(); argumentIndex++ ) {
+							llvm::Value* rawArgument = argumentIndex < rawArguments.size() ? rawArguments[argumentIndex] : nullptr;
+							this->appendCAbiArgument( callableType->parameterTypes[argumentIndex], rawArgument, paramTypes, arguments );
 						}
 					}
 				}
@@ -7202,7 +7331,17 @@ namespace uranite::ir::mir {
 				}
 				llvm::Value* callResult = this->emitIndirectCallOrInvoke( instruction, indirectCallType, calleePointer, arguments );
 				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
-					this->setVariableValue( instruction.destinationVariable, callResult );
+					if( callResult->getType()->isStructTy() ) {
+						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
+						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
+							structReturnFunction, "ffi.struct.ret", callResult->getType()
+						);
+						this->irBuilder.CreateStore( callResult, structReturnStorage );
+						this->setVariableValue( instruction.destinationVariable, structReturnStorage );
+					}
+					else {
+						this->setVariableValue( instruction.destinationVariable, callResult );
+					}
 				}
 				return;
 			}
@@ -8334,6 +8473,37 @@ namespace uranite::ir::mir {
 				}
 			}
 			arguments.push_back( argumentValue );
+		}
+		if( callee->isVarArg() && expectedParamCount < arguments.size() ) {
+			llvm::Type* promotedIntegerType = llvm::Type::getInt32Ty( this->llvmContext );
+			llvm::Type* promotedFloatType = llvm::Type::getDoubleTy( this->llvmContext );
+			for( size_t variadicIndex = expectedParamCount; variadicIndex < arguments.size(); variadicIndex++ ) {
+				llvm::Value* variadicValue = arguments[variadicIndex];
+				if( variadicValue == nullptr ) {
+					continue;
+				}
+				if( variadicValue->getType()->isFloatTy() ) {
+					arguments[variadicIndex] = this->irBuilder.CreateFPExt( variadicValue, promotedFloatType, "varg.fpext" );
+				}
+				else if( variadicValue->getType()->isIntegerTy() &&
+					variadicValue->getType()->getIntegerBitWidth() < 32 ) {
+					bool isUnsigned = variadicValue->getType()->isIntegerTy( 1 );
+					if( isUnsigned == false ) {
+						std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator descriptorIterator =
+							functionDefinition.variableDescriptorTable.find( instruction.sourceOperands[variadicIndex] );
+						if( descriptorIterator != functionDefinition.variableDescriptorTable.end() &&
+							descriptorIterator->second.variableType != nullptr ) {
+							semantic::TypeSharedPointer variadicType = descriptorIterator->second.variableType;
+							isUnsigned = descriptor::Builtin::unsignedOopNames.count( variadicType->name ) > 0 ||
+								( variadicType->kind == semantic::Type::Kind::Integer &&
+								  variadicType->name.empty() == false && variadicType->name[0] == 'u' );
+						}
+					}
+					arguments[variadicIndex] = isUnsigned
+						? this->irBuilder.CreateZExt( variadicValue, promotedIntegerType, "varg.zext" )
+						: this->irBuilder.CreateSExt( variadicValue, promotedIntegerType, "varg.sext" );
+				}
+			}
 		}
 		if( instruction.keywordArgumentKeys.empty() == false &&
 			arguments.size() < expectedParamCount ) {
