@@ -2941,6 +2941,15 @@ namespace uranite::ir::mir {
  		if( targetStoreType == nullptr ) {
  			return;
  		}
+  		if( sourceValue->getType()->isStructTy() && targetStoreType->isPointerTy() ) {
+  			llvm::Function* structBindingFunction = this->irBuilder.GetInsertBlock()->getParent();
+  			llvm::AllocaInst* structBindingStorage = this->createEntryBlockAllocation(
+  				structBindingFunction, "struct.binding", sourceValue->getType()
+  			);
+  			this->irBuilder.CreateStore( sourceValue, structBindingStorage );
+  			this->irBuilder.CreateStore( structBindingStorage, destinationPointer );
+  			return;
+  		}
  		semantic::TypeSharedPointer destinationSemaType = nullptr;
  		std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator destinationDescriptorIter = functionDefinition.variableDescriptorTable.find( instruction.destinationVariable );
  		if( destinationDescriptorIter != functionDefinition.variableDescriptorTable.end() ) {
@@ -4306,6 +4315,85 @@ namespace uranite::ir::mir {
 		if( result != nullptr ) {
 			this->setVariableValue( instruction.destinationVariable, result );
 		}
+	}
+	
+	std::vector<llvm::Type*> MIRCodegen::classifyCAbiStruct( llvm::StructType* structType ) {
+		std::vector<llvm::Type*> abiTypes;
+		if( structType == nullptr || structType->isOpaque() ) {
+			return abiTypes;
+		}
+		const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+		uint64_t structSize = dataLayout.getTypeAllocSize( structType );
+		if( structSize == 0 || structSize > 16 ) {
+			return abiTypes;
+		}
+		size_t eightbyteCount = static_cast<size_t>( ( structSize + 7 ) / 8 );
+		std::vector<bool> integerClass( eightbyteCount, false );
+		std::vector<int> floatCounts( eightbyteCount, 0 );
+		std::vector<bool> doubleClass( eightbyteCount, false );
+		const llvm::StructLayout* structLayout = dataLayout.getStructLayout( structType );
+		std::function<void( llvm::Type*, uint64_t )> classifyType =
+			[&]( llvm::Type* fieldType, uint64_t fieldOffset ) {
+				uint64_t fieldSize = dataLayout.getTypeAllocSize( fieldType );
+				size_t firstEightbyte = static_cast<size_t>( fieldOffset / 8 );
+				size_t lastEightbyte = static_cast<size_t>( ( fieldOffset + ( fieldSize > 0 ? fieldSize - 1 : 0 ) ) / 8 );
+				if( fieldType->isStructTy() && fieldType->isSized() ) {
+					llvm::StructType* nestedStruct = static_cast<llvm::StructType*>( fieldType );
+					const llvm::StructLayout* nestedLayout = dataLayout.getStructLayout( nestedStruct );
+					for( unsigned nestedIndex = 0; nestedIndex < nestedStruct->getNumElements(); nestedIndex++ ) {
+						classifyType( nestedStruct->getElementType( nestedIndex ), fieldOffset + nestedLayout->getElementOffset( nestedIndex ) );
+					}
+					return;
+				}
+				for( size_t eightbyte = firstEightbyte; eightbyte <= lastEightbyte && eightbyte < eightbyteCount; eightbyte++ ) {
+					if( fieldType->isFloatingPointTy() ) {
+						if( fieldType->isDoubleTy() ) {
+							doubleClass[eightbyte] = true;
+						}
+						else {
+							floatCounts[eightbyte]++;
+						}
+					}
+					else if( fieldType->isVectorTy() ) {
+						llvm::VectorType* vectorType = static_cast<llvm::VectorType*>( fieldType );
+						llvm::Type* elementType = vectorType->getElementType();
+						uint64_t elementSize = dataLayout.getTypeAllocSize( elementType );
+						uint64_t elementCount = elementSize > 0 ? dataLayout.getTypeAllocSize( fieldType ) / elementSize : 0;
+						if( elementType->isDoubleTy() ) {
+							doubleClass[eightbyte] = true;
+						}
+						else {
+							floatCounts[eightbyte] += static_cast<int>( elementCount );
+						}
+					}
+					else {
+						integerClass[eightbyte] = true;
+					}
+				}
+			};
+		for( unsigned fieldIndex = 0; fieldIndex < structType->getNumElements(); fieldIndex++ ) {
+			classifyType( structType->getElementType( fieldIndex ), structLayout->getElementOffset( fieldIndex ) );
+		}
+		for( size_t eightbyte = 0; eightbyte < eightbyteCount; eightbyte++ ) {
+			uint64_t remainingBytes = structSize - eightbyte * 8;
+			uint64_t eightbyteBytes = remainingBytes < 8 ? remainingBytes : 8;
+			if( integerClass[eightbyte] ) {
+				abiTypes.push_back( llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( eightbyteBytes * 8 ) ) );
+			}
+			else if( doubleClass[eightbyte] ) {
+				abiTypes.push_back( llvm::Type::getDoubleTy( this->llvmContext ) );
+			}
+			else if( floatCounts[eightbyte] >= 2 ) {
+				abiTypes.push_back( llvm::FixedVectorType::get( llvm::Type::getFloatTy( this->llvmContext ), 2 ) );
+			}
+			else if( floatCounts[eightbyte] == 1 ) {
+				abiTypes.push_back( llvm::Type::getFloatTy( this->llvmContext ) );
+			}
+			else {
+				abiTypes.push_back( llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( eightbyteBytes * 8 ) ) );
+			}
+		}
+		return abiTypes;
 	}
 	
 	void MIRCodegen::appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments ) {
@@ -7288,6 +7376,8 @@ namespace uranite::ir::mir {
 					}
 				}
 				llvm::Type* returnType = llvm::Type::getInt64Ty( this->llvmContext );
+				std::vector<llvm::Type*> returnAbiTypes;
+				llvm::StructType* originalReturnStructType = nullptr;
 				if( instruction.operandType != nullptr ) {
 					returnType = this->toLLVMType( instruction.operandType );
 				}
@@ -7298,12 +7388,19 @@ namespace uranite::ir::mir {
 						if( callableType->returnType->kind == semantic::Type::Kind::Struct ) {
 							std::string returnStructName = callableType->returnType->qualified.empty()
 								? callableType->returnType->name : callableType->returnType->qualified;
-							llvm::StructType* returnStructType = llvm::StructType::getTypeByName( this->llvmContext, returnStructName );
-							if( returnStructType == nullptr ) {
-								returnStructType = llvm::StructType::getTypeByName( this->llvmContext, callableType->returnType->name );
+							originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, returnStructName );
+							if( originalReturnStructType == nullptr ) {
+								originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, callableType->returnType->name );
 							}
-							if( returnStructType != nullptr ) {
-								returnType = returnStructType;
+							returnAbiTypes = this->classifyCAbiStruct( originalReturnStructType );
+							if( returnAbiTypes.size() == 1 ) {
+								returnType = returnAbiTypes[0];
+							}
+							else if( returnAbiTypes.size() > 1 ) {
+								returnType = llvm::StructType::get( this->llvmContext, returnAbiTypes );
+							}
+							else if( originalReturnStructType != nullptr ) {
+								returnType = originalReturnStructType;
 							}
 						}
 					}
@@ -7331,7 +7428,29 @@ namespace uranite::ir::mir {
 				}
 				llvm::Value* callResult = this->emitIndirectCallOrInvoke( instruction, indirectCallType, calleePointer, arguments );
 				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
-					if( callResult->getType()->isStructTy() ) {
+					if( returnAbiTypes.empty() == false && originalReturnStructType != nullptr ) {
+						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
+						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
+							structReturnFunction, "ffi.struct.ret", originalReturnStructType
+						);
+						for( size_t eightbyteIndex = 0; eightbyteIndex < returnAbiTypes.size(); eightbyteIndex++ ) {
+							llvm::Value* eightbyteValue = callResult;
+							if( returnAbiTypes.size() > 1 ) {
+								eightbyteValue = this->irBuilder.CreateExtractValue(
+									callResult, static_cast<unsigned>( eightbyteIndex ), "abi.ret.eb"
+								);
+							}
+							llvm::Value* eightbytePointer = this->irBuilder.CreateGEP(
+								llvm::Type::getInt8Ty( this->llvmContext ), structReturnStorage,
+								llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), eightbyteIndex * 8 ),
+								"abi.ret.gep"
+							);
+							llvm::StoreInst* eightbyteStore = this->irBuilder.CreateStore( eightbyteValue, eightbytePointer );
+							eightbyteStore->setAlignment( llvm::Align( 1 ) );
+						}
+						this->setVariableValue( instruction.destinationVariable, structReturnStorage );
+					}
+					else if( callResult->getType()->isStructTy() ) {
 						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
 						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
 							structReturnFunction, "ffi.struct.ret", callResult->getType()
