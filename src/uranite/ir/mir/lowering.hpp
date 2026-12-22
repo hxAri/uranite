@@ -84,6 +84,8 @@ namespace uranite::ir::mir {
 		// Names declared anywhere in the HIR module.
 		std::unordered_set<std::string> resolvableNames;
 		MIRVariableIdentifier lowerBinaryOperation( hir::HIRBinaryOperation& hirBinaryOp );
+		// Byte size used to scale pointer arithmetic for the given element type.
+		int typeSizeInBytes( const semantic::TypeSharedPointer& type );
 		// Short-circuiting lowering for logical and/or.
 		MIRVariableIdentifier lowerLogicalOperation( hir::HIRBinaryOperation& hirBinaryOp );
 		// Normalize any value to a proper boolean (double negation).
