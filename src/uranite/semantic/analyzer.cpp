@@ -1407,6 +1407,13 @@ namespace uranite::semantic {
 			case token::Type::Star: {
 				bool leftIsNumeric = leftSideType->isNumeric() || descriptor::Builtin::numericOopNames.count( leftSideType->name ) > 0;
 				bool rightIsNumeric = rightSideType->isNumeric() || descriptor::Builtin::numericOopNames.count( rightSideType->name ) > 0;
+				if( leftSideType->kind == Type::Kind::Pointer && rightIsNumeric &&
+					( expression.operation == token::Type::Plus || expression.operation == token::Type::Minus ) ) {
+					if( this->currentScope->isInsideUnsafe() == false ) {
+						this->diagnostic.error( expression.source, "pointer arithmetic requires \"unsafe\" block" );
+					}
+					return leftSideType;
+				}
 				if( leftIsNumeric && rightIsNumeric ) {
 					bool leftIsFloat = leftSideType->isFloatingPoint() || descriptor::Builtin::floatOopNames.count( leftSideType->name ) > 0;
 					bool rightIsFloat = rightSideType->isFloatingPoint() || descriptor::Builtin::floatOopNames.count( rightSideType->name ) > 0;
@@ -6536,7 +6543,7 @@ namespace uranite::semantic {
 					}
 					if( targetType->kind == Type::Kind::Array ) {
 						ArrayTypeSharedPointer arrayType = std::static_pointer_cast<ArrayType>( targetType );
-						return this->typeRegistry.makeArray( substituteType( arrayType->elementType, substitutionMap ), arrayType->size );
+						return this->typeRegistry.makeArray( substituteType( arrayType->elementType, substitutionMap ) );
 					}
 					if( targetType->kind == Type::Kind::Future ) {
 						return this->typeRegistry.makeFuture( substituteType( std::static_pointer_cast<FutureType>( targetType )->innerType, substitutionMap ) );
@@ -7075,7 +7082,7 @@ namespace uranite::semantic {
 		}
 		if( type->kind == Type::Kind::Array ) {
 			ArrayTypeSharedPointer arrayType = std::static_pointer_cast<ArrayType>( type );
-			return this->typeRegistry.makeArray( this->substituteGenericParameters( arrayType->elementType, substitutionMap ), arrayType->size );
+			return this->typeRegistry.makeArray( this->substituteGenericParameters( arrayType->elementType, substitutionMap ) );
 		}
 		if( type->kind == Type::Kind::Future ) {
 			return this->typeRegistry.makeFuture( this->substituteGenericParameters( std::static_pointer_cast<FutureType>( type )->innerType, substitutionMap ) );
