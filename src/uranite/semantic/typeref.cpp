@@ -625,8 +625,8 @@ namespace uranite::semantic {
 		return this->lookupPrimitive( name );
 	}
 	
-	TypeSharedPointer Registry::makeArray( TypeSharedPointer element, int64_t size ) {
-		return std::make_shared<ArrayType>( std::move( element ), size );
+	TypeSharedPointer Registry::makeArray( TypeSharedPointer element ) {
+		return std::make_shared<ArrayType>( std::move( element ) );
 	}
 	
 	TypeSharedPointer Registry::makeCallable( TypeSharedPointer returnType, std::vector<TypeSharedPointer> parameters ) {
