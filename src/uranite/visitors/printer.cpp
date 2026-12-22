@@ -74,10 +74,6 @@ namespace uranite::visitors {
 				ast::nodes::ArrayTypeNode& arrayTypeNode = static_cast<ast::nodes::ArrayTypeNode&>( *type );
 				this->write( "[" );
 				this->printType( arrayTypeNode.elementType );
-				if( arrayTypeNode.size ) {
-					this->write( "; " );
-					this->visitExpression( arrayTypeNode.size );
-				}
 				this->write( "]" );
 				break;
 			}
