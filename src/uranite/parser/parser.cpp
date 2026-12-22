@@ -332,6 +332,14 @@ namespace uranite::parser {
 			return std::make_shared<ast::nodes::ArrayExpression>( std::vector<ast::nodes::ExpressionSharedPointer>{}, source );
 		}
 		ast::nodes::ExpressionSharedPointer firstExpression = parseExpression();
+		// if( this->check( token::Type::Semicolon ) ) {
+		// 	this->diagnostic.error(
+		// 		this->current().source,
+		// 		"fixed-size array type \"[T; N]\" is not supported in Uranite; use \"ArrayList<T>\" or \"Memory<T>\""
+		// 	);
+		// 	this->advance();
+		// 	this->parseExpression();
+		// }
 		if( this->check( token::Type::KeywordFor ) ) {
 			this->advance();
 			ast::nodes::TypeNodeSharedPointer variableType;
@@ -483,16 +491,49 @@ namespace uranite::parser {
 			ast::nodes::TypeNodeSharedPointer inner = this->parseTypeNode();
 			return std::make_shared<ast::nodes::PointerTypeNode>( inner, isMutable, source );
 		}
-		if( this->check( token::Type::LeftBracket ) ) {
+		if( this->check( token::Type::Power ) ) {
 			this->advance();
-			ast::nodes::TypeNodeSharedPointer elementType = this->parseTypeNode();
-			ast::nodes::ExpressionSharedPointer size;
-			if( this->match( token::Type::Semicolon ) ) {
-				size = this->parseExpression();
-			}
-			this->expect( token::Type::RightBracket, "expected ']' in array type" );
-			return std::make_shared<ast::nodes::ArrayTypeNode>( elementType, size, source );
+			bool isMutable = this->match( token::Type::KeywordMutable );
+			ast::nodes::TypeNodeSharedPointer inner = this->parseTypeNode();
+			ast::nodes::TypeNodeSharedPointer innerPointer = std::make_shared<ast::nodes::PointerTypeNode>( inner, false, source );
+			return std::make_shared<ast::nodes::PointerTypeNode>( innerPointer, isMutable, source );
 		}
+		// if( this->check( token::Type::LeftBracket ) ) {
+		// 	lookup::SourceSharedPointer bracketSource = this->current().source;
+		// 	this->advance();
+		// 	int bracketDepth = 1;
+		// 	bool hasFixedSize = false;
+		// 	std::string recoveredTypeName;
+		// 	while( bracketDepth > 0 && this->check( token::Type::Eof ) == false ) {
+		// 		if( this->check( token::Type::LeftBracket ) ) {
+		// 			bracketDepth++;
+		// 		}
+		// 		else if( this->check( token::Type::RightBracket ) ) {
+		// 			bracketDepth--;
+		// 			if( bracketDepth == 0 ) {
+		// 				this->advance();
+		// 				break;
+		// 			}
+		// 		}
+		// 		else if( this->check( token::Type::Semicolon ) && bracketDepth == 1 ) {
+		// 			hasFixedSize = true;
+		// 		}
+		// 		else if( recoveredTypeName.empty() && this->check( token::Type::Identifier ) ) {
+		// 			recoveredTypeName = this->current().value;
+		// 		}
+		// 		this->advance();
+		// 	}
+		// 	if( hasFixedSize ) {
+		// 		this->diagnostic.error( bracketSource, "fixed-size array type \"[T; N]\" is not supported in Uranite; use \"ArrayList<T>\" or \"Memory<T>\"" );
+		// 	}
+		// 	else {
+		// 		this->diagnostic.error( bracketSource, "array type syntax \"[T]\" is not supported in Uranite; use \"ArrayList<T>\" or \"Memory<T>\"" );
+		// 	}
+		// 	if( recoveredTypeName.empty() ) {
+		// 		recoveredTypeName = "Void";
+		// 	}
+		// 	return std::make_shared<ast::nodes::SimpleTypeNode>( recoveredTypeName, bracketSource );
+		// }
 		if( this->check( token::Type::LeftParenthesis ) ) {
 			this->advance();
 			std::vector<ast::nodes::TypeNodeSharedPointer> elements;
@@ -713,7 +754,8 @@ namespace uranite::parser {
 					}
 					this->expectNewline( "use statement" );
 				}
-				else if( this->check( token::Type::Identifier ) || this->check( token::Type::Question ) ) {
+				else if( this->check( token::Type::Identifier ) || this->check( token::Type::Question ) ||
+					this->check( token::Type::Star ) || this->check( token::Type::Power ) ) {
 					ast::nodes::FieldDeclarationSharedPointer field = this->parseFieldDeclaration( memberAccess );
 					if( memberFinal ) {
 						field->isFinal = true;
@@ -727,6 +769,12 @@ namespace uranite::parser {
 					declaration->fields.push_back( field );
 				}
 				else {
+					// if( this->check( token::Type::LeftBracket ) ) {
+					// 	this->diagnostic.error( this->current().source, "array type syntax is not supported in Uranite declarations; use \"ArrayList<T>\" or \"Memory<T>\"" );
+					// }
+					// else {
+					// 	this->diagnostic.error( this->current().source, fmt::format( "unexpected token \"{}\" in class body", this->current().value ) );
+					// }
 					this->diagnostic.error( this->current().source, fmt::format( "unexpected token \"{}\" in class body", this->current().value ) );
 					this->advance();
 				}
@@ -1510,7 +1558,7 @@ namespace uranite::parser {
 			this->peek( 1 ).type == token::Type::RightBracket ) {
 			this->advance();
 			this->advance();
-			type = std::make_shared<ast::nodes::ArrayTypeNode>( type, nullptr, source );
+			type = std::make_shared<ast::nodes::ArrayTypeNode>( type, source );
 			paramIsVariadic = true;
 		}
 		else if( this->check( token::Type::LeftBrace ) &&
@@ -2508,10 +2556,34 @@ namespace uranite::parser {
 						isConstVariable = true;
 						this->advance();
 					}
-					bool isTypeStart = this->check( token::Type::Question ) || this->check( token::Type::Identifier );
+					bool isTypeStart = this->check( token::Type::Question ) || this->check( token::Type::Identifier ) ||
+						this->check( token::Type::Star ) || this->check( token::Type::Power ) ||
+						this->check( token::Type::LeftBracket );
 					if( isTypeStart ) {
 						size_t typeStartPosition = this->position;
 						auto parseOneTypePart = [&]() -> bool {
+							if( this->check( token::Type::LeftBracket ) ) {
+								int arrayDepth = 1;
+								this->advance();
+								while( arrayDepth > 0 && this->check( token::Type::Eof ) == false ) {
+									if( this->check( token::Type::LeftBracket ) ) {
+										arrayDepth++;
+									}
+									else if( this->check( token::Type::RightBracket ) ) {
+										arrayDepth--;
+										if( arrayDepth == 0 ) {
+											this->advance();
+											break;
+										}
+									}
+									this->advance();
+								}
+								return true;
+							}
+							while( this->check( token::Type::Star ) || this->check( token::Type::Power ) ) {
+								this->advance();
+								this->match( token::Type::KeywordMutable );
+							}
 							if( this->check( token::Type::Question ) ) {
 								this->advance();
 							}
@@ -2749,7 +2821,8 @@ namespace uranite::parser {
 					}
 					this->expectNewline( "use statement" );
 				}
-				else if( this->check( token::Type::Identifier ) || this->check( token::Type::Question ) ) {
+				else if( this->check( token::Type::Identifier ) || this->check( token::Type::Question ) ||
+					this->check( token::Type::Star ) || this->check( token::Type::Power ) ) {
 					ast::nodes::FieldDeclarationSharedPointer field = this->parseFieldDeclaration( memberAccess );
 					if( memberFinal ) {
 						field->isFinal = true;
@@ -2763,6 +2836,12 @@ namespace uranite::parser {
 					structDeclaration->fields.push_back( field );
 				}
 				else {
+					// if( this->check( token::Type::LeftBracket ) ) {
+					// 	this->diagnostic.error( this->current().source, "array type syntax is not supported in Uranite declarations; use \"ArrayList<T>\" or \"Memory<T>\"" );
+					// }
+					// else {
+					// 	this->diagnostic.error( this->current().source, fmt::format( "unexpected token \"{}\" in struct body", this->current().value ) );
+					// }
 					this->diagnostic.error( this->current().source, fmt::format( "unexpected token \"{}\" in struct body", this->current().value ) );
 					this->advance();
 				}
@@ -2973,6 +3052,13 @@ namespace uranite::parser {
 			case token::Type::Star: {
 				this->advance();
 				return std::make_shared<ast::nodes::UnaryExpression>( token::Type::Star, this->parseUnaryExpression(), true, unarySource );
+			}
+			case token::Type::Power: {
+				this->advance();
+				ast::nodes::ExpressionSharedPointer innerDereference = std::make_shared<ast::nodes::UnaryExpression>(
+					token::Type::Star, this->parseUnaryExpression(), true, unarySource
+				);
+				return std::make_shared<ast::nodes::UnaryExpression>( token::Type::Star, innerDereference, true, unarySource );
 			}
 			case token::Type::Tilde: {
 				this->advance();
