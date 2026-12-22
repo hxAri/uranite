@@ -736,6 +736,48 @@ TEST_F( FrontendFixesTest, ModuleImportScopeRestrictsUnimportedSymbols ) {
 	EXPECT_TRUE( this->hasDiagnosticMentioning( "undefined identifier \"hiddenHelper\"" ) );
 }
 
+TEST_F( FrontendFixesTest, PointerDeclarationAndCastsAnalyze ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public function main() -> Void:\n"
+		"    I64 value = 42\n"
+		"    *I64 pointer = &value as *I64\n"
+		"    *Void erased = pointer as *Void\n"
+		"    *I64 restored = erased as *I64\n"
+		"    *I64 nullPointer = 0 as *I64\n"
+		"    return\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_TRUE( this->analyze( program ) );
+}
+
+TEST_F( FrontendFixesTest, DoublePointerParameterAnalyzes ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public function readAt( **I64 base ) -> I64:\n"
+		"    unsafe:\n"
+		"        return *( *base + 1 )\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_TRUE( this->analyze( program ) );
+}
+
+TEST_F( FrontendFixesTest, ReferencePassedToPointerParameterReportsError ) {
+	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
+		"package testing\n"
+		"\n"
+		"public function takePtr( *I64 value ) -> Void:\n"
+		"    return\n"
+		"public function main() -> Void:\n"
+		"    I64 value = 42\n"
+		"    takePtr( &value )\n"
+	) );
+	ASSERT_NE( program, nullptr );
+	EXPECT_FALSE( this->analyze( program ) );
+}
+
 TEST_F( FrontendFixesTest, DeclaredIdentifierNamedThisIsAccepted ) {
 	uranite::ast::nodes::ProgramSharedPointer program( this->parse(
 		"package testing\n"
