@@ -449,22 +449,16 @@ namespace uranite::ast {
 			/** @brief The type of the elements contained within the array. */
 			TypeNodeSharedPointer elementType;
 			
-			/** @brief The expression defining the array size; nullptr indicates a dynamic array. */
-			ExpressionSharedPointer size;
-			
 			/**
-			 * @brief Constructs an ArrayTypeNode.
+			 * @brief Constructs a dynamic ArrayTypeNode.
 			 * @param element The type of the array elements.
-			 * @param size The size expression of the array.
 			 * @param source Shared pointer to the source location information.
 			 */
 			ArrayTypeNode(
 				TypeNodeSharedPointer element,
-				ExpressionSharedPointer size,
 				const lookup::SourceSharedPointer& source
 			) : TypeNode( Node::Kind::ArrayType, source ),
-				elementType( std::move( element ) ),
-				size( std::move( size ) ) {
+				elementType( std::move( element ) ) {
 			}
 			
 		};
