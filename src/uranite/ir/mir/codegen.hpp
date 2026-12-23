@@ -105,6 +105,14 @@ namespace uranite::ir::mir {
 		 * @return One LLVM type per eightbyte, or empty when the struct must be passed indirectly (>16 bytes).
 		 */
 		std::vector<llvm::Type*> classifyCAbiStruct( llvm::StructType* structType );
+		/** @brief Argument indexes that need byval attributes on the next indirect C call. */
+		std::vector<size_t> pendingByvalIndexes;
+		/** @brief Struct types matching pendingByvalIndexes. */
+		std::vector<llvm::StructType*> pendingByvalTypes;
+		/** @brief Remaining SysV AMD64 general-purpose registers for the current call. */
+		int remainingGpRegisters = 6;
+		/** @brief Remaining SysV AMD64 SSE registers for the current call. */
+		int remainingSseRegisters = 8;
 		llvm::Value* emitCallOrInvoke( const MIRInstruction& instruction, llvm::Function* callee, std::vector<llvm::Value*>& arguments );
 		llvm::Value* emitIndirectCallOrInvoke( const MIRInstruction& instruction, llvm::FunctionType* calleeType, llvm::Value* calleePointer, std::vector<llvm::Value*>& arguments );
 		llvm::Value* reinterpretErasedPrimitiveResult( const MIRInstruction& instruction, llvm::Value* callResult );
