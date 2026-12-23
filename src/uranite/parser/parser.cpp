@@ -549,6 +549,11 @@ namespace uranite::parser {
 			}
 			return std::make_shared<ast::nodes::TupleTypeNode>( std::move( elements ), source );
 		}
+		bool isExternFunctionType = this->check( token::Type::KeywordExtern ) &&
+			this->peek( 1 ).type == token::Type::KeywordFunction;
+		if( isExternFunctionType ) {
+			this->advance();
+		}
 		if( this->check( token::Type::KeywordFunction ) ) {
 			this->advance();
 			this->expect( token::Type::LeftParenthesis, "expected '('" );
@@ -562,7 +567,9 @@ namespace uranite::parser {
 			this->expect( token::Type::RightParenthesis, "expected ')'" );
 			this->expect( token::Type::Arrow, "expected '->' followed by return type in function type" );
 			ast::nodes::TypeNodeSharedPointer returnType = this->parseTypeNode();
-			return std::make_shared<ast::nodes::FunctionTypeNode>( std::move( parameterTypes ), returnType, source );
+			std::shared_ptr<ast::nodes::FunctionTypeNode> functionTypeNode = std::make_shared<ast::nodes::FunctionTypeNode>( std::move( parameterTypes ), returnType, source );
+			functionTypeNode->isExtern = isExternFunctionType;
+			return functionTypeNode;
 		}
 		std::string name;
 		if( this->check( token::Type::Identifier ) ) {
@@ -755,7 +762,8 @@ namespace uranite::parser {
 					this->expectNewline( "use statement" );
 				}
 				else if( this->check( token::Type::Identifier ) || this->check( token::Type::Question ) ||
-					this->check( token::Type::Star ) || this->check( token::Type::Power ) ) {
+					this->check( token::Type::Star ) || this->check( token::Type::Power ) ||
+					this->check( token::Type::KeywordExtern ) ) {
 					ast::nodes::FieldDeclarationSharedPointer field = this->parseFieldDeclaration( memberAccess );
 					if( memberFinal ) {
 						field->isFinal = true;
@@ -2558,10 +2566,40 @@ namespace uranite::parser {
 					}
 					bool isTypeStart = this->check( token::Type::Question ) || this->check( token::Type::Identifier ) ||
 						this->check( token::Type::Star ) || this->check( token::Type::Power ) ||
-						this->check( token::Type::LeftBracket );
+						this->check( token::Type::KeywordExtern ) || this->check( token::Type::LeftBracket );
 					if( isTypeStart ) {
 						size_t typeStartPosition = this->position;
 						auto parseOneTypePart = [&]() -> bool {
+							if( this->check( token::Type::KeywordExtern ) && this->peek( 1 ).type == token::Type::KeywordFunction ) {
+								this->advance();
+								this->advance();
+								if( this->check( token::Type::LeftParenthesis ) ) {
+									int parameterDepth = 0;
+									do {
+										if( this->check( token::Type::LeftParenthesis ) ) {
+											parameterDepth++;
+										}
+										else if( this->check( token::Type::RightParenthesis ) ) {
+											parameterDepth--;
+										}
+										this->advance();
+									} while( parameterDepth > 0 && this->check( token::Type::Eof ) == false );
+								}
+								if( this->check( token::Type::Arrow ) ) {
+									this->advance();
+									while( this->check( token::Type::Star ) || this->check( token::Type::Power ) ) {
+										this->advance();
+										this->match( token::Type::KeywordMutable );
+									}
+									if( this->check( token::Type::Question ) ) {
+										this->advance();
+									}
+									if( this->check( token::Type::Identifier ) ) {
+										this->advance();
+									}
+								}
+								return true;
+							}
 							if( this->check( token::Type::LeftBracket ) ) {
 								int arrayDepth = 1;
 								this->advance();
@@ -2822,7 +2860,8 @@ namespace uranite::parser {
 					this->expectNewline( "use statement" );
 				}
 				else if( this->check( token::Type::Identifier ) || this->check( token::Type::Question ) ||
-					this->check( token::Type::Star ) || this->check( token::Type::Power ) ) {
+					this->check( token::Type::Star ) || this->check( token::Type::Power ) ||
+					this->check( token::Type::KeywordExtern ) ) {
 					ast::nodes::FieldDeclarationSharedPointer field = this->parseFieldDeclaration( memberAccess );
 					if( memberFinal ) {
 						field->isFinal = true;
