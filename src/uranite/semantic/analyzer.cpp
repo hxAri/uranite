@@ -6882,7 +6882,11 @@ namespace uranite::semantic {
 					parameterTypes.push_back( resolvedParameter ? resolvedParameter : this->typeRegistry.getError() );
 				}
 				TypeSharedPointer returnType = this->resolveType( functionTypeNode.returnType );
-				return this->typeRegistry.makeFunction( std::move( parameterTypes ), returnType ? returnType : this->typeRegistry.getVoid() );
+				TypeSharedPointer functionType = this->typeRegistry.makeFunction( std::move( parameterTypes ), returnType ? returnType : this->typeRegistry.getVoid() );
+				if( functionTypeNode.isExtern && functionType != nullptr && functionType->kind == Type::Kind::Function ) {
+					std::static_pointer_cast<FunctionType>( functionType )->isExtern = true;
+				}
+				return functionType;
 			}
 			case ast::Node::Kind::OptionalType: {
 				ast::nodes::OptionalTypeNode& optionalNode = static_cast<ast::nodes::OptionalTypeNode&>( *typeNode );
