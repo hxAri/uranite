@@ -502,6 +502,9 @@ namespace uranite::ast {
 			/** @brief Type of the value returned by the function. */
 			TypeNodeSharedPointer returnType;
 			
+			/** @brief True when this is a raw C-ABI function pointer (`extern function(...)`). */
+			bool isExtern = false;
+			
 			/**
 			 * @brief Constructs a FunctionTypeNode.
 			 * @param parameters The list of parameter type nodes.
