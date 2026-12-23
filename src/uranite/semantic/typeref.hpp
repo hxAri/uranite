@@ -328,6 +328,9 @@ namespace uranite::semantic {
 		/** @brief List of exception types that this function might raise. */
 		std::vector<TypeSharedPointer> exceptionTypes;
 		
+		/** @brief Flag indicating if the function uses the raw C ABI (`extern function(...)`). */
+		bool isExtern = false;
+		
 		/** @brief Flag indicating if the function accepts a variable number of arguments (extern ... only). */
 		bool isVariadic = false;
 		
@@ -399,7 +402,7 @@ namespace uranite::semantic {
 				}
 				result+= "...";
 			}
-			return fmt::format( "function( {} ) -> {}", result, this->returnType->toString() );
+			return fmt::format( "{}function( {} ) -> {}", this->isExtern ? "extern " : "", result, this->returnType->toString() );
 		}
 		
 		/**
@@ -419,7 +422,8 @@ namespace uranite::semantic {
 				return false;
 			}
 			const FunctionType& otherFunction = static_cast<const FunctionType&>( *other );
-			if( this->isVariadic != otherFunction.isVariadic ||
+			if( this->isExtern != otherFunction.isExtern ||
+				this->isVariadic != otherFunction.isVariadic ||
 				this->variadicParameterIndex != otherFunction.variadicParameterIndex ||
 				this->keywordParameterIndex != otherFunction.keywordParameterIndex ) {
 				return false;
