@@ -4407,6 +4407,29 @@ namespace uranite::ir::mir {
 			if( cStructType != nullptr && cStructType->isOpaque() == false ) {
 				const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
 				uint64_t structSize = dataLayout.getTypeAllocSize( cStructType );
+				std::vector<llvm::Type*> abiTypes = this->classifyCAbiStruct( cStructType );
+				if( abiTypes.empty() == false ) {
+					int requiredGpRegisters = 0;
+					int requiredSseRegisters = 0;
+					for( llvm::Type* abiType : abiTypes ) {
+						if( abiType->isIntegerTy() ) {
+							requiredGpRegisters++;
+						}
+						else {
+							requiredSseRegisters++;
+						}
+					}
+					if( requiredGpRegisters > this->remainingGpRegisters ||
+						requiredSseRegisters > this->remainingSseRegisters ) {
+						paramTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+						arguments.push_back( argumentValue );
+						this->pendingByvalIndexes.push_back( paramTypes.size() - 1 );
+						this->pendingByvalTypes.push_back( cStructType );
+						return;
+					}
+					this->remainingGpRegisters -= requiredGpRegisters;
+					this->remainingSseRegisters -= requiredSseRegisters;
+				}
 				if( structSize > 0 && structSize <= 16 ) {
 					size_t eightbyteCount = static_cast<size_t>( ( structSize + 7 ) / 8 );
 					std::vector<bool> integerClass( eightbyteCount, false );
@@ -4490,10 +4513,23 @@ namespace uranite::ir::mir {
 					}
 					return;
 				}
+				else if( structSize > 16 ) {
+					paramTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+					arguments.push_back( argumentValue );
+					this->pendingByvalIndexes.push_back( paramTypes.size() - 1 );
+					this->pendingByvalTypes.push_back( cStructType );
+					return;
+				}
 			}
 		}
 		llvm::Type* expectedType = this->toLLVMType( parameterType );
 		paramTypes.push_back( expectedType );
+		if( expectedType->isIntegerTy() || expectedType->isPointerTy() ) {
+			this->remainingGpRegisters--;
+		}
+		else if( expectedType->isFloatingPointTy() || expectedType->isVectorTy() ) {
+			this->remainingSseRegisters--;
+		}
 		if( argumentValue != nullptr && argumentValue->getType() != expectedType ) {
 			if( argumentValue->getType()->isIntegerTy() && expectedType->isFloatingPointTy() ) {
 				argumentValue = this->irBuilder.CreateSIToFP( argumentValue, expectedType, "arg.itof" );
@@ -7378,6 +7414,8 @@ namespace uranite::ir::mir {
 				llvm::Type* returnType = llvm::Type::getInt64Ty( this->llvmContext );
 				std::vector<llvm::Type*> returnAbiTypes;
 				llvm::StructType* originalReturnStructType = nullptr;
+				llvm::StructType* sretReturnStructType = nullptr;
+				llvm::AllocaInst* sretReturnStorage = nullptr;
 				if( instruction.operandType != nullptr ) {
 					returnType = this->toLLVMType( instruction.operandType );
 				}
@@ -7400,10 +7438,21 @@ namespace uranite::ir::mir {
 								returnType = llvm::StructType::get( this->llvmContext, returnAbiTypes );
 							}
 							else if( originalReturnStructType != nullptr ) {
-								returnType = originalReturnStructType;
+								const llvm::DataLayout& returnDataLayout = this->llvmModule->getDataLayout();
+								if( returnDataLayout.getTypeAllocSize( originalReturnStructType ) > 16 ) {
+									sretReturnStructType = originalReturnStructType;
+									returnType = llvm::Type::getVoidTy( this->llvmContext );
+								}
+								else {
+									returnType = originalReturnStructType;
+								}
 							}
 						}
 					}
+					this->pendingByvalIndexes.clear();
+					this->pendingByvalTypes.clear();
+					this->remainingGpRegisters = sretReturnStructType != nullptr ? 5 : 6;
+					this->remainingSseRegisters = 8;
 					if( callableType->parameterTypes.empty() == false ) {
 						std::vector<llvm::Value*> rawArguments = arguments;
 						paramTypes.clear();
@@ -7416,9 +7465,60 @@ namespace uranite::ir::mir {
 				}
 				else if( calleeVariableType != nullptr && calleeVariableType->kind == semantic::Type::Kind::Function ) {
 					semantic::FunctionTypeSharedPointer functionType = std::static_pointer_cast<semantic::FunctionType>( calleeVariableType );
-					if( functionType->returnType != nullptr ) {
+					if( functionType->isExtern ) {
+						if( functionType->returnType != nullptr ) {
+							returnType = this->toLLVMType( functionType->returnType );
+							if( functionType->returnType->kind == semantic::Type::Kind::Struct ) {
+								std::string returnStructName = functionType->returnType->qualified.empty()
+									? functionType->returnType->name : functionType->returnType->qualified;
+								originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, returnStructName );
+								if( originalReturnStructType == nullptr ) {
+									originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, functionType->returnType->name );
+								}
+								returnAbiTypes = this->classifyCAbiStruct( originalReturnStructType );
+								if( returnAbiTypes.size() == 1 ) {
+									returnType = returnAbiTypes[0];
+								}
+								else if( returnAbiTypes.size() > 1 ) {
+									returnType = llvm::StructType::get( this->llvmContext, returnAbiTypes );
+								}
+								else if( originalReturnStructType != nullptr ) {
+									const llvm::DataLayout& returnDataLayout = this->llvmModule->getDataLayout();
+									if( returnDataLayout.getTypeAllocSize( originalReturnStructType ) > 16 ) {
+										sretReturnStructType = originalReturnStructType;
+										returnType = llvm::Type::getVoidTy( this->llvmContext );
+									}
+									else {
+										returnType = originalReturnStructType;
+									}
+								}
+							}
+						}
+						this->pendingByvalIndexes.clear();
+						this->pendingByvalTypes.clear();
+						this->remainingGpRegisters = sretReturnStructType != nullptr ? 5 : 6;
+						this->remainingSseRegisters = 8;
+						if( functionType->parameterTypes.empty() == false ) {
+							std::vector<llvm::Value*> rawArguments = arguments;
+							paramTypes.clear();
+							arguments.clear();
+							for( size_t argumentIndex = 0; argumentIndex < functionType->parameterTypes.size(); argumentIndex++ ) {
+								llvm::Value* rawArgument = argumentIndex < rawArguments.size() ? rawArguments[argumentIndex] : nullptr;
+								this->appendCAbiArgument( functionType->parameterTypes[argumentIndex], rawArgument, paramTypes, arguments );
+							}
+						}
+					}
+					else if( functionType->returnType != nullptr ) {
 						returnType = this->toLLVMType( functionType->returnType );
 					}
+				}
+				if( sretReturnStructType != nullptr ) {
+					llvm::Function* sretFunction = this->irBuilder.GetInsertBlock()->getParent();
+					sretReturnStorage = this->createEntryBlockAllocation(
+						sretFunction, "ffi.sret.ret", sretReturnStructType
+					);
+					paramTypes.insert( paramTypes.begin(), llvm::PointerType::getUnqual( this->llvmContext ) );
+					arguments.insert( arguments.begin(), sretReturnStorage );
 				}
 				llvm::FunctionType* indirectCallType = llvm::FunctionType::get( returnType, paramTypes, false );
 				if( calleePointer->getType()->isPointerTy() == false ) {
@@ -7427,8 +7527,28 @@ namespace uranite::ir::mir {
 					);
 				}
 				llvm::Value* callResult = this->emitIndirectCallOrInvoke( instruction, indirectCallType, calleePointer, arguments );
+				llvm::CallBase* indirectCallBase = llvm::dyn_cast<llvm::CallBase>( callResult );
+				if( indirectCallBase != nullptr ) {
+					const llvm::DataLayout& callDataLayout = this->llvmModule->getDataLayout();
+					size_t abiArgumentOffset = sretReturnStructType != nullptr ? 1 : 0;
+					if( sretReturnStructType != nullptr ) {
+						llvm::Align sretAlignment = callDataLayout.getABITypeAlign( sretReturnStructType );
+						indirectCallBase->addParamAttr( 0, llvm::Attribute::getWithStructRetType( this->llvmContext, sretReturnStructType ) );
+						indirectCallBase->addParamAttr( 0, llvm::Attribute::getWithAlignment( this->llvmContext, sretAlignment ) );
+					}
+					for( size_t byvalIndex = 0; byvalIndex < this->pendingByvalIndexes.size(); byvalIndex++ ) {
+						size_t parameterIndex = this->pendingByvalIndexes[byvalIndex] + abiArgumentOffset;
+						llvm::StructType* byvalType = this->pendingByvalTypes[byvalIndex];
+						llvm::Align byvalAlignment = callDataLayout.getABITypeAlign( byvalType );
+						indirectCallBase->addParamAttr( parameterIndex, llvm::Attribute::getWithByValType( this->llvmContext, byvalType ) );
+						indirectCallBase->addParamAttr( parameterIndex, llvm::Attribute::getWithAlignment( this->llvmContext, byvalAlignment ) );
+					}
+				}
 				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
-					if( returnAbiTypes.empty() == false && originalReturnStructType != nullptr ) {
+					if( sretReturnStorage != nullptr ) {
+						this->setVariableValue( instruction.destinationVariable, sretReturnStorage );
+					}
+					else if( returnAbiTypes.empty() == false && originalReturnStructType != nullptr ) {
 						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
 						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
 							structReturnFunction, "ffi.struct.ret", originalReturnStructType
