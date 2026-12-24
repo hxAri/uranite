@@ -631,6 +631,31 @@ public function testArrayListErrorsAndMisc() -> Void:
     owned.add( 1 )
     owned.destroy()
 
+public function testArrayListLiterals() -> Void:
+
+    """
+    Verify array/list literals construct ArrayList values with expected elements.
+
+    Raises:
+        AssertionError: When literal construction or element access is wrong.
+    """
+
+    ArrayList<I64> values = [ 10, 20, 30, 40 ]
+    assertEqI64( 4, values.length, "array literal preserves element count" )
+    assertEqI64( 10, values.get( 0 ), "array literal first element" )
+    assertEqI64( 20, values.get( 1 ), "array literal second element" )
+    assertEqI64( 30, values.get( 2 ), "array literal third element" )
+    assertEqI64( 40, values.get( 3 ), "array literal fourth element" )
+
+    ArrayList<String> names = [ "alpha", "beta" ]
+    assertEqI64( 2, names.length, "string array literal length" )
+    assertEqStr( "alpha", names.get( 0 ), "string array literal first element" )
+    assertEqStr( "beta", names.get( 1 ), "string array literal second element" )
+
+    ArrayList<I64> empty = []
+    assertTrue( empty.isEmpty, "empty array literal is empty" )
+    assertEqI64( 0, empty.length, "empty array literal length" )
+
 public function main() -> I32:
 
     """
@@ -649,4 +674,5 @@ public function main() -> I32:
     suite.run( "functional ops", testArrayListFunctionalOps )
     suite.run( "selection and utilities", testArrayListSelectionAndUtilities )
     suite.run( "errors and misc", testArrayListErrorsAndMisc )
+    suite.run( "array literals", testArrayListLiterals )
     return suite.exitCode()
