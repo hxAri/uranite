@@ -1,0 +1,309 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-concurrent-async.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/concurrent/async.
+#
+# The tests exercise task layout helpers, epoll/timerfd registrations, runtime
+# introspection, error construction, and empty-scheduler lifecycle. Runtime
+# task sleeps, awaits, and event-loop dispatch are intentionally omitted because
+# they require a driven context-switch scheduler and are unsafe without one.
+# The epoll wait below uses a short bounded timeout only to verify descriptor
+# registration; it does not drive an async task wait.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-concurrent-async
+
+from uranite.concurrent.async.epoll import {
+    EPOLLIN,
+    EPOLLOUT,
+    EPOLL_CTL_ADD,
+    EPOLL_CTL_DEL,
+    EPOLL_CTL_MOD,
+    allocateEventBuffer,
+    epollAdd,
+    epollCreate,
+    epollDel,
+    epollEventGetFd,
+    epollMod,
+    epollWait
+}
+from uranite.concurrent.async.errors import AsyncRuntimeError
+from uranite.concurrent.async.runtime import {
+    runtimeHasPending,
+    runtimeInit,
+    runtimeRun,
+    runtimeTaskGetError,
+    runtimeTaskHasError,
+    runtimeTaskResult,
+    runtimeTaskState
+}
+from uranite.concurrent.async.scheduler import MAX_TASKS, NativeScheduler
+from uranite.concurrent.async.task import {
+    DEFAULT_STACK_SIZE,
+    FIELD_CONTEXT_RSP,
+    FIELD_ENTRY_FN,
+    FIELD_ID,
+    FIELD_STATE,
+    STATE_COMPLETED,
+    STATE_CREATED,
+    STATE_FAILED,
+    TASK_FIELD_COUNT,
+    createTask,
+    taskAllocateStack,
+    taskDestroy,
+    taskInitContext,
+    taskIsFinished,
+    taskRspAddr
+}
+from uranite.concurrent.async.timer import timerfdClose, timerfdCreate, timerfdSettime
+from uranite.io.syscall import memoryToPtr, sysClose
+from uranite.memory.memory import Memory
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+
+private function probeTaskEntry() -> Void:
+
+    """
+    Serve as a concrete task entry address for task initialization tests.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return
+
+public class AsyncTest extends TestCase:
+
+    """
+    Verifies the synchronous, observable surface of the async stdlib.
+
+    All task structures, scheduler instances, and descriptors created by a test
+    are released before that test returns.
+    """
+
+    public function AsyncTest( self ) -> Void:
+
+        """
+        Create the async test case without heap state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Prepare fixture state before each async test method.
+
+        The async APIs under test are stateless or self-contained, so no
+        fixture allocation is needed.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture state after each async test method.
+
+        Every test releases its own resources explicitly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public function testTaskLayoutAndLifecycle( self ) -> Void:
+
+        """
+        Verify task construction, field initialization, and terminal-state checks.
+
+        Raises:
+            AssertionError: When task fields or state transitions are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 65536, DEFAULT_STACK_SIZE, "default task stack size" )
+        assertEqI64( 12, TASK_FIELD_COUNT, "task field count" )
+
+        Memory<I64> task = createTask( 3, addressof probeTaskEntry, 77 )
+        assertEqI64( 3, task.get( FIELD_ID ), "task identifier" )
+        assertEqI64( STATE_CREATED, task.get( FIELD_STATE ), "initial task state" )
+        assertEqI64( addressof probeTaskEntry, task.get( FIELD_ENTRY_FN ), "task entry address" )
+
+        taskAllocateStack( task )
+        assertEqI64( 0, task.get( FIELD_CONTEXT_RSP ), "context RSP starts zeroed" )
+        taskInitContext( task, addressof probeTaskEntry )
+        assertTrue( taskRspAddr( task ) > 0, "task RSP field address is valid" )
+        assertTrue( task.get( FIELD_CONTEXT_RSP ) > 0, "task context has an initial RSP" )
+        assertFalse( taskIsFinished( task ), "created task is not finished" )
+
+        task.set( FIELD_STATE, STATE_COMPLETED )
+        assertTrue( taskIsFinished( task ), "completed task is finished" )
+        taskDestroy( task )
+
+    public function testEpollAndTimerRegistration( self ) -> Void:
+
+        """
+        Verify epoll creation, registration updates, bounded waits, and teardown.
+
+        Raises:
+            AssertionError: When descriptors or registered event data are invalid.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 1, EPOLLIN, "EPOLLIN constant" )
+        assertEqI64( 4, EPOLLOUT, "EPOLLOUT constant" )
+        assertEqI64( 1, EPOLL_CTL_ADD, "epoll add operation constant" )
+        assertEqI64( 2, EPOLL_CTL_DEL, "epoll delete operation constant" )
+        assertEqI64( 3, EPOLL_CTL_MOD, "epoll modify operation constant" )
+
+        I64 epollDescriptor = epollCreate()
+        assertTrue( epollDescriptor >= 0, "epoll descriptor is valid" )
+        I64 timerDescriptor = timerfdCreate()
+        assertTrue( timerDescriptor >= 0, "timer descriptor is valid" )
+        timerfdSettime( timerDescriptor, 1000 )
+
+        epollAdd( epollDescriptor, timerDescriptor, EPOLLIN )
+        epollMod( epollDescriptor, timerDescriptor, EPOLLIN )
+        Memory<I64> events = allocateEventBuffer( 4 )
+        I64 eventCount = epollWait( epollDescriptor, memoryToPtr( events ), 4, 10 )
+        assertTrue( eventCount >= 0, "bounded epoll wait returns a non-negative count" )
+        if eventCount > 0:
+            assertEqI64( timerDescriptor, epollEventGetFd( memoryToPtr( events ), 0 ), "epoll event reports timer descriptor" )
+        events.free()
+
+        epollDel( epollDescriptor, timerDescriptor )
+        timerfdClose( timerDescriptor )
+        sysClose( epollDescriptor )
+
+    public function testRuntimeIntrospection( self ) -> Void:
+
+        """
+        Verify global runtime query helpers before and after initialization.
+
+        Raises:
+            AssertionError: When unknown-task queries or empty runtime state differ.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertFalse( runtimeHasPending(), "runtime starts without pending tasks" )
+        assertEqI64( STATE_FAILED, runtimeTaskState( 999 ), "unknown task state is failed" )
+        assertTrue( runtimeTaskHasError( 999 ), "unknown task is reported as failed" )
+        assertEqI64( 0, runtimeTaskResult( 999 ), "unknown task result is zero" )
+        assertEqStr( "awaited task failed", runtimeTaskGetError( 999 ), "unknown task diagnostic" )
+
+        runtimeInit()
+        assertFalse( runtimeHasPending(), "initialized runtime is empty" )
+        assertEqI64( STATE_FAILED, runtimeTaskState( 999 ), "initialized runtime still rejects unknown task" )
+        runtimeRun()
+        assertFalse( runtimeHasPending(), "running an empty runtime leaves no pending tasks" )
+
+    public function testNativeSchedulerLifecycle( self ) -> Void:
+
+        """
+        Verify scheduler constants and initialization of an empty scheduler.
+
+        Raises:
+            AssertionError: When scheduler fields or empty-run state are wrong.
+
+        Complexity:
+            Time: O(n) for the task slot array
+            Space: O(1)
+        """
+
+        assertEqI64( 1024, MAX_TASKS, "scheduler capacity constant" )
+
+        NativeScheduler scheduler = new NativeScheduler()
+        assertEqI64( 0, scheduler.taskCount, "scheduler starts empty" )
+        assertEqI64( 1, scheduler.nextTaskId, "scheduler ids start at one" )
+        assertEqI64( -1, scheduler.currentTaskIdx, "scheduler is not inside a task" )
+        assertEqI64( -1, scheduler.epollFd, "epoll descriptor starts invalid" )
+        assertEqI64( 0, scheduler.mainRspBuf.get( 0 ), "scheduler RSP buffer starts zero" )
+        assertEqI64( 0, scheduler.trampolineAddr, "trampoline address starts zero" )
+        assertFalse( scheduler.initialized, "scheduler starts uninitialized" )
+        assertFalse( scheduler.hasPending(), "empty scheduler has no pending tasks" )
+
+        scheduler.init( addressof probeTaskEntry )
+        assertTrue( scheduler.initialized, "init marks scheduler ready" )
+        assertTrue( scheduler.epollFd >= 0, "init creates an epoll descriptor" )
+        assertEqI64( addressof probeTaskEntry, scheduler.trampolineAddr, "init stores trampoline address" )
+        assertFalse( scheduler.hasPending(), "initialized scheduler has no pending tasks" )
+        scheduler.runOnce()
+        assertFalse( scheduler.hasPending(), "empty scheduler runOnce is a no-op" )
+        scheduler.destroy()
+
+    public function testAsyncRuntimeError( self ) -> Void:
+
+        """
+        Verify that AsyncRuntimeError carries its diagnostic message.
+
+        Raises:
+            AssertionError: When the error message is not preserved.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        AsyncRuntimeError error = new AsyncRuntimeError( "epoll setup failed", 5, None )
+        assertEqStr( "epoll setup failed", error.getMessage(), "async error message" )
+
+public function main() -> I32:
+
+    """
+    Execute the async test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    AsyncTest test = new AsyncTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "task layout and lifecycle", test, test.testTaskLayoutAndLifecycle )
+    suite.runCase( "epoll and timer registration", test, test.testEpollAndTimerRegistration )
+    suite.runCase( "runtime introspection", test, test.testRuntimeIntrospection )
+    suite.runCase( "native scheduler lifecycle", test, test.testNativeSchedulerLifecycle )
+    suite.runCase( "async runtime error", test, test.testAsyncRuntimeError )
+    return suite.exitCode()
