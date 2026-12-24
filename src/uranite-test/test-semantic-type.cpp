@@ -61,6 +61,21 @@ TEST_F( SemanticTypeTest, TypeArray ) {
 	EXPECT_EQ( array->kind, uranite::semantic::Type::Kind::Array );
 }
 
+TEST_F( SemanticTypeTest, FunctionTypeEqualsDistinguishesExternAndSignature ) {
+	uranite::semantic::TypeSharedPointer voidType( this->registry->getVoid() );
+	uranite::semantic::TypeSharedPointer i32( this->registry->getInteger32() );
+	uranite::semantic::TypeSharedPointer f64( this->registry->getFloat64() );
+	uranite::semantic::TypeSharedPointer plainFunction( this->registry->makeFunction( { i32 }, voidType ) );
+	uranite::semantic::TypeSharedPointer externFunction( this->registry->makeFunction( { i32 }, voidType ) );
+	std::static_pointer_cast<uranite::semantic::FunctionType>( externFunction )->isExtern = true;
+	uranite::semantic::TypeSharedPointer differentParameter( this->registry->makeFunction( { f64 }, voidType ) );
+	uranite::semantic::TypeSharedPointer differentReturn( this->registry->makeFunction( { i32 }, i32 ) );
+	EXPECT_TRUE( plainFunction->equals( plainFunction ) );
+	EXPECT_FALSE( plainFunction->equals( externFunction ) );
+	EXPECT_FALSE( plainFunction->equals( differentParameter ) );
+	EXPECT_FALSE( plainFunction->equals( differentReturn ) );
+}
+
 TEST_F( SemanticTypeTest, TypeAssignability ) {
 	uranite::semantic::TypeSharedPointer i32( this->registry->getInteger32() );
 	uranite::semantic::TypeSharedPointer i64( this->registry->getInteger64() );
