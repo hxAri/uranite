@@ -1,28 +1,214 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-memory-slab.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/memory/slab.urn (SlabAllocator wrapper over SlabCache).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-memory-slab
+
 from uranite.memory.slab import SlabAllocator
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class MemorySlabTest extends TestCase:
+
+	"""
+	Fixture tests for the fixed-size SlabAllocator.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MemorySlabTest( self ) -> Void:
+
+		"""
+		Create the slab allocator test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testInitialState( self ) -> Void:
+
+		"""
+		Verify a new slab allocator exposes configured size and empty state.
+
+		Raises:
+			AssertionError: When initial slab state is unexpected.
+		"""
+
+		SlabAllocator slab = new SlabAllocator( 64, 1 )
+		assertEqI64( 64, slab.getObjectSize(), "object size matches constructor argument" )
+		assertEqI64( 64, slab.getCapacity(), "one 4096-byte page holds 64 slots of 64 bytes" )
+		assertEqI64( 0, slab.getUsed(), "new slab has no allocated slots" )
+		assertFalse( slab.isFull(), "new slab is not full" )
+		slab.destroy()
+
+	public function testAllocateUntilFull( self ) -> Void:
+
+		"""
+		Verify allocation returns sequential slots and reports full at capacity.
+
+		Raises:
+			AssertionError: When allocation sequence or full state is wrong.
+		"""
+
+		SlabAllocator slab = new SlabAllocator( 64, 1 )
+		I64 index = 0
+		while index < slab.getCapacity():
+			I64 slot = slab.allocate()
+			assertEqI64( index, slot, "allocate returns the next sequential free slot" )
+			index = index + 1
+
+		assertEqI64( 64, slab.getUsed(), "all slots are used after allocating capacity" )
+		assertTrue( slab.isFull(), "slab reports full at capacity" )
+		assertEqI64( -1, slab.allocate(), "allocate returns -1 when slab is full" )
+		assertEqI64( 64, slab.getUsed(), "failed allocation does not change used count" )
+		slab.destroy()
+
+	public function testDeallocateAndReuse( self ) -> Void:
+
+		"""
+		Verify deallocate frees a slot and the next allocate reuses it.
+
+		Raises:
+			AssertionError: When deallocation or reuse behavior is wrong.
+		"""
+
+		SlabAllocator slab = new SlabAllocator( 64, 1 )
+		I64 index = 0
+		while index < slab.getCapacity():
+			slab.allocate()
+			index = index + 1
+		assertTrue( slab.isFull(), "slab is full before deallocation" )
+
+		slab.deallocate( 2 )
+		assertEqI64( 63, slab.getUsed(), "deallocate decreases used count" )
+		assertFalse( slab.isFull(), "slab is not full after deallocation" )
+
+		I64 reused = slab.allocate()
+		assertEqI64( 2, reused, "allocate reuses the most recently freed slot" )
+		assertEqI64( 64, slab.getUsed(), "reusing freed slot restores used count" )
+		assertTrue( slab.isFull(), "slab is full again after reuse" )
+		slab.destroy()
+
+	public function testDeallocateInvalidSlotIsGuarded( self ) -> Void:
+
+		"""
+		Verify out-of-range deallocate does not corrupt used count.
+
+		Raises:
+			AssertionError: When an invalid deallocate changes state.
+		"""
+
+		SlabAllocator slab = new SlabAllocator( 32, 1 )
+		slab.allocate()
+		slab.allocate()
+		assertEqI64( 2, slab.getUsed(), "two slots allocated before invalid deallocations" )
+
+		slab.deallocate( -1 )
+		assertEqI64( 2, slab.getUsed(), "negative slot deallocation is ignored" )
+		slab.deallocate( 999 )
+		assertEqI64( 2, slab.getUsed(), "out-of-range slot deallocation is ignored" )
+
+		I64 slot = slab.allocate()
+		assertEqI64( 2, slot, "allocation continues normally after invalid deallocations" )
+		assertEqI64( 3, slab.getUsed(), "valid allocation still increments used count" )
+		slab.destroy()
+
+	public function testDestroyAfterUse( self ) -> Void:
+
+		"""
+		Verify destroy completes after allocations and deallocations.
+
+		Raises:
+			AssertionError: When pre-destroy state is unexpected.
+		"""
+
+		SlabAllocator slab = new SlabAllocator( 16, 1 )
+		slab.allocate()
+		slab.allocate()
+		slab.deallocate( 0 )
+		assertEqI64( 1, slab.getUsed(), "slab has one used slot before destroy" )
+		assertEqI64( 256, slab.getCapacity(), "one 4096-byte page holds 256 16-byte slots" )
+		slab.destroy()
 
 public function main() -> I32:
-    putsln( "Memory Slab Tests" )
-    SlabAllocator slab = new SlabAllocator( 64, 1 )
-    assertEqualI64( 64, slab.getObjectSize(), "object size 64" )
-    assertEqualI64( 0, slab.getUsed(), "0 used" )
-    assertFalse( slab.isFull(), "not full" )
-    putsln( "SlabAllocator constructed OK" )
-    I64 slot0 = slab.allocate()
-    assertTrue( slot0 >= 0, "alloc slot 0" )
-    assertEqualI64( 1, slab.getUsed(), "1 used" )
-    putsln( "first allocate OK" )
-    I64 slot1 = slab.allocate()
-    assertTrue( slot1 >= 0, "alloc slot 1" )
-    assertEqualI64( 2, slab.getUsed(), "2 used" )
-    putsln( "second allocate OK" )
-    slab.deallocate( slot0 )
-    assertEqualI64( 1, slab.getUsed(), "1 used after dealloc" )
-    putsln( "deallocate OK" )
-    slab.destroy()
-    putsln( "destroy OK" )
-    putsln( "All Memory Slab Tests Passed" )
-    return 0
+
+	"""
+	Execute the memory slab allocator test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	MemorySlabTest test = new MemorySlabTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "initial state", test, test.testInitialState )
+	suite.runCase( "allocate until full", test, test.testAllocateUntilFull )
+	suite.runCase( "deallocate and reuse", test, test.testDeallocateAndReuse )
+	suite.runCase( "deallocate invalid slot is guarded", test, test.testDeallocateInvalidSlotIsGuarded )
+	suite.runCase( "destroy after use", test, test.testDestroyAfterUse )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-memory-slab.MemorySlabTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
