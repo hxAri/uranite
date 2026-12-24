@@ -43,6 +43,19 @@ namespace uranite::ir::mir {
 		this->llvmModule = std::make_unique<llvm::Module>( mirModule.moduleName, this->llvmContext );
 		std::string resolvedTriple = this->targetTriple_.empty() ? llvm::sys::getDefaultTargetTriple() : this->targetTriple_;
 		this->llvmModule->setTargetTriple( resolvedTriple );
+		llvm::InitializeAllTargetInfos();
+		llvm::InitializeAllTargets();
+		llvm::InitializeAllTargetMCs();
+		std::string targetError;
+		const llvm::Target* target = llvm::TargetRegistry::lookupTarget( resolvedTriple, targetError );
+		if( target != nullptr ) {
+			llvm::TargetOptions targetOptions;
+			llvm::TargetMachine* targetMachine = target->createTargetMachine(
+				resolvedTriple, "generic", "", targetOptions, std::optional<llvm::Reloc::Model>()
+			);
+			this->llvmModule->setDataLayout( targetMachine->createDataLayout() );
+			delete targetMachine;
+		}
 		this->functionResolutionMap.clear();
 		this->structTypeCache.clear();
 		this->interfaceTableMap.clear();
@@ -274,28 +287,52 @@ namespace uranite::ir::mir {
 			);
 		}
 		this->externDeclaredNames.clear();
+		this->externFunctionSignatures.clear();
 		for( const MIRExternFunction& externFunc : mirModule.externFunctions ) {
 			std::string externName = externFunc.linkageName;
 			if( externName.empty() || this->functionResolutionMap.count( externName ) > 0 ) {
 				continue;
 			}
+			CAbiReturnPlan returnPlan = this->planCAbiReturn( externFunc.returnType );
+			this->resetCAbiRegisterState( returnPlan.sretType != nullptr );
 			std::vector<llvm::Type*> paramTypes;
 			for( const semantic::TypeSharedPointer& paramType : externFunc.parameterTypes ) {
 				if( paramType == nullptr ) {
 					paramTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
 					continue;
 				}
-				llvm::Type* llvmParamType = this->toLLVMType( paramType );
-				paramTypes.push_back( llvmParamType );
+				CAbiParameterPlan parameterPlan = this->planCAbiParameter( paramType );
+				for( llvm::Type* abiType : parameterPlan.abiTypes ) {
+					paramTypes.push_back( abiType );
+				}
+				if( parameterPlan.byvalType != nullptr ) {
+					this->pendingByvalIndexes.push_back( paramTypes.size() - 1 );
+					this->pendingByvalTypes.push_back( parameterPlan.byvalType );
+				}
 			}
-			llvm::Type* returnType = llvm::Type::getVoidTy( this->llvmContext );
-			if( externFunc.returnType != nullptr ) {
-				returnType = this->toLLVMType( externFunc.returnType );
+			if( returnPlan.sretType != nullptr ) {
+				paramTypes.insert( paramTypes.begin(), llvm::PointerType::getUnqual( this->llvmContext ) );
 			}
-			llvm::FunctionType* externType = llvm::FunctionType::get( returnType, paramTypes, externFunc.isVariadic );
+			llvm::FunctionType* externType = llvm::FunctionType::get( returnPlan.returnType, paramTypes, externFunc.isVariadic );
 			llvm::Function* externFunction = llvm::Function::Create(
 				externType, llvm::Function::ExternalLinkage, externName, this->llvmModule.get()
 			);
+			const llvm::DataLayout& declarationDataLayout = this->llvmModule->getDataLayout();
+			size_t abiArgumentOffset = 0;
+			if( returnPlan.sretType != nullptr ) {
+				llvm::Align sretAlignment = declarationDataLayout.getABITypeAlign( returnPlan.sretType );
+				externFunction->addParamAttr( 0, llvm::Attribute::getWithStructRetType( this->llvmContext, returnPlan.sretType ) );
+				externFunction->addParamAttr( 0, llvm::Attribute::getWithAlignment( this->llvmContext, sretAlignment ) );
+				abiArgumentOffset = 1;
+			}
+			for( size_t byvalIndex = 0; byvalIndex < this->pendingByvalIndexes.size(); byvalIndex++ ) {
+				size_t parameterIndex = this->pendingByvalIndexes[byvalIndex] + abiArgumentOffset;
+				llvm::StructType* byvalType = this->pendingByvalTypes[byvalIndex];
+				llvm::Align byvalAlignment = declarationDataLayout.getABITypeAlign( byvalType );
+				externFunction->addParamAttr( parameterIndex, llvm::Attribute::getWithByValType( this->llvmContext, byvalType ) );
+				externFunction->addParamAttr( parameterIndex, llvm::Attribute::getWithAlignment( this->llvmContext, byvalAlignment ) );
+			}
+			this->externFunctionSignatures[externFunction] = externFunc;
 			this->functionResolutionMap[externName] = externFunction;
 			this->externDeclaredNames.insert( externName );
 			if( externFunc.functionName.empty() == false && externFunc.functionName != externName ) {
@@ -4396,9 +4433,52 @@ namespace uranite::ir::mir {
 		return abiTypes;
 	}
 	
-	void MIRCodegen::appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments ) {
-		if( parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct &&
-			argumentValue != nullptr && argumentValue->getType()->isPointerTy() ) {
+	void MIRCodegen::resetCAbiRegisterState( bool hasSret ) {
+		this->pendingByvalIndexes.clear();
+		this->pendingByvalTypes.clear();
+		this->remainingGpRegisters = hasSret ? 5 : 6;
+		this->remainingSseRegisters = 8;
+	}
+	
+	MIRCodegen::CAbiReturnPlan MIRCodegen::planCAbiReturn( semantic::TypeSharedPointer returnType ) {
+		CAbiReturnPlan plan;
+		if( returnType == nullptr ) {
+			plan.returnType = llvm::Type::getVoidTy( this->llvmContext );
+			return plan;
+		}
+		plan.returnType = this->toLLVMType( returnType );
+		if( returnType->kind != semantic::Type::Kind::Struct ) {
+			return plan;
+		}
+		std::string structTypeName = returnType->qualified.empty() ? returnType->name : returnType->qualified;
+		llvm::StructType* originalStructType = llvm::StructType::getTypeByName( this->llvmContext, structTypeName );
+		if( originalStructType == nullptr ) {
+			originalStructType = llvm::StructType::getTypeByName( this->llvmContext, returnType->name );
+		}
+		plan.originalStructType = originalStructType;
+		plan.eightbytes = this->classifyCAbiStruct( originalStructType );
+		if( plan.eightbytes.size() == 1 ) {
+			plan.returnType = plan.eightbytes[0];
+		}
+		else if( plan.eightbytes.size() > 1 ) {
+			plan.returnType = llvm::StructType::get( this->llvmContext, plan.eightbytes );
+		}
+		else if( originalStructType != nullptr ) {
+			const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+			if( dataLayout.getTypeAllocSize( originalStructType ) > 16 ) {
+				plan.sretType = originalStructType;
+				plan.returnType = llvm::Type::getVoidTy( this->llvmContext );
+			}
+			else {
+				plan.returnType = originalStructType;
+			}
+		}
+		return plan;
+	}
+	
+	MIRCodegen::CAbiParameterPlan MIRCodegen::planCAbiParameter( semantic::TypeSharedPointer parameterType ) {
+		CAbiParameterPlan plan;
+		if( parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct ) {
 			std::string structTypeName = parameterType->qualified.empty() ? parameterType->name : parameterType->qualified;
 			llvm::StructType* cStructType = llvm::StructType::getTypeByName( this->llvmContext, structTypeName );
 			if( cStructType == nullptr ) {
@@ -4421,115 +4501,73 @@ namespace uranite::ir::mir {
 					}
 					if( requiredGpRegisters > this->remainingGpRegisters ||
 						requiredSseRegisters > this->remainingSseRegisters ) {
-						paramTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
-						arguments.push_back( argumentValue );
-						this->pendingByvalIndexes.push_back( paramTypes.size() - 1 );
-						this->pendingByvalTypes.push_back( cStructType );
-						return;
+						plan.abiTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+						plan.byvalType = cStructType;
+						return plan;
 					}
 					this->remainingGpRegisters -= requiredGpRegisters;
 					this->remainingSseRegisters -= requiredSseRegisters;
 				}
 				if( structSize > 0 && structSize <= 16 ) {
-					size_t eightbyteCount = static_cast<size_t>( ( structSize + 7 ) / 8 );
-					std::vector<bool> integerClass( eightbyteCount, false );
-					std::vector<int> floatCounts( eightbyteCount, 0 );
-					std::vector<bool> doubleClass( eightbyteCount, false );
-					const llvm::StructLayout* structLayout = dataLayout.getStructLayout( cStructType );
-					std::function<void( llvm::Type*, uint64_t )> classifyType =
-						[&]( llvm::Type* fieldType, uint64_t fieldOffset ) {
-							uint64_t fieldSize = dataLayout.getTypeAllocSize( fieldType );
-							size_t firstEightbyte = static_cast<size_t>( fieldOffset / 8 );
-							size_t lastEightbyte = static_cast<size_t>( ( fieldOffset + ( fieldSize > 0 ? fieldSize - 1 : 0 ) ) / 8 );
-							if( fieldType->isStructTy() && fieldType->isSized() ) {
-								llvm::StructType* nestedStruct = static_cast<llvm::StructType*>( fieldType );
-								const llvm::StructLayout* nestedLayout = dataLayout.getStructLayout( nestedStruct );
-								for( unsigned nestedIndex = 0; nestedIndex < nestedStruct->getNumElements(); nestedIndex++ ) {
-									classifyType( nestedStruct->getElementType( nestedIndex ), fieldOffset + nestedLayout->getElementOffset( nestedIndex ) );
-								}
-								return;
-							}
-							for( size_t eightbyte = firstEightbyte; eightbyte <= lastEightbyte && eightbyte < eightbyteCount; eightbyte++ ) {
-								if( fieldType->isFloatingPointTy() ) {
-									if( fieldType->isDoubleTy() ) {
-										doubleClass[eightbyte] = true;
-									}
-									else {
-										floatCounts[eightbyte]++;
-									}
-								}
-								else if( fieldType->isVectorTy() ) {
-									llvm::VectorType* vectorType = static_cast<llvm::VectorType*>( fieldType );
-									llvm::Type* elementType = vectorType->getElementType();
-									uint64_t elementSize = dataLayout.getTypeAllocSize( elementType );
-									uint64_t elementCount = elementSize > 0 ? dataLayout.getTypeAllocSize( fieldType ) / elementSize : 0;
-									if( elementType->isDoubleTy() ) {
-										doubleClass[eightbyte] = true;
-									}
-									else {
-										floatCounts[eightbyte] += static_cast<int>( elementCount );
-									}
-								}
-								else {
-									integerClass[eightbyte] = true;
-								}
-							}
-						};
-					for( unsigned fieldIndex = 0; fieldIndex < cStructType->getNumElements(); fieldIndex++ ) {
-						classifyType( cStructType->getElementType( fieldIndex ), structLayout->getElementOffset( fieldIndex ) );
-					}
-					llvm::Value* bytePointer = this->irBuilder.CreateBitCast(
-						argumentValue, llvm::PointerType::getUnqual( this->llvmContext ), "abi.struct.ptr"
-					);
-					llvm::Type* i8Type = llvm::Type::getInt8Ty( this->llvmContext );
-					for( size_t eightbyte = 0; eightbyte < eightbyteCount; eightbyte++ ) {
-						uint64_t remainingBytes = structSize - eightbyte * 8;
-						uint64_t eightbyteBytes = remainingBytes < 8 ? remainingBytes : 8;
-						llvm::Type* abiType = nullptr;
-						if( integerClass[eightbyte] ) {
-							abiType = llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( eightbyteBytes * 8 ) );
-						}
-						else if( doubleClass[eightbyte] ) {
-							abiType = llvm::Type::getDoubleTy( this->llvmContext );
-						}
-						else if( floatCounts[eightbyte] >= 2 ) {
-							abiType = llvm::FixedVectorType::get( llvm::Type::getFloatTy( this->llvmContext ), 2 );
-						}
-						else if( floatCounts[eightbyte] == 1 ) {
-							abiType = llvm::Type::getFloatTy( this->llvmContext );
-						}
-						else {
-							abiType = llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( eightbyteBytes * 8 ) );
-						}
-						llvm::Value* eightbytePointer = this->irBuilder.CreateGEP(
-							i8Type, bytePointer,
-							llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), eightbyte * 8 ),
-							"abi.eb.gep"
-						);
-						llvm::LoadInst* eightbyteLoad = this->irBuilder.CreateLoad( abiType, eightbytePointer, "abi.eb.load" );
-						eightbyteLoad->setAlignment( llvm::Align( 1 ) );
-						paramTypes.push_back( abiType );
-						arguments.push_back( eightbyteLoad );
-					}
-					return;
+					plan.eightbytes = abiTypes;
+					plan.abiTypes = abiTypes;
+					return plan;
 				}
-				else if( structSize > 16 ) {
-					paramTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
-					arguments.push_back( argumentValue );
-					this->pendingByvalIndexes.push_back( paramTypes.size() - 1 );
-					this->pendingByvalTypes.push_back( cStructType );
-					return;
+				if( structSize > 16 ) {
+					plan.abiTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+					plan.byvalType = cStructType;
+					return plan;
 				}
 			}
 		}
 		llvm::Type* expectedType = this->toLLVMType( parameterType );
-		paramTypes.push_back( expectedType );
+		plan.abiTypes.push_back( expectedType );
 		if( expectedType->isIntegerTy() || expectedType->isPointerTy() ) {
 			this->remainingGpRegisters--;
 		}
 		else if( expectedType->isFloatingPointTy() || expectedType->isVectorTy() ) {
 			this->remainingSseRegisters--;
 		}
+		return plan;
+	}
+	
+	void MIRCodegen::appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments ) {
+		CAbiParameterPlan plan = this->planCAbiParameter( parameterType );
+		if( plan.byvalType != nullptr ) {
+			paramTypes.push_back( plan.abiTypes[0] );
+			arguments.push_back( argumentValue );
+			this->pendingByvalIndexes.push_back( paramTypes.size() - 1 );
+			this->pendingByvalTypes.push_back( plan.byvalType );
+			return;
+		}
+		if( plan.eightbytes.empty() == false ) {
+			if( argumentValue != nullptr && argumentValue->getType()->isPointerTy() ) {
+				llvm::Value* bytePointer = this->irBuilder.CreateBitCast(
+					argumentValue, llvm::PointerType::getUnqual( this->llvmContext ), "abi.struct.ptr"
+				);
+				llvm::Type* i8Type = llvm::Type::getInt8Ty( this->llvmContext );
+				for( size_t eightbyte = 0; eightbyte < plan.eightbytes.size(); eightbyte++ ) {
+					llvm::Type* abiType = plan.eightbytes[eightbyte];
+					llvm::Value* eightbytePointer = this->irBuilder.CreateGEP(
+						i8Type, bytePointer,
+						llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), eightbyte * 8 ),
+						"abi.eb.gep"
+					);
+					llvm::LoadInst* eightbyteLoad = this->irBuilder.CreateLoad( abiType, eightbytePointer, "abi.eb.load" );
+					eightbyteLoad->setAlignment( llvm::Align( 1 ) );
+					paramTypes.push_back( abiType );
+					arguments.push_back( eightbyteLoad );
+				}
+				return;
+			}
+			for( llvm::Type* abiType : plan.eightbytes ) {
+				paramTypes.push_back( abiType );
+				arguments.push_back( llvm::UndefValue::get( abiType ) );
+			}
+			return;
+		}
+		llvm::Type* expectedType = plan.abiTypes.empty() ? this->toLLVMType( parameterType ) : plan.abiTypes[0];
+		paramTypes.push_back( expectedType );
 		if( argumentValue != nullptr && argumentValue->getType() != expectedType ) {
 			if( argumentValue->getType()->isIntegerTy() && expectedType->isFloatingPointTy() ) {
 				argumentValue = this->irBuilder.CreateSIToFP( argumentValue, expectedType, "arg.itof" );
@@ -7419,97 +7457,43 @@ namespace uranite::ir::mir {
 				if( instruction.operandType != nullptr ) {
 					returnType = this->toLLVMType( instruction.operandType );
 				}
+				semantic::TypeSharedPointer calleeReturnType;
+				std::vector<semantic::TypeSharedPointer> calleeParameterTypes;
+				bool isCAbiCallee = false;
 				if( calleeVariableType != nullptr && calleeVariableType->kind == semantic::Type::Kind::Callable ) {
 					semantic::CallableTypeSharedPointer callableType = std::static_pointer_cast<semantic::CallableType>( calleeVariableType );
-					if( callableType->returnType != nullptr ) {
-						returnType = this->toLLVMType( callableType->returnType );
-						if( callableType->returnType->kind == semantic::Type::Kind::Struct ) {
-							std::string returnStructName = callableType->returnType->qualified.empty()
-								? callableType->returnType->name : callableType->returnType->qualified;
-							originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, returnStructName );
-							if( originalReturnStructType == nullptr ) {
-								originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, callableType->returnType->name );
-							}
-							returnAbiTypes = this->classifyCAbiStruct( originalReturnStructType );
-							if( returnAbiTypes.size() == 1 ) {
-								returnType = returnAbiTypes[0];
-							}
-							else if( returnAbiTypes.size() > 1 ) {
-								returnType = llvm::StructType::get( this->llvmContext, returnAbiTypes );
-							}
-							else if( originalReturnStructType != nullptr ) {
-								const llvm::DataLayout& returnDataLayout = this->llvmModule->getDataLayout();
-								if( returnDataLayout.getTypeAllocSize( originalReturnStructType ) > 16 ) {
-									sretReturnStructType = originalReturnStructType;
-									returnType = llvm::Type::getVoidTy( this->llvmContext );
-								}
-								else {
-									returnType = originalReturnStructType;
-								}
-							}
-						}
-					}
-					this->pendingByvalIndexes.clear();
-					this->pendingByvalTypes.clear();
-					this->remainingGpRegisters = sretReturnStructType != nullptr ? 5 : 6;
-					this->remainingSseRegisters = 8;
-					if( callableType->parameterTypes.empty() == false ) {
-						std::vector<llvm::Value*> rawArguments = arguments;
-						paramTypes.clear();
-						arguments.clear();
-						for( size_t argumentIndex = 0; argumentIndex < callableType->parameterTypes.size(); argumentIndex++ ) {
-							llvm::Value* rawArgument = argumentIndex < rawArguments.size() ? rawArguments[argumentIndex] : nullptr;
-							this->appendCAbiArgument( callableType->parameterTypes[argumentIndex], rawArgument, paramTypes, arguments );
-						}
-					}
+					calleeReturnType = callableType->returnType;
+					calleeParameterTypes = callableType->parameterTypes;
+					isCAbiCallee = true;
 				}
 				else if( calleeVariableType != nullptr && calleeVariableType->kind == semantic::Type::Kind::Function ) {
 					semantic::FunctionTypeSharedPointer functionType = std::static_pointer_cast<semantic::FunctionType>( calleeVariableType );
 					if( functionType->isExtern ) {
-						if( functionType->returnType != nullptr ) {
-							returnType = this->toLLVMType( functionType->returnType );
-							if( functionType->returnType->kind == semantic::Type::Kind::Struct ) {
-								std::string returnStructName = functionType->returnType->qualified.empty()
-									? functionType->returnType->name : functionType->returnType->qualified;
-								originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, returnStructName );
-								if( originalReturnStructType == nullptr ) {
-									originalReturnStructType = llvm::StructType::getTypeByName( this->llvmContext, functionType->returnType->name );
-								}
-								returnAbiTypes = this->classifyCAbiStruct( originalReturnStructType );
-								if( returnAbiTypes.size() == 1 ) {
-									returnType = returnAbiTypes[0];
-								}
-								else if( returnAbiTypes.size() > 1 ) {
-									returnType = llvm::StructType::get( this->llvmContext, returnAbiTypes );
-								}
-								else if( originalReturnStructType != nullptr ) {
-									const llvm::DataLayout& returnDataLayout = this->llvmModule->getDataLayout();
-									if( returnDataLayout.getTypeAllocSize( originalReturnStructType ) > 16 ) {
-										sretReturnStructType = originalReturnStructType;
-										returnType = llvm::Type::getVoidTy( this->llvmContext );
-									}
-									else {
-										returnType = originalReturnStructType;
-									}
-								}
-							}
-						}
-						this->pendingByvalIndexes.clear();
-						this->pendingByvalTypes.clear();
-						this->remainingGpRegisters = sretReturnStructType != nullptr ? 5 : 6;
-						this->remainingSseRegisters = 8;
-						if( functionType->parameterTypes.empty() == false ) {
-							std::vector<llvm::Value*> rawArguments = arguments;
-							paramTypes.clear();
-							arguments.clear();
-							for( size_t argumentIndex = 0; argumentIndex < functionType->parameterTypes.size(); argumentIndex++ ) {
-								llvm::Value* rawArgument = argumentIndex < rawArguments.size() ? rawArguments[argumentIndex] : nullptr;
-								this->appendCAbiArgument( functionType->parameterTypes[argumentIndex], rawArgument, paramTypes, arguments );
-							}
-						}
+						calleeReturnType = functionType->returnType;
+						calleeParameterTypes = functionType->parameterTypes;
+						isCAbiCallee = true;
 					}
 					else if( functionType->returnType != nullptr ) {
 						returnType = this->toLLVMType( functionType->returnType );
+					}
+				}
+				if( isCAbiCallee ) {
+					if( calleeReturnType != nullptr ) {
+						CAbiReturnPlan returnPlan = this->planCAbiReturn( calleeReturnType );
+						returnType = returnPlan.returnType;
+						sretReturnStructType = returnPlan.sretType;
+						originalReturnStructType = returnPlan.originalStructType;
+						returnAbiTypes = returnPlan.eightbytes;
+					}
+					this->resetCAbiRegisterState( sretReturnStructType != nullptr );
+					if( calleeParameterTypes.empty() == false ) {
+						std::vector<llvm::Value*> rawArguments = arguments;
+						paramTypes.clear();
+						arguments.clear();
+						for( size_t argumentIndex = 0; argumentIndex < calleeParameterTypes.size(); argumentIndex++ ) {
+							llvm::Value* rawArgument = argumentIndex < rawArguments.size() ? rawArguments[argumentIndex] : nullptr;
+							this->appendCAbiArgument( calleeParameterTypes[argumentIndex], rawArgument, paramTypes, arguments );
+						}
 					}
 				}
 				if( sretReturnStructType != nullptr ) {
@@ -7792,6 +7776,91 @@ namespace uranite::ir::mir {
 						}
 					}
 				}
+			}
+		}
+		std::unordered_map<llvm::Function*, MIRExternFunction>::iterator externSignatureIter =
+			this->externFunctionSignatures.find( callee );
+		if( externSignatureIter != this->externFunctionSignatures.end() && externSignatureIter->second.isVariadic == false ) {
+			MIRExternFunction& externSignature = externSignatureIter->second;
+			bool hasStructSignature = externSignature.returnType != nullptr &&
+				externSignature.returnType->kind == semantic::Type::Kind::Struct;
+			for( const semantic::TypeSharedPointer& parameterType : externSignature.parameterTypes ) {
+				if( parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct ) {
+					hasStructSignature = true;
+					break;
+				}
+			}
+			if( hasStructSignature ) {
+				CAbiReturnPlan returnPlan = this->planCAbiReturn( externSignature.returnType );
+				this->resetCAbiRegisterState( returnPlan.sretType != nullptr );
+				std::vector<llvm::Type*> abiParamTypes;
+				std::vector<llvm::Value*> abiArguments;
+				for( size_t argumentIndex = 0; argumentIndex < externSignature.parameterTypes.size(); argumentIndex++ ) {
+					semantic::TypeSharedPointer parameterType = externSignature.parameterTypes[argumentIndex];
+					llvm::Value* argumentValue = nullptr;
+					if( argumentIndex < instruction.sourceOperands.size() ) {
+						argumentValue = this->loadVariableValue( instruction.sourceOperands[argumentIndex] );
+					}
+					if( argumentValue == nullptr && parameterType != nullptr ) {
+						argumentValue = llvm::Constant::getNullValue( this->toLLVMType( parameterType ) );
+					}
+					this->appendCAbiArgument( parameterType, argumentValue, abiParamTypes, abiArguments );
+				}
+				llvm::AllocaInst* sretStorage = nullptr;
+				if( returnPlan.sretType != nullptr ) {
+					llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
+					sretStorage = this->createEntryBlockAllocation( enclosingFunction, "ffi.sret.ret", returnPlan.sretType );
+					abiArguments.insert( abiArguments.begin(), sretStorage );
+				}
+				llvm::Value* directCallResult = this->emitCallOrInvoke( instruction, callee, abiArguments );
+				llvm::CallBase* directCallBase = llvm::dyn_cast<llvm::CallBase>( directCallResult );
+				if( directCallBase != nullptr ) {
+					const llvm::DataLayout& callDataLayout = this->llvmModule->getDataLayout();
+					size_t abiArgumentOffset = returnPlan.sretType != nullptr ? 1 : 0;
+					if( returnPlan.sretType != nullptr ) {
+						llvm::Align sretAlignment = callDataLayout.getABITypeAlign( returnPlan.sretType );
+						directCallBase->addParamAttr( 0, llvm::Attribute::getWithStructRetType( this->llvmContext, returnPlan.sretType ) );
+						directCallBase->addParamAttr( 0, llvm::Attribute::getWithAlignment( this->llvmContext, sretAlignment ) );
+					}
+					for( size_t byvalIndex = 0; byvalIndex < this->pendingByvalIndexes.size(); byvalIndex++ ) {
+						size_t parameterIndex = this->pendingByvalIndexes[byvalIndex] + abiArgumentOffset;
+						llvm::StructType* byvalType = this->pendingByvalTypes[byvalIndex];
+						llvm::Align byvalAlignment = callDataLayout.getABITypeAlign( byvalType );
+						directCallBase->addParamAttr( parameterIndex, llvm::Attribute::getWithByValType( this->llvmContext, byvalType ) );
+						directCallBase->addParamAttr( parameterIndex, llvm::Attribute::getWithAlignment( this->llvmContext, byvalAlignment ) );
+					}
+				}
+				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
+					if( sretStorage != nullptr ) {
+						this->setVariableValue( instruction.destinationVariable, sretStorage );
+					}
+					else if( returnPlan.eightbytes.empty() == false && returnPlan.originalStructType != nullptr ) {
+						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
+						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
+							structReturnFunction, "ffi.struct.ret", returnPlan.originalStructType
+						);
+						for( size_t eightbyteIndex = 0; eightbyteIndex < returnPlan.eightbytes.size(); eightbyteIndex++ ) {
+							llvm::Value* eightbyteValue = directCallResult;
+							if( returnPlan.eightbytes.size() > 1 ) {
+								eightbyteValue = this->irBuilder.CreateExtractValue(
+									directCallResult, static_cast<unsigned>( eightbyteIndex ), "abi.ret.eb"
+								);
+							}
+							llvm::Value* eightbytePointer = this->irBuilder.CreateGEP(
+								llvm::Type::getInt8Ty( this->llvmContext ), structReturnStorage,
+								llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), eightbyteIndex * 8 ),
+								"abi.ret.gep"
+							);
+							llvm::StoreInst* eightbyteStore = this->irBuilder.CreateStore( eightbyteValue, eightbytePointer );
+							eightbyteStore->setAlignment( llvm::Align( 1 ) );
+						}
+						this->setVariableValue( instruction.destinationVariable, structReturnStorage );
+					}
+					else {
+						this->setVariableValue( instruction.destinationVariable, directCallResult );
+					}
+				}
+				return;
 			}
 		}
 		int calleeVariadicIndex = -1;
