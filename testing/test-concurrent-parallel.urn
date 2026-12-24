@@ -1,12 +1,51 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-concurrent-parallel.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/concurrent/parallel.
+#
+# The tests cover pool construction, state access, function-address plumbing,
+# empty range dispatch, shutdown, and error guards. Non-empty task dispatch and
+# a direct parallelForRange call are intentionally omitted: those paths require
+# a driven runtime scheduler and hung in a isolated probe.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
 package uranite.testing.test-concurrent-parallel
 
-from uranite.concurrent.parallel import ParallelPool
-from uranite.testing import Test, assertEqI64, assertFalse, assertTrue
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.concurrent.parallel import {
+    PARALLEL_DEFAULT_QUEUE_CAPACITY,
+    PARALLEL_WORKER_STACK_PAGES,
+    ParallelPool,
+    parallelForRange,
+    parallelWorkerLoop
+}
 
 private function sampleValue() -> I64:
 
     """
-    Return a constant value used for function-address validation.
+    Return a constant value for zero-argument function-address checks.
 
     Returns:
         I64:
@@ -42,7 +81,7 @@ private function sampleIdentity( I64 value ) -> I64:
 private function sampleIndex( I64 index, I64 context ) -> I64:
 
     """
-    Return a deterministic value derived from index and context.
+    Combine an index and context value.
 
     Parameters:
         index (I64):
@@ -61,82 +100,173 @@ private function sampleIndex( I64 index, I64 context ) -> I64:
 
     return index + context
 
-public function testParallelPoolConstruction() -> Void:
+public class ParallelTest extends TestCase:
 
     """
-    Verify ParallelPool can be constructed and exposes basic state.
+    Verifies the observable state and guard behavior of ParallelPool.
 
-    Raises:
-        AssertionError: When pool state is not as expected.
+    Pools are shut down with wait disabled and destroyed in the same test that
+    creates them, so no worker thread is left waiting on an undriven scheduler.
     """
 
-    ParallelPool pool = new ParallelPool( 2, None )
-    assertEqI64( 2, pool.getWorkerCount(), "worker count matches constructor" )
-    assertFalse( pool.isShutdown(), "new pool is not shutdown" )
-    assertEqI64( 0, pool.getActiveCount(), "new pool has no active tasks" )
-    assertEqI64( 0, pool.getCompletedCount(), "new pool has no completed tasks" )
-    pool.shutdown( False )
-    assertTrue( pool.isShutdown(), "pool is shutdown after shutdown(false)" )
+    public function ParallelTest( self ) -> Void:
 
-public function testParallelPoolCounters() -> Void:
+        """
+        Create the parallel test case without heap state.
 
-    """
-    Verify ParallelPool counters start at zero.
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
 
-    Raises:
-        AssertionError: When counters are not initialized as expected.
-    """
+        parent( self.__qualified__ )
 
-    ParallelPool pool = new ParallelPool( 1, None )
-    assertEqI64( 0, pool.getActiveCount(), "active count starts at zero" )
-    assertEqI64( 0, pool.getCompletedCount(), "completed count starts at zero" )
-    pool.shutdown( False )
-    assertTrue( pool.isShutdown(), "pool shuts down" )
+    public override function setUp( self ) -> Void:
 
-public function testParallelPoolFunctionAddresses() -> Void:
+        """
+        Prepare fixture state before each parallel test method.
 
-    """
-    Verify function addresses can be obtained for parallel task targets.
+        Each test constructs its own pool, so no fixture allocation is needed.
 
-    Raises:
-        AssertionError: When function addresses are invalid.
-    """
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
 
-    I64 valueAddress = addressof sampleValue
-    I64 identityAddress = addressof sampleIdentity
-    I64 indexAddress = addressof sampleIndex
-    assertTrue( valueAddress > 0, "sampleValue address is non-zero" )
-    assertTrue( identityAddress > 0, "sampleIdentity address is non-zero" )
-    assertTrue( indexAddress > 0, "sampleIndex address is non-zero" )
+        return
 
-public function testParallelPoolRunRangeNoop() -> Void:
+    public override function tearDown( self ) -> Void:
 
-    """
-    Verify runRange returns without submitting work for an empty range.
+        """
+        Clear fixture state after each parallel test method.
 
-    Raises:
-        AssertionError: When empty range changes pool state unexpectedly.
-    """
+        All pool resources are released by the test methods themselves.
 
-    ParallelPool pool = new ParallelPool( 1, None )
-    I64 indexAddress = addressof sampleIndex
-    pool.runRange( indexAddress, 5, 5 )
-    assertEqI64( 0, pool.getActiveCount(), "empty range submits no tasks" )
-    pool.shutdown( False )
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public function testConstructionAndState( self ) -> Void:
+
+        """
+        Verify worker count, counters, and shutdown state of a new pool.
+
+        Raises:
+            AssertionError: When initial pool state is incorrect.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ParallelPool pool = new ParallelPool( 2, None )
+        assertEqI64( 2, pool.getWorkerCount(), "worker count matches constructor" )
+        assertFalse( pool.isShutdown(), "new pool is open" )
+        assertEqI64( 0, pool.getActiveCount(), "new pool has no active tasks" )
+        assertEqI64( 0, pool.getCompletedCount(), "new pool has no completed tasks" )
+        pool.shutdown( False )
+        assertTrue( pool.isShutdown(), "shutdown(false) closes the pool" )
+        pool.destroy()
+
+    public function testConstantsAndFunctionAddresses( self ) -> Void:
+
+        """
+        Verify exported constants and usable task function addresses.
+
+        Raises:
+            AssertionError: When constants or function addresses are invalid.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 256, PARALLEL_DEFAULT_QUEUE_CAPACITY, "default queue capacity" )
+        assertEqI64( 16, PARALLEL_WORKER_STACK_PAGES, "worker stack pages" )
+        assertTrue( addressof sampleValue > 0, "zero-argument target address" )
+        assertTrue( addressof sampleIdentity > 0, "one-argument target address" )
+        assertTrue( addressof sampleIndex > 0, "two-argument target address" )
+        assertTrue( addressof parallelWorkerLoop > 0, "worker loop address" )
+        assertTrue( addressof parallelForRange > 0, "range helper address" )
+
+    public function testEmptyRangeDispatch( self ) -> Void:
+
+        """
+        Verify empty ranges submit no tasks and leave counters unchanged.
+
+        Raises:
+            AssertionError: When an empty range changes pool state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ParallelPool pool = new ParallelPool( 1, None )
+        I64 indexAddress = addressof sampleIndex
+        pool.runRange( indexAddress, 5, 5 )
+        pool.runRangeWithContext( indexAddress, 5, 5, 2 )
+        assertEqI64( 0, pool.getActiveCount(), "empty ranges submit no tasks" )
+        assertEqI64( 0, pool.getCompletedCount(), "empty ranges complete no tasks" )
+        pool.shutdown( False )
+        assertTrue( pool.isShutdown(), "empty-range pool shuts down cleanly" )
+        pool.destroy()
+
+    public function testErrorGuards( self ) -> Void:
+
+        """
+        Verify worker-count and post-shutdown submission error guards.
+
+        Raises:
+            AssertionError: When an invalid operation is accepted or reports the
+            wrong message.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Boolean caught = False
+        try:
+            ParallelPool invalidPool = new ParallelPool( 0, None )
+            assertFalse( invalidPool.isShutdown(), "invalid pool should not be created" )
+        except Error as error:
+            caught = True
+            assertEqStr(
+                "Parallel worker count must be greater than 0",
+                error.getMessage(),
+                "worker count validation message"
+            )
+        assertTrue( caught, "zero worker count raises an error" )
+
+        ParallelPool pool = new ParallelPool( 1, None )
+        pool.shutdown( False )
+        caught = False
+        try:
+            pool.run( addressof sampleValue )
+        except Error as error:
+            caught = True
+            assertEqStr( "Parallel pool is shut down", error.getMessage(), "shutdown submit message" )
+        assertTrue( caught, "submission after shutdown raises an error" )
+        pool.destroy()
 
 public function main() -> I32:
 
     """
-    Execute parallel module tests.
+    Execute the parallel test suite.
 
     Returns:
         I32:
             Zero when all tests pass, otherwise one.
     """
 
-    Test suite = new Test( "ConcurrentParallel" )
-    suite.run( "pool construction", testParallelPoolConstruction )
-    suite.run( "pool counters", testParallelPoolCounters )
-    suite.run( "function addresses", testParallelPoolFunctionAddresses )
-    suite.run( "runRange empty range", testParallelPoolRunRangeNoop )
+    ParallelTest test = new ParallelTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "construction and state", test, test.testConstructionAndState )
+    suite.runCase( "constants and function addresses", test, test.testConstantsAndFunctionAddresses )
+    suite.runCase( "empty range dispatch", test, test.testEmptyRangeDispatch )
+    suite.runCase( "error guards", test, test.testErrorGuards )
     return suite.exitCode()
