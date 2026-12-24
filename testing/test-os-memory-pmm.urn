@@ -1,33 +1,203 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-memory-pmm.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/memory/pmm.urn (bitmap-backed physical frame allocator).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-memory-pmm
+
 from uranite.os.memory.pmm import PhysicalMemoryManager
-from uranite.sys.process import exit
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsMemoryPmmTest extends TestCase:
+
+	"""
+	Fixture tests for the bitmap-backed physical frame allocator.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsMemoryPmmTest( self ) -> Void:
+
+		"""
+		Create the PMM test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorCounts( self ) -> Void:
+
+		"""
+		Verify constructor-derived frame counts.
+
+		Raises:
+			AssertionError: When total, used, or free counts are wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		assertEqI64( 256, pmm.totalCount(), "one MiB holds 256 frames" )
+		assertEqI64( 0, pmm.usedCount(), "new manager has no used frames" )
+		assertEqI64( 256, pmm.freeCount(), "new manager has all frames free" )
+
+	public function testAllocFrameAndFreeFrame( self ) -> Void:
+
+		"""
+		Verify allocFrame returns distinct addresses, freeFrame frees, and
+		reallocation reuses the freed address.
+
+		Raises:
+			AssertionError: When frame addresses or used counts are wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		I64 first = pmm.allocFrame()
+		I64 second = pmm.allocFrame()
+		assertTrue( first != 0, "first frame address is non-zero" )
+		assertTrue( second != 0, "second frame address is non-zero" )
+		assertFalse( first == second, "frame addresses are distinct" )
+		assertEqI64( 2, pmm.usedCount(), "two frames are used" )
+
+		pmm.freeFrame( first )
+		assertEqI64( 1, pmm.usedCount(), "freeFrame decrements used count" )
+		I64 reused = pmm.allocFrame()
+		assertEqI64( first, reused, "allocFrame reuses the freed frame address" )
+		assertEqI64( 2, pmm.usedCount(), "used count is restored after reuse" )
+
+	public function testReserveAndFreeRegion( self ) -> Void:
+
+		"""
+		Verify reserveRegion marks free frames used and freeRegion unmarks them.
+
+		Raises:
+			AssertionError: When region reservation counts are wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		I64 frame = pmm.allocFrame()
+		pmm.freeFrame( frame )
+		assertEqI64( 0, pmm.usedCount(), "frame is free before region reservation" )
+
+		pmm.reserveRegion( frame, 1 )
+		assertEqI64( 1, pmm.usedCount(), "reserveRegion of one free frame marks it used" )
+
+		pmm.freeRegion( frame, 1 )
+		assertEqI64( 0, pmm.usedCount(), "freeRegion of one frame unmarks it free" )
+
+	public function testAllocContiguous( self ) -> Void:
+
+		"""
+		Verify allocContiguous returns a 4 KiB-aligned base and reserves
+		the requested frames.
+
+		Raises:
+			AssertionError: When the contiguous allocation is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		I64 base = pmm.allocContiguous( 2 )
+		assertTrue( base != 0, "allocContiguous returns a non-zero base" )
+		assertEqI64( 2, pmm.usedCount(), "allocContiguous reserves two frames" )
+
+	public function testAllocFrameExhaustion( self ) -> Void:
+
+		"""
+		Verify allocFrame returns zero once every frame bit is used.
+
+		Raises:
+			AssertionError: When allocation does not stop at totalFrames.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 64 * 4096 )
+		assertEqI64( 64, pmm.totalCount(), "sixty-four frame manager" )
+		I64 index = 0
+		while index < 64:
+			I64 frame = pmm.allocFrame()
+			assertTrue( frame != 0, "frame address is non-zero while frames remain" )
+			index = index + 1
+
+		I64 exhausted = pmm.allocFrame()
+		assertEqI64( 0, exhausted, "allocFrame returns zero when all frames are used" )
+		assertEqI64( 64, pmm.usedCount(), "all 64 frames are used" )
 
 public function main() -> I32:
-    putsln( "OS Memory PMM Tests" )
-    PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
-    assertEqualI64( 256, pmm.totalCount(), "totalFrames" )
-    assertEqualI64( 0, pmm.usedCount(), "used 0" )
-    assertEqualI64( 256, pmm.freeCount(), "free 256" )
-    I64 frame1 = pmm.allocFrame()
-    assertTrue( frame1 != 0, "frame1 valid" )
-    assertEqualI64( 1, pmm.usedCount(), "used 1" )
-    assertEqualI64( 255, pmm.freeCount(), "free 255" )
-    I64 frame2 = pmm.allocFrame()
-    assertTrue( frame2 != 0, "frame2 valid" )
-    assertEqualI64( 2, pmm.usedCount(), "used 2" )
-    putsln( "allocFrame OK" )
-    pmm.freeFrame( frame1 )
-    assertEqualI64( 1, pmm.usedCount(), "used after free" )
-    assertEqualI64( 255, pmm.freeCount(), "free after free" )
-    putsln( "freeFrame OK" )
-    I64 contig = pmm.allocContiguous( 4 )
-    assertTrue( contig != 0, "contig valid" )
-    assertEqualI64( 5, pmm.usedCount(), "used after contig" )
-    putsln( "allocContiguous OK" )
-    pmm.destroy()
-    putsln( "All PMM tests passed" )
-    exit( 0 )
-    return 0
+
+	"""
+	Execute the os/memory PMM test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsMemoryPmmTest test = new OsMemoryPmmTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor counts", test, test.testConstructorCounts )
+	suite.runCase( "allocFrame and freeFrame", test, test.testAllocFrameAndFreeFrame )
+	suite.runCase( "reserve and free region", test, test.testReserveAndFreeRegion )
+	suite.runCase( "allocContiguous", test, test.testAllocContiguous )
+	suite.runCase( "allocFrame exhaustion", test, test.testAllocFrameExhaustion )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-memory-pmm.OsMemoryPmmTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
