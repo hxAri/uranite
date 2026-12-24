@@ -5932,6 +5932,15 @@ namespace uranite::ir::mir {
 				receiverHasMethod = ( fieldClassType->findMethod( hirMethodCall.methodName ) != nullptr );
 				if( receiverHasMethod == false ) {
 					fieldInformation = fieldClassType->findField( hirMethodCall.methodName );
+					if( fieldInformation == nullptr ) {
+						semantic::TypeSharedPointer inheritedBaseType = fieldClassType->baseClass;
+						while( inheritedBaseType != nullptr && inheritedBaseType->kind == semantic::Type::Kind::Class &&
+							fieldInformation == nullptr ) {
+							semantic::ClassTypeSharedPointer inheritedBaseClass = std::static_pointer_cast<semantic::ClassType>( inheritedBaseType );
+							fieldInformation = inheritedBaseClass->findField( hirMethodCall.methodName );
+							inheritedBaseType = inheritedBaseClass->baseClass;
+						}
+					}
 				}
 			}
 			else if( fieldReceiverType != nullptr && fieldReceiverType->kind == semantic::Type::Kind::Struct ) {
