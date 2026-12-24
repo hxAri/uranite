@@ -5917,6 +5917,69 @@ namespace uranite::ir::mir {
 				}
 			}
 		}
+		if( hirMethodCall.receiverObject != nullptr ) {
+			semantic::TypeSharedPointer fieldReceiverType = hirMethodCall.receiverObject->resolvedType;
+			if( fieldReceiverType == nullptr && this->currentFunction->variableDescriptorTable.count( receiverVariable ) > 0 ) {
+				fieldReceiverType = this->currentFunction->variableDescriptorTable[receiverVariable].variableType;
+			}
+			if( fieldReceiverType != nullptr && fieldReceiverType->kind == semantic::Type::Kind::Optional ) {
+				fieldReceiverType = std::static_pointer_cast<semantic::OptionalType>( fieldReceiverType )->inner;
+			}
+			semantic::FieldInfo* fieldInformation = nullptr;
+			bool receiverHasMethod = false;
+			if( fieldReceiverType != nullptr && fieldReceiverType->kind == semantic::Type::Kind::Class ) {
+				semantic::ClassTypeSharedPointer fieldClassType = std::static_pointer_cast<semantic::ClassType>( fieldReceiverType );
+				receiverHasMethod = ( fieldClassType->findMethod( hirMethodCall.methodName ) != nullptr );
+				if( receiverHasMethod == false ) {
+					fieldInformation = fieldClassType->findField( hirMethodCall.methodName );
+				}
+			}
+			else if( fieldReceiverType != nullptr && fieldReceiverType->kind == semantic::Type::Kind::Struct ) {
+				semantic::StructTypeSharedPointer fieldStructType = std::static_pointer_cast<semantic::StructType>( fieldReceiverType );
+				receiverHasMethod = ( fieldStructType->findMethod( hirMethodCall.methodName ) != nullptr );
+				if( receiverHasMethod == false ) {
+					fieldInformation = fieldStructType->findField( hirMethodCall.methodName );
+				}
+			}
+			if( fieldInformation != nullptr && fieldInformation->type != nullptr &&
+				( fieldInformation->type->kind == semantic::Type::Kind::Function ||
+				  fieldInformation->type->kind == semantic::Type::Kind::Callable ) ) {
+				int fieldLayoutIndex = fieldInformation->index;
+				std::string receiverTypeName = fieldReceiverType->name;
+				size_t receiverGenericPosition = receiverTypeName.find( '<' );
+				if( receiverGenericPosition != std::string::npos ) {
+					receiverTypeName = receiverTypeName.substr( 0, receiverGenericPosition );
+				}
+				std::unordered_map<std::string, TypeLayoutDescriptor>::const_iterator receiverLayoutIterator =
+					this->currentModule->typeLayoutTable.find( receiverTypeName );
+				if( receiverLayoutIterator != this->currentModule->typeLayoutTable.end() ) {
+					const TypeLayoutDescriptor& receiverLayout = receiverLayoutIterator->second;
+					for( size_t layoutFieldIndex = 0; layoutFieldIndex < receiverLayout.fieldNames.size(); layoutFieldIndex++ ) {
+						if( receiverLayout.fieldNames[layoutFieldIndex] == hirMethodCall.methodName ) {
+							fieldLayoutIndex = static_cast<int>( layoutFieldIndex );
+							break;
+						}
+					}
+				}
+				MIRInstruction fieldAddressInstruction( MIRInstructionKind::ComputeFieldAddress );
+				fieldAddressInstruction.sourceOperands.push_back( receiverVariable );
+				fieldAddressInstruction.fieldAccessName = hirMethodCall.methodName;
+				fieldAddressInstruction.fieldLayoutIndex = fieldLayoutIndex;
+				fieldAddressInstruction.operandType = fieldInformation->type;
+				fieldAddressInstruction.sourceLocation = hirMethodCall.sourceLocation;
+				std::string calleeVariableName = fmt::format(
+					"_field_callee_{}_{}", hirMethodCall.methodName,
+					this->currentFunction->nextAvailableVariableIdentifier
+				);
+				MIRVariableIdentifier calleeVariable = this->currentFunction->allocateVariable(
+					calleeVariableName, fieldInformation->type, false
+				);
+				fieldAddressInstruction.destinationVariable = calleeVariable;
+				this->emitInstruction( fieldAddressInstruction );
+				callInstruction.calledFunctionQualifiedName = calleeVariableName;
+				argumentVariables.erase( argumentVariables.begin() );
+			}
+		}
 		callInstruction.sourceOperands = std::move( argumentVariables );
 		callInstruction.operandType = callResultType;
 		callInstruction.sourceLocation = hirMethodCall.sourceLocation;
