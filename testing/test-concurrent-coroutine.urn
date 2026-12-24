@@ -1,0 +1,357 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-concurrent-coroutine.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/concurrent/coroutine.
+#
+# The tests import coroutine submodules directly. The aggregate
+# uranite.concurrent.coroutine module and SimpleFuture are intentionally not
+# exercised because the current coroutine future implementation fails to compile
+# with "Future<I64> is not an interface". CoroutineScheduler.spawn and run are
+# also omitted because scheduler execution stores raw fiber addresses in a way
+# that is unsafe to exercise from a standalone test.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-concurrent-coroutine
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.concurrent.coroutine.channel import BufferedChannel, ChannelError
+from uranite.concurrent.coroutine.coroutine import {
+    COROUTINE_COMPLETED,
+    COROUTINE_CREATED,
+    COROUTINE_RUNNING,
+    COROUTINE_SUSPENDED,
+    CoroutineError,
+    RESULT_COMPLETED,
+    RESULT_YIELD,
+    SimpleCoroutine
+}
+from uranite.concurrent.coroutine.scheduler import CoroutineScheduler, MAX_COROUTINES, SchedulerError
+from uranite.concurrent.coroutine.task import SimpleTask, TaskError
+from uranite.concurrent.fiber.fiber import fiberSuspend
+
+private function immediateValue() -> I64:
+
+    """
+    Return a constant value without suspending.
+
+    Returns:
+        I64:
+            Constant value 31.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return 31
+
+private function suspendTwice() -> I64:
+
+    """
+    Suspend twice and return a value derived from the second resume value.
+
+    Returns:
+        I64:
+            The second resume value plus seven.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 firstResumeValue = fiberSuspend( 11 )
+    I64 secondResumeValue = fiberSuspend( firstResumeValue + 5 )
+    return secondResumeValue + 7
+
+public class CoroutineTest extends TestCase:
+
+    """
+    Verifies coroutine, task, channel, and scheduler APIs that are safe to run.
+
+    The test avoids the broken future module and avoids spawning scheduler-owned
+    fibers. All created coroutines, tasks, channels, and schedulers are
+    destroyed before each test returns.
+    """
+
+    public function CoroutineTest( self ) -> Void:
+
+        """
+        Create the coroutine test case without heap state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Prepare fixture state before each coroutine test method.
+
+        The coroutine APIs under test allocate local objects per test, so no
+        fixture allocation is needed.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture state after each coroutine test method.
+
+        Every test releases its own resources explicitly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public function testSimpleCoroutineLifecycle( self ) -> Void:
+
+        """
+        Verify coroutine construction, suspend/resume, and completion.
+
+        Raises:
+            AssertionError: When coroutine state or yielded values are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 0, COROUTINE_CREATED, "created state constant" )
+        assertEqI64( 1, COROUTINE_RUNNING, "running state constant" )
+        assertEqI64( 2, COROUTINE_SUSPENDED, "suspended state constant" )
+        assertEqI64( 3, COROUTINE_COMPLETED, "completed state constant" )
+        assertEqI64( 1, RESULT_YIELD, "yield result constant" )
+        assertEqI64( 2, RESULT_COMPLETED, "completed result constant" )
+
+        SimpleCoroutine coroutine = new SimpleCoroutine( suspendTwice )
+        assertTrue( coroutine.isCreated(), "coroutine starts created" )
+        assertFalse( coroutine.isSuspended(), "created coroutine is not suspended" )
+        assertFalse( coroutine.isCompleted(), "created coroutine is not completed" )
+
+        assertEqI64( RESULT_YIELD, coroutine.resume( 0 ), "first resume yields" )
+        assertTrue( coroutine.isSuspended(), "coroutine suspends after first yield" )
+        assertEqI64( 11, coroutine.value(), "first yielded value" )
+
+        assertEqI64( RESULT_YIELD, coroutine.resume( 3 ), "second resume yields" )
+        assertEqI64( 8, coroutine.value(), "second yielded value uses first resume input" )
+
+        assertEqI64( RESULT_COMPLETED, coroutine.resume( 7 ), "third resume completes" )
+        assertTrue( coroutine.isCompleted(), "coroutine is completed" )
+        assertEqI64( 14, coroutine.result(), "completion result uses second resume input" )
+        coroutine.destroy()
+
+        SimpleCoroutine immediate = new SimpleCoroutine( addressof immediateValue )
+        assertEqI64( RESULT_COMPLETED, immediate.resume( 0 ), "immediate coroutine completes on first resume" )
+        assertEqI64( 31, immediate.result(), "immediate coroutine result" )
+        immediate.destroy()
+
+    public function testCoroutineErrors( self ) -> Void:
+
+        """
+        Verify coroutine error guards for invalid lifecycle operations.
+
+        Raises:
+            AssertionError: When an invalid operation is accepted or reports the
+            wrong message.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        SimpleCoroutine coroutine = new SimpleCoroutine( addressof immediateValue )
+        Boolean caught = False
+        try:
+            coroutine.value()
+        except CoroutineError as error:
+            caught = True
+            assertEqStr( "no yielded value available", error.getMessage(), "value requires a yield" )
+        assertTrue( caught, "value before yield raises CoroutineError" )
+
+        caught = False
+        try:
+            coroutine.result()
+        except CoroutineError as error:
+            caught = True
+            assertEqStr( "coroutine not completed", error.getMessage(), "result requires completion" )
+        assertTrue( caught, "result before completion raises CoroutineError" )
+
+        assertEqI64( RESULT_COMPLETED, coroutine.resume( 0 ), "coroutine completes" )
+        caught = False
+        try:
+            coroutine.resume( 0 )
+        except CoroutineError as error:
+            caught = True
+            assertEqStr( "cannot resume completed coroutine", error.getMessage(), "completed coroutine cannot resume" )
+        assertTrue( caught, "resume after completion raises CoroutineError" )
+        coroutine.destroy()
+
+    public function testSimpleTask( self ) -> Void:
+
+        """
+        Verify SimpleTask identifiers, blocking execution, and cancellation guard.
+
+        Raises:
+            AssertionError: When task state, result, or error behavior is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        SimpleTask task = new SimpleTask( 7, addressof immediateValue )
+        assertEqI64( 7, task.id(), "task identifier" )
+
+        Boolean caught = False
+        try:
+            task.cancel()
+        except TaskError as error:
+            caught = True
+            assertEqStr( "task cancellation not supported", error.getMessage(), "cancel error message" )
+        assertTrue( caught, "cancel raises TaskError" )
+
+        assertEqI64( 31, task.block(), "block returns task result" )
+        assertEqI64( 31, task.result(), "result is available after completion" )
+        task.destroy()
+
+        SimpleTask invalidTask = new SimpleTask( 9, addressof immediateValue )
+        caught = False
+        try:
+            invalidTask.result()
+        except TaskError as error:
+            caught = True
+            assertEqStr( "task not yet completed", error.getMessage(), "result before completion message" )
+        assertTrue( caught, "result before completion raises TaskError" )
+        invalidTask.destroy()
+
+    public function testBufferedChannel( self ) -> Void:
+
+        """
+        Verify buffered channel send/receive, state, and close errors.
+
+        Raises:
+            AssertionError: When channel operations behave unexpectedly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        CoroutineScheduler scheduler = new CoroutineScheduler()
+        BufferedChannel channel = new BufferedChannel( 2, scheduler )
+        assertTrue( channel.empty(), "new channel is empty" )
+        assertEqI64( 0, channel.size(), "new channel size is zero" )
+        assertFalse( channel.closed(), "new channel is open" )
+
+        channel.send( 5 )
+        channel.send( 9 )
+        assertEqI64( 2, channel.size(), "size after two sends" )
+        assertFalse( channel.empty(), "channel with items is not empty" )
+        assertEqI64( 5, channel.receive(), "first receive preserves FIFO order" )
+        assertEqI64( 9, channel.receive(), "second receive preserves FIFO order" )
+        assertTrue( channel.empty(), "channel is empty after draining" )
+
+        channel.close()
+        assertTrue( channel.closed(), "close marks channel closed" )
+
+        Boolean caught = False
+        try:
+            channel.send( 1 )
+        except ChannelError as error:
+            caught = True
+            assertEqStr( "send on closed channel", error.getMessage(), "send after close message" )
+        assertTrue( caught, "send after close raises ChannelError" )
+
+        caught = False
+        try:
+            channel.receive()
+        except ChannelError as error:
+            caught = True
+            assertEqStr( "receive on closed empty channel", error.getMessage(), "receive on closed empty message" )
+        assertTrue( caught, "receive on closed empty channel raises ChannelError" )
+
+        channel.destroy()
+        scheduler.destroy()
+
+    public function testCoroutineSchedulerState( self ) -> Void:
+
+        """
+        Verify scheduler construction and empty-state operations.
+
+        Raises:
+            AssertionError: When scheduler state or constants are wrong.
+
+        Complexity:
+            Time: O(n) for the scheduler slot array
+            Space: O(1)
+        """
+
+        assertEqI64( 512, MAX_COROUTINES, "scheduler coroutine capacity constant" )
+
+        CoroutineScheduler scheduler = new CoroutineScheduler()
+        assertEqI64( 0, scheduler.count, "scheduler starts empty" )
+        assertEqI64( 1, scheduler.nextId, "scheduler ids start at one" )
+        assertEqI64( -1, scheduler.currentIdx, "scheduler has no current coroutine" )
+        assertEqI64( 0, scheduler.mainRspBuf.get( 0 ), "scheduler RSP buffer starts zero" )
+        assertFalse( scheduler.hasPending(), "empty scheduler has no pending coroutines" )
+
+        scheduler.runOnce()
+        assertFalse( scheduler.hasPending(), "runOnce is a no-op when empty" )
+        scheduler.cleanup()
+        assertEqI64( 0, scheduler.count, "cleanup keeps empty count at zero" )
+        scheduler.destroy()
+
+        SchedulerError error = new SchedulerError( "scheduler failed" )
+        assertEqStr( "scheduler failed", error.getMessage(), "scheduler error message" )
+
+public function main() -> I32:
+
+    """
+    Execute the coroutine test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    CoroutineTest test = new CoroutineTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "simple coroutine lifecycle", test, test.testSimpleCoroutineLifecycle )
+    suite.runCase( "coroutine errors", test, test.testCoroutineErrors )
+    suite.runCase( "simple task", test, test.testSimpleTask )
+    suite.runCase( "buffered channel", test, test.testBufferedChannel )
+    suite.runCase( "coroutine scheduler state", test, test.testCoroutineSchedulerState )
+    return suite.exitCode()
