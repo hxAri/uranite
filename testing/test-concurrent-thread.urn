@@ -1,0 +1,346 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-concurrent-thread.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/concurrent/thread.
+#
+# The tests cover thread configuration, error construction, runtime resource
+# management, thread/join-handle state transitions, futures, shared ownership,
+# pool task containers, thread-pool shutdown, and executor construction.
+# Real thread spawning and joining of running threads are intentionally omitted
+# because thread execution depends on scheduler/task runtime integration.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-concurrent-thread
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.concurrent.thread.errors import {
+    ThreadCancellationError,
+    ThreadChannelError,
+    ThreadError,
+    ThreadPoisonError,
+    ThreadTimeoutError
+}
+from uranite.concurrent.thread.executor import TaskSubmitter0, ThreadPoolExecutor, executorWorkerLoop
+from uranite.concurrent.thread.future import Future, FutureBase, FUTURE_FINISHED, FUTURE_PENDING
+from uranite.concurrent.thread.join-handle import JoinHandle
+from uranite.concurrent.thread.scope import ScopedThread
+from uranite.concurrent.thread.shared import Shared
+from uranite.concurrent.thread.thread import Thread, ThreadConfig, ThreadRuntime
+from uranite.concurrent.thread.thread-pool import PoolTask, ThreadPool
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+
+private function sampleThreadEntry() -> Void:
+
+    """
+    Serve as a no-op thread entry address for metadata tests.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return
+
+private function sampleTaskEntry( I64 value ) -> Void:
+
+    """
+    Serve as a no-op pool task entry address for metadata tests.
+
+    Parameters:
+        value (I64):
+            Ignored input value.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return
+
+public class ThreadTest extends TestCase:
+
+    """
+    Verifies safe thread-module APIs that do not require live thread execution.
+
+    Each test creates its own runtime objects so resource ownership is explicit
+    and no background thread needs to be scheduled.
+    """
+
+    public Scheduler scheduler
+    """Scheduler used by thread runtimes in fixture setup."""
+
+    public PhysicalMemoryManager physicalMemoryManager
+    """Physical memory manager backing thread runtimes."""
+
+    public SystemClock clock
+    """Monotonic clock backing thread runtimes."""
+
+    public function ThreadTest( self ) -> Void:
+
+        """
+        Create the thread test case with default fixture handles.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Create scheduler and memory fixtures before each thread test.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.scheduler = new Scheduler()
+        self.physicalMemoryManager = new PhysicalMemoryManager( 1048576 )
+        self.clock = new SystemClock( 1000 )
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture references after each thread test.
+
+        Runtime objects are destroyed by the tests that create them.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public function testThreadConfigAndErrors( self ) -> Void:
+
+        """
+        Verify thread configuration defaults/setters and error construction.
+
+        Raises:
+            AssertionError: When config values or error messages are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ThreadConfig config = new ThreadConfig()
+        assertEqI64( 8, config.stackPages, "default stack pages" )
+        assertEqI64( 5, config.priority, "default priority" )
+        assertEqStr( "", config.name, "default name" )
+        config.setStackSize( 12 ).setPriority( 7 ).setName( "worker" )
+        assertEqI64( 12, config.stackPages, "configured stack pages" )
+        assertEqI64( 7, config.priority, "configured priority" )
+        assertEqStr( "worker", config.name, "configured name" )
+
+        ThreadError error = new ThreadError( "thread failed", 10, None )
+        assertEqStr( "thread failed", error.getMessage(), "thread error message" )
+        assertEqI64( 10, error.getCode(), "thread error code" )
+
+        ThreadPoisonError poisonError = new ThreadPoisonError( "poisoned", 11, None )
+        assertEqStr( "poisoned", poisonError.getMessage(), "poison error message" )
+
+        ThreadChannelError channelError = new ThreadChannelError( "channel closed", 12, None )
+        assertEqStr( "channel closed", channelError.getMessage(), "channel error message" )
+
+        ThreadCancellationError cancellationError = new ThreadCancellationError( "cancelled", 13, None )
+        assertEqStr( "cancelled", cancellationError.getMessage(), "cancellation error message" )
+
+        ThreadTimeoutError timeoutError = new ThreadTimeoutError( "timed out", 14, None )
+        assertEqStr( "timed out", timeoutError.getMessage(), "timeout error message" )
+
+    public function testRuntimeAndThreadState( self ) -> Void:
+
+        """
+        Verify thread runtime allocation, registration, and thread state updates.
+
+        Raises:
+            AssertionError: When runtime bookkeeping or thread state is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ThreadRuntime runtime = new ThreadRuntime( self.scheduler, self.physicalMemoryManager, self.clock, 16 )
+        I64 threadId = runtime.allocateThreadId()
+        assertTrue( threadId > 0, "allocated thread id is positive" )
+        runtime.registerTask( threadId, 1234 )
+        assertEqI64( 1234, runtime.lookupTaskPointer( threadId ), "registered task pointer lookup" )
+        I64 stackAddress = runtime.allocateStack( 1 )
+        assertTrue( stackAddress != 0, "stack allocation returns address" )
+        runtime.freeStack( stackAddress, 1 )
+
+        Thread thread = new Thread( runtime, threadId, 1, 5 )
+        assertFalse( thread.isFinished(), "new thread is not finished" )
+        thread.setResult( 44 )
+        assertEqI64( 44, thread.getResult(), "thread stores result" )
+        thread.markFinished()
+        assertTrue( thread.isFinished(), "marked thread is finished" )
+        thread.cleanup()
+        runtime.destroy()
+
+    public function testJoinHandle( self ) -> Void:
+
+        """
+        Verify join-handle operations on an already-finished thread.
+
+        Raises:
+            AssertionError: When join or detach behavior is incorrect.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ThreadRuntime runtime = new ThreadRuntime( self.scheduler, self.physicalMemoryManager, self.clock, 8 )
+        I64 threadId = runtime.allocateThreadId()
+        Thread thread = new Thread( runtime, threadId, 1, 5 )
+        thread.setResult( 44 )
+        thread.markFinished()
+        JoinHandle handle = new JoinHandle( thread, runtime )
+        assertEqI64( threadId, handle.getThreadId(), "join handle exposes thread id" )
+        assertEqI64( 44, handle.join(), "join returns finished thread result" )
+
+        I64 detachedThreadId = runtime.allocateThreadId()
+        Thread detachedThread = new Thread( runtime, detachedThreadId, 1, 5 )
+        JoinHandle detachedHandle = new JoinHandle( detachedThread, runtime )
+        detachedHandle.detach()
+        assertTrue( detachedThread.isDetached(), "detach marks thread detached" )
+        detachedThread.cleanup()
+        runtime.destroy()
+
+    public function testSharedAndFuture( self ) -> Void:
+
+        """
+        Verify shared ownership and future completion behavior.
+
+        Raises:
+            AssertionError: When shared state or future results are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Shared<I64> shared = new Shared<I64>( 9 )
+        Shared<I64> clone = shared.clone()
+        assertEqI64( 2, shared.getRefCount(), "clone increments reference count" )
+        clone.set( 10 )
+        assertEqI64( 10, shared.get(), "shared storage is visible through clones" )
+        assertFalse( clone.release(), "releasing one clone keeps storage alive" )
+        assertTrue( shared.release(), "releasing last owner frees storage" )
+
+        FutureBase base = new FutureBase( self.scheduler )
+        assertEqI64( FUTURE_PENDING, base.getState(), "future starts pending" )
+        base.completeRaw( 55 )
+        base.waitForCompletion()
+        assertEqI64( FUTURE_FINISHED, base.getState(), "completed future is finished" )
+        assertEqI64( 55, base.getRawResult(), "future stores raw result" )
+        base.destroy()
+
+        FutureBase cancelBase = new FutureBase( self.scheduler )
+        Future<I64> pending = new Future<I64>( cancelBase )
+        assertTrue( pending.cancel(), "pending future can be cancelled" )
+        assertTrue( pending.isDone(), "cancelled future is done" )
+        pending.destroy()
+
+        FutureBase readyBase = new FutureBase( self.scheduler )
+        Future<I64> ready = new Future<I64>( readyBase )
+        readyBase.completeRaw( 77 )
+        ready.wait()
+        assertTrue( ready.isDone(), "completed typed future is done" )
+        assertEqI64( 77, ready.result(), "typed future returns result" )
+        ready.destroy()
+
+    public function testPoolTaskPoolAndExecutor( self ) -> Void:
+
+        """
+        Verify pool task containers, thread pool state, and executor shutdown.
+
+        Raises:
+            AssertionError: When pool or executor state is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        PoolTask<I64, I64> poolTask = new PoolTask<I64, I64>( addressof sampleTaskEntry, 7 )
+        assertEqI64( 7, poolTask.getArgument(), "pool task stores argument" )
+        poolTask.setResult( 8 )
+        assertEqI64( 8, poolTask.getResult(), "pool task stores result" )
+        poolTask.destroy()
+
+        ThreadRuntime poolRuntime = new ThreadRuntime( self.scheduler, self.physicalMemoryManager, self.clock, 16 )
+        ThreadPool pool = new ThreadPool( 1, 8, poolRuntime )
+        assertEqI64( 1, pool.getWorkerCount(), "thread pool worker count" )
+        assertFalse( pool.isShutdown(), "thread pool starts open" )
+        pool.shutdownAndWait()
+        assertTrue( pool.isShutdown(), "thread pool shuts down" )
+        pool.destroy()
+        poolRuntime.destroy()
+
+        ThreadRuntime scopeRuntime = new ThreadRuntime( self.scheduler, self.physicalMemoryManager, self.clock, 8 )
+        ScopedThread scope = new ScopedThread( scopeRuntime )
+        assertEqI64( 0, scope.getThreadCount(), "new scope has no threads" )
+        scopeRuntime.destroy()
+
+        ThreadRuntime executorRuntime = new ThreadRuntime( self.scheduler, self.physicalMemoryManager, self.clock, 64 )
+        ThreadPoolExecutor executor = new ThreadPoolExecutor( 1, executorRuntime )
+        assertEqI64( 1, executor.getWorkerCount(), "executor worker count" )
+        assertFalse( executor.isShutdown(), "executor starts open" )
+        assertTrue( addressof executorWorkerLoop > 0, "executor worker loop address is valid" )
+        TaskSubmitter0<I64> submitter0 = new TaskSubmitter0<I64>( executor )
+        assertFalse( executor.isShutdown(), "submitter construction does not shut down executor" )
+        executor.shutdown( False )
+        assertTrue( executor.isShutdown(), "executor shuts down" )
+        executor.destroy()
+        executorRuntime.destroy()
+
+public function main() -> I32:
+
+    """
+    Execute the thread test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    ThreadTest test = new ThreadTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "thread config and errors", test, test.testThreadConfigAndErrors )
+    suite.runCase( "runtime and thread state", test, test.testRuntimeAndThreadState )
+    suite.runCase( "join handle", test, test.testJoinHandle )
+    suite.runCase( "shared and future", test, test.testSharedAndFuture )
+    suite.runCase( "pool task pool and executor", test, test.testPoolTaskPoolAndExecutor )
+    return suite.exitCode()
