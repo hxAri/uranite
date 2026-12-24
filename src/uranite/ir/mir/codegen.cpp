@@ -2979,10 +2979,7 @@ namespace uranite::ir::mir {
  			return;
  		}
   		if( sourceValue->getType()->isStructTy() && targetStoreType->isPointerTy() ) {
-  			llvm::Function* structBindingFunction = this->irBuilder.GetInsertBlock()->getParent();
-  			llvm::AllocaInst* structBindingStorage = this->createEntryBlockAllocation(
-  				structBindingFunction, "struct.binding", sourceValue->getType()
-  			);
+  			llvm::Value* structBindingStorage = this->allocateHeapStructStorage( sourceValue->getType(), "struct.binding" );
   			this->irBuilder.CreateStore( sourceValue, structBindingStorage );
   			this->irBuilder.CreateStore( structBindingStorage, destinationPointer );
   			return;
@@ -7453,7 +7450,7 @@ namespace uranite::ir::mir {
 				std::vector<llvm::Type*> returnAbiTypes;
 				llvm::StructType* originalReturnStructType = nullptr;
 				llvm::StructType* sretReturnStructType = nullptr;
-				llvm::AllocaInst* sretReturnStorage = nullptr;
+				llvm::Value* sretReturnStorage = nullptr;
 				if( instruction.operandType != nullptr ) {
 					returnType = this->toLLVMType( instruction.operandType );
 				}
@@ -7497,10 +7494,7 @@ namespace uranite::ir::mir {
 					}
 				}
 				if( sretReturnStructType != nullptr ) {
-					llvm::Function* sretFunction = this->irBuilder.GetInsertBlock()->getParent();
-					sretReturnStorage = this->createEntryBlockAllocation(
-						sretFunction, "ffi.sret.ret", sretReturnStructType
-					);
+					sretReturnStorage = this->allocateHeapStructStorage( sretReturnStructType, "ffi.sret.ret" );
 					paramTypes.insert( paramTypes.begin(), llvm::PointerType::getUnqual( this->llvmContext ) );
 					arguments.insert( arguments.begin(), sretReturnStorage );
 				}
@@ -7533,10 +7527,7 @@ namespace uranite::ir::mir {
 						this->setVariableValue( instruction.destinationVariable, sretReturnStorage );
 					}
 					else if( returnAbiTypes.empty() == false && originalReturnStructType != nullptr ) {
-						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
-						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
-							structReturnFunction, "ffi.struct.ret", originalReturnStructType
-						);
+						llvm::Value* structReturnStorage = this->allocateHeapStructStorage( originalReturnStructType, "ffi.struct.ret" );
 						for( size_t eightbyteIndex = 0; eightbyteIndex < returnAbiTypes.size(); eightbyteIndex++ ) {
 							llvm::Value* eightbyteValue = callResult;
 							if( returnAbiTypes.size() > 1 ) {
@@ -7555,10 +7546,7 @@ namespace uranite::ir::mir {
 						this->setVariableValue( instruction.destinationVariable, structReturnStorage );
 					}
 					else if( callResult->getType()->isStructTy() ) {
-						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
-						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
-							structReturnFunction, "ffi.struct.ret", callResult->getType()
-						);
+						llvm::Value* structReturnStorage = this->allocateHeapStructStorage( callResult->getType(), "ffi.struct.ret" );
 						this->irBuilder.CreateStore( callResult, structReturnStorage );
 						this->setVariableValue( instruction.destinationVariable, structReturnStorage );
 					}
@@ -7806,10 +7794,9 @@ namespace uranite::ir::mir {
 					}
 					this->appendCAbiArgument( parameterType, argumentValue, abiParamTypes, abiArguments );
 				}
-				llvm::AllocaInst* sretStorage = nullptr;
+				llvm::Value* sretStorage = nullptr;
 				if( returnPlan.sretType != nullptr ) {
-					llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
-					sretStorage = this->createEntryBlockAllocation( enclosingFunction, "ffi.sret.ret", returnPlan.sretType );
+					sretStorage = this->allocateHeapStructStorage( returnPlan.sretType, "ffi.sret.ret" );
 					abiArguments.insert( abiArguments.begin(), sretStorage );
 				}
 				llvm::Value* directCallResult = this->emitCallOrInvoke( instruction, callee, abiArguments );
@@ -7835,10 +7822,7 @@ namespace uranite::ir::mir {
 						this->setVariableValue( instruction.destinationVariable, sretStorage );
 					}
 					else if( returnPlan.eightbytes.empty() == false && returnPlan.originalStructType != nullptr ) {
-						llvm::Function* structReturnFunction = this->irBuilder.GetInsertBlock()->getParent();
-						llvm::AllocaInst* structReturnStorage = this->createEntryBlockAllocation(
-							structReturnFunction, "ffi.struct.ret", returnPlan.originalStructType
-						);
+						llvm::Value* structReturnStorage = this->allocateHeapStructStorage( returnPlan.originalStructType, "ffi.struct.ret" );
 						for( size_t eightbyteIndex = 0; eightbyteIndex < returnPlan.eightbytes.size(); eightbyteIndex++ ) {
 							llvm::Value* eightbyteValue = directCallResult;
 							if( returnPlan.eightbytes.size() > 1 ) {
@@ -11409,6 +11393,17 @@ namespace uranite::ir::mir {
 		}
 		llvm::IRBuilder<> entryBuilder( &function->getEntryBlock(), function->getEntryBlock().begin() );
 		return entryBuilder.CreateAlloca( type, nullptr, name );
+	}
+	
+	llvm::Value* MIRCodegen::allocateHeapStructStorage( llvm::Type* structType, const std::string& name ) {
+		llvm::Function* mallocFunction = this->getOrCreateMalloc();
+		const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+		uint64_t storageSize = dataLayout.getTypeAllocSize( structType );
+		if( storageSize == 0 ) {
+			storageSize = 8;
+		}
+		llvm::Value* sizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), storageSize );
+		return this->irBuilder.CreateCall( mallocFunction, { sizeValue }, name );
 	}
 	
 	llvm::Function* MIRCodegen::getOrCreateMalloc() {
