@@ -1,39 +1,226 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.os.memory.heap import SlabCache
-from uranite.sys.process import exit
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-memory-heap.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/memory/heap.urn (SlabCache and KernelHeap routing).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-memory-heap
+
+from uranite.os.memory.heap import KernelHeap, SlabCache
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsMemoryHeapTest extends TestCase:
+
+	"""
+	Fixture tests for SlabCache and KernelHeap behavior.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsMemoryHeapTest( self ) -> Void:
+
+		"""
+		Create the heap test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testSlabCacheBasics( self ) -> Void:
+
+		"""
+		Verify SlabCache object size, capacity, sequential allocation, and overflow.
+
+		Raises:
+			AssertionError: When slab cache capacity or allocation sequence is wrong.
+		"""
+
+		SlabCache cache = new SlabCache( 64, 1 )
+		assertEqI64( 64, cache.getObjectSize(), "object size is 64 bytes" )
+		assertEqI64( 64, cache.getCapacity(), "one 4 KiB page holds 64 slots of 64 bytes" )
+		assertEqI64( 0, cache.getUsed(), "new cache has no used slots" )
+		assertFalse( cache.isFull(), "new cache is not full" )
+
+		I64 index = 0
+		while index < 64:
+			I64 slot = cache.allocate()
+			assertEqI64( index, slot, "allocate returns sequential slot index" )
+			index = index + 1
+
+		assertEqI64( 64, cache.getUsed(), "all slots are used after allocating capacity" )
+		assertTrue( cache.isFull(), "cache reports full at capacity" )
+		assertEqI64( -1, cache.allocate(), "allocate returns -1 when full" )
+		assertEqI64( 64, cache.getUsed(), "failed allocate does not change used count" )
+
+		cache.deallocate( 2 )
+		assertEqI64( 63, cache.getUsed(), "deallocate decreases used count" )
+		assertFalse( cache.isFull(), "cache is not full after deallocation" )
+		assertEqI64( 2, cache.allocate(), "allocate reuses the most recently freed slot" )
+		cache.destroy()
+
+	public function testSlabCacheGuardsInvalidSlot( self ) -> Void:
+
+		"""
+		Verify deallocate ignores out-of-range slots without state changes.
+
+		Raises:
+			AssertionError: When an invalid deallocate changes used count.
+		"""
+
+		SlabCache cache = new SlabCache( 32, 1 )
+		assertEqI64( 128, cache.getCapacity(), "one 4 KiB page holds 128 slots of 32 bytes" )
+		cache.allocate()
+		cache.allocate()
+		assertEqI64( 2, cache.getUsed(), "two slots allocated before invalid deallocations" )
+
+		cache.deallocate( -1 )
+		assertEqI64( 2, cache.getUsed(), "negative slot deallocation is ignored" )
+		cache.deallocate( 999 )
+		assertEqI64( 2, cache.getUsed(), "out-of-range slot deallocation is ignored" )
+		cache.destroy()
+
+	public function testKernelHeapInitialization( self ) -> Void:
+
+		"""
+		Verify KernelHeap starts uninitialized and init() enables slab caches.
+
+		Raises:
+			AssertionError: When initialization state is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		KernelHeap heap = new KernelHeap( pmm )
+		assertFalse( heap.isInitialized(), "new KernelHeap is not initialized" )
+		heap.init()
+		assertTrue( heap.isInitialized(), "init() marks the heap initialized" )
+
+	public function testKernelHeapSizeBucketRouting( self ) -> Void:
+
+		"""
+		Verify kmalloc routes small sizes to the matching slab cache and
+		large sizes to the physical memory manager.
+
+		Raises:
+			AssertionError: When routing or slot reuse is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		KernelHeap heap = new KernelHeap( pmm )
+		heap.init()
+
+		I64 small16 = heap.kmalloc( 16 )
+		I64 small32 = heap.kmalloc( 32 )
+		I64 small100 = heap.kmalloc( 100 )
+		I64 large = heap.kmalloc( 3000 )
+
+		assertEqI64( 0, small16, "kmalloc(16) returns slot index zero" )
+		assertEqI64( 0, small32, "kmalloc(32) returns slot index zero" )
+		assertEqI64( 0, small100, "kmalloc(100) returns slot index zero" )
+		assertTrue( large != 0, "kmalloc(3000) returns a physical address" )
+
+		heap.kfree( small16, 16 )
+		heap.kfree( small32, 32 )
+		heap.kfree( small100, 100 )
+		heap.kfree( large, 3000 )
+
+	public function testKernelHeapSlotReuseAfterKfree( self ) -> Void:
+
+		"""
+		Verify kfree releases the slot and a later kmalloc reuses it.
+
+		Raises:
+			AssertionError: When slot reuse after kfree is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		KernelHeap heap = new KernelHeap( pmm )
+		heap.init()
+
+		I64 slot = heap.kmalloc( 16 )
+		assertEqI64( 0, slot, "first kmalloc(16) returns slot zero" )
+		heap.kfree( slot, 16 )
+		I64 reused = heap.kmalloc( 16 )
+		assertEqI64( 0, reused, "kmalloc(16) reuses the freed slot zero" )
 
 public function main() -> I32:
-    putsln( "OS Memory Heap Tests" )
-    SlabCache sc = new SlabCache( 64, 1 )
-    assertEqualI64( 64, sc.getObjectSize(), "objectSize" )
-    assertEqualI64( 64, sc.getCapacity(), "capacity" )
-    assertEqualI64( 0, sc.getUsed(), "used 0" )
-    assertFalse( sc.isFull(), "not full" )
-    I64 slot0 = sc.allocate()
-    assertEqualI64( 0, slot0, "slot0" )
-    assertEqualI64( 1, sc.getUsed(), "used 1" )
-    I64 slot1 = sc.allocate()
-    assertEqualI64( 1, slot1, "slot1" )
-    assertEqualI64( 2, sc.getUsed(), "used 2" )
-    putsln( "allocate OK" )
-    sc.deallocate( slot0 )
-    assertEqualI64( 1, sc.getUsed(), "used after dealloc" )
-    I64 slot2 = sc.allocate()
-    assertEqualI64( 0, slot2, "re-allocate reuses slot0" )
-    assertEqualI64( 2, sc.getUsed(), "used 2 again" )
-    putsln( "deallocate OK" )
-    I64 i = 2
-    while i < 64:
-        sc.allocate()
-        i = i + 1
-    assertTrue( sc.isFull(), "full after exhaust" )
-    I64 failSlot = sc.allocate()
-    assertEqualI64( -1, failSlot, "alloc when full" )
-    putsln( "full OK" )
-    sc.destroy()
-    putsln( "All heap tests passed" )
-    exit( 0 )
-    return 0
+
+	"""
+	Execute the os/memory heap test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsMemoryHeapTest test = new OsMemoryHeapTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "SlabCache basics", test, test.testSlabCacheBasics )
+	suite.runCase( "SlabCache guards invalid slot", test, test.testSlabCacheGuardsInvalidSlot )
+	suite.runCase( "KernelHeap initialization", test, test.testKernelHeapInitialization )
+	suite.runCase( "KernelHeap size bucket routing", test, test.testKernelHeapSizeBucketRouting )
+	suite.runCase( "KernelHeap slot reuse after kfree", test, test.testKernelHeapSlotReuseAfterKfree )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-memory-heap.OsMemoryHeapTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
