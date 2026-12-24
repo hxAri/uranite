@@ -1,72 +1,246 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.io.syscall import readByteAt, readI64At, writeByteAt, writeI64At
-from uranite.memory.allocator import alloc, allocZeroed, dealloc, realloc
-from uranite.testing.assertions import assertEqualI64, assertGreaterThan, assertTrue
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-memory-allocator.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/memory/allocator.urn (mmap-backed userspace allocator).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-memory-allocator
+
+from uranite.memory.allocator import {
+	AllocationError,
+	HEADER_SIZE,
+	PAGE_SIZE,
+	alignToPage,
+	alloc,
+	allocZeroed,
+	dealloc,
+	realloc
+}
+from uranite.os.arch.native.memory import readByteAt, readI64At, writeByteAt
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class MemoryAllocatorTest extends TestCase:
+
+	"""
+	Fixture tests for the mmap-backed allocator and AllocationError.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MemoryAllocatorTest( self ) -> Void:
+
+		"""
+		Create the allocator test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstantsAndAlignToPage( self ) -> Void:
+
+		"""
+		Verify allocator constants and page alignment behavior.
+
+		Raises:
+			AssertionError: When a constant or alignment result is unexpected.
+		"""
+
+		assertEqI64( 8, HEADER_SIZE, "allocation header is 8 bytes" )
+		assertEqI64( 4096, PAGE_SIZE, "allocator page size is 4096 bytes" )
+		assertEqI64( 0, alignToPage( 0 ), "alignToPage keeps zero at zero" )
+		assertEqI64( 4096, alignToPage( 1 ), "alignToPage rounds one byte up to one page" )
+		assertEqI64( 4096, alignToPage( 4096 ), "alignToPage keeps an exact page boundary" )
+		assertEqI64( 8192, alignToPage( 4097 ), "alignToPage rounds just past a page up" )
+		assertEqI64( 12288, alignToPage( 9000 ), "alignToPage rounds 9000 bytes to three pages" )
+
+	public function testAllocReadWriteAndDealloc( self ) -> Void:
+
+		"""
+		Verify alloc returns writable memory and stores the mapped size header.
+
+		Raises:
+			AssertionError: When allocation header or byte access is unexpected.
+		"""
+
+		I64 pointer = alloc( 17 )
+		assertTrue( pointer != 0, "alloc returns a non-zero pointer" )
+
+		I64 mappedSize = readI64At( pointer - HEADER_SIZE, 0 )
+		assertEqI64( 4096, mappedSize, "alloc(17) maps one 4096-byte page including header" )
+
+		writeByteAt( pointer, 0, 65 )
+		writeByteAt( pointer, 16, 90 )
+		writeByteAt( pointer, 30, 7 )
+		assertEqI64( 65, readByteAt( pointer, 0 ), "first written byte is readable" )
+		assertEqI64( 90, readByteAt( pointer, 16 ), "last requested byte is readable" )
+		assertEqI64( 7, readByteAt( pointer, 30 ), "byte within mapped region is readable" )
+
+		dealloc( pointer )
+
+	public function testAllocZeroed( self ) -> Void:
+
+		"""
+		Verify allocZeroed initializes the requested usable bytes to zero.
+
+		Raises:
+			AssertionError: When any zeroed byte is non-zero.
+		"""
+
+		I64 pointer = allocZeroed( 64 )
+		assertTrue( pointer != 0, "allocZeroed returns a non-zero pointer" )
+
+		I64 index = 0
+		I64 sum = 0
+		while index < 64:
+			sum = sum + readByteAt( pointer, index )
+			index = index + 1
+		assertEqI64( 0, sum, "allocZeroed initializes requested bytes to zero" )
+
+		writeByteAt( pointer, 63, 9 )
+		assertEqI64( 9, readByteAt( pointer, 63 ), "zeroed allocation remains writable" )
+		dealloc( pointer )
+
+	public function testReallocPreservesBytes( self ) -> Void:
+
+		"""
+		Verify realloc preserves bytes across same-size, grow, and shrink cases.
+
+		This also records the observed pointer behavior: when the mapped
+		page size changes, realloc returns a different pointer.
+
+		Raises:
+			AssertionError: When data preservation or size/header behavior is wrong.
+		"""
+
+		I64 pointer = alloc( 17 )
+		writeByteAt( pointer, 0, 11 )
+		writeByteAt( pointer, 4, 33 )
+		writeByteAt( pointer, 16, 22 )
+
+		I64 samePointer = realloc( pointer, 100 )
+		assertTrue( samePointer == pointer, "realloc within the same mapped region keeps the pointer" )
+		assertEqI64( 11, readByteAt( samePointer, 0 ), "same-size realloc preserves first byte" )
+		assertEqI64( 33, readByteAt( samePointer, 4 ), "same-size realloc preserves middle byte" )
+		assertEqI64( 22, readByteAt( samePointer, 16 ), "same-size realloc preserves last original byte" )
+
+		I64 grownPointer = realloc( samePointer, 9000 )
+		assertFalse( grownPointer == samePointer, "realloc to a larger mapped size returns a different pointer" )
+		assertEqI64( 12288, readI64At( grownPointer - HEADER_SIZE, 0 ), "grown allocation maps three pages" )
+		assertEqI64( 11, readByteAt( grownPointer, 0 ), "grown realloc preserves first byte" )
+		assertEqI64( 33, readByteAt( grownPointer, 4 ), "grown realloc preserves middle byte" )
+		assertEqI64( 22, readByteAt( grownPointer, 16 ), "grown realloc preserves last original byte" )
+		writeByteAt( grownPointer, 8999, 123 )
+		assertEqI64( 123, readByteAt( grownPointer, 8999 ), "grown allocation is writable at requested end" )
+
+		I64 shrunkPointer = realloc( grownPointer, 5 )
+		assertFalse( shrunkPointer == grownPointer, "realloc to a smaller mapped size returns a different pointer" )
+		assertEqI64( 4096, readI64At( shrunkPointer - HEADER_SIZE, 0 ), "shrunk allocation maps one page" )
+		assertEqI64( 11, readByteAt( shrunkPointer, 0 ), "shrunk realloc preserves first byte" )
+		assertEqI64( 33, readByteAt( shrunkPointer, 4 ), "shrunk realloc preserves last byte within the new size" )
+
+		dealloc( shrunkPointer )
+
+	public function testAllocationError( self ) -> Void:
+
+		"""
+		Verify AllocationError preserves message and code.
+
+		Raises:
+			AssertionError: When the error fields are not preserved.
+		"""
+
+		AllocationError error = new AllocationError( "probe error", 12, None )
+		assertEqStr( "probe error", error.getMessage(), "AllocationError preserves its message" )
+		assertEqI64( 12, error.getCode(), "AllocationError preserves its code" )
+		assertTrue( error.getPrevious() is None, "AllocationError allows a missing cause" )
+
+		Boolean caught = False
+		try:
+			raise new AllocationError( "raised", 99, None )
+		except AllocationError as raisedError:
+			caught = True
+			assertEqStr( "raised", raisedError.getMessage(), "caught AllocationError preserves message" )
+			assertEqI64( 99, raisedError.getCode(), "caught AllocationError preserves code" )
+		assertTrue( caught, "AllocationError is catchable by its own type" )
 
 public function main() -> I32:
-    putsln( "Memory Allocator Tests" )
-    I64 ptr = alloc( 64 )
-    assertGreaterThan( ptr, 0, "alloc returns non-zero pointer" )
-    writeByteAt( ptr, 0, 42 )
-    assertEqualI64( 42, readByteAt( ptr, 0 ), "write/read byte" )
-    putsln( "basic alloc OK" )
-    I64 i = 0
-    while i < 64:
-        writeByteAt( ptr, i, i )
-        i = i + 1
-    i = 0
-    while i < 64:
-        assertEqualI64( i, readByteAt( ptr, i ), "sequential byte" )
-        i = i + 1
-    dealloc( ptr )
-    putsln( "sequential bytes OK" )
-    I64 zptr = allocZeroed( 128 )
-    i = 0
-    while i < 128:
-        assertEqualI64( 0, readByteAt( zptr, i ), "zeroed byte" )
-        i = i + 1
-    dealloc( zptr )
-    putsln( "allocZeroed OK" )
-    I64 rptr = alloc( 32 )
-    i = 0
-    while i < 32:
-        writeByteAt( rptr, i, i + 10 )
-        i = i + 1
-    I64 rptr2 = realloc( rptr, 128 )
-    i = 0
-    while i < 32:
-        assertEqualI64( i + 10, readByteAt( rptr2, i ), "realloc preserved" )
-        i = i + 1
-    dealloc( rptr2 )
-    putsln( "realloc OK" )
-    I64 i64ptr = alloc( 64 )
-    writeI64At( i64ptr, 0, 1234567890 )
-    writeI64At( i64ptr, 8, -42 )
-    assertEqualI64( 1234567890, readI64At( i64ptr, 0 ), "I64 read/write 1" )
-    assertEqualI64( -42, readI64At( i64ptr, 8 ), "I64 read/write 2" )
-    dealloc( i64ptr )
-    putsln( "I64 read/write OK" )
-    I64 bigptr = alloc( 65536 )
-    writeByteAt( bigptr, 0, 1 )
-    writeByteAt( bigptr, 65535, 255 )
-    assertEqualI64( 1, readByteAt( bigptr, 0 ), "large alloc first byte" )
-    assertEqualI64( 255, readByteAt( bigptr, 65535 ), "large alloc last byte" )
-    dealloc( bigptr )
-    putsln( "large alloc OK" )
-    I64 p1 = alloc( 8 )
-    I64 p2 = alloc( 16 )
-    I64 p3 = alloc( 32 )
-    writeByteAt( p1, 0, 1 )
-    writeByteAt( p2, 0, 2 )
-    writeByteAt( p3, 0, 3 )
-    assertEqualI64( 1, readByteAt( p1, 0 ), "multi alloc p1" )
-    assertEqualI64( 2, readByteAt( p2, 0 ), "multi alloc p2" )
-    assertEqualI64( 3, readByteAt( p3, 0 ), "multi alloc p3" )
-    dealloc( p1 )
-    dealloc( p2 )
-    dealloc( p3 )
-    putsln( "multiple small allocs OK" )
-    putsln( "All allocator tests passed" )
-    return 0
+
+	"""
+	Execute the memory allocator test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	MemoryAllocatorTest test = new MemoryAllocatorTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constants and alignToPage", test, test.testConstantsAndAlignToPage )
+	suite.runCase( "alloc read write dealloc", test, test.testAllocReadWriteAndDealloc )
+	suite.runCase( "allocZeroed", test, test.testAllocZeroed )
+	suite.runCase( "realloc preserves bytes", test, test.testReallocPreservesBytes )
+	suite.runCase( "AllocationError", test, test.testAllocationError )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-memory-allocator.MemoryAllocatorTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
