@@ -1,0 +1,262 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-time-errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/time/errors.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-time-errors
+
+from uranite.errors.error import Error
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.time.errors import {
+    DateParseError,
+    DateTimeError,
+    InvalidDateError,
+    TimezoneError
+}
+
+public class TimeErrorsTest extends TestCase:
+
+    """
+    Fixture tests for the DateTimeError hierarchy and its diagnostic fields.
+    """
+
+    public I64 setUpCount
+    """ Number of setUp invocations observed by this fixture. """
+
+    public I64 tearDownCount
+    """ Number of tearDown invocations observed by this fixture. """
+
+    public function TimeErrorsTest( self ) -> Void:
+
+        """
+        Create the time-error test fixture with zeroed counters.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.setUpCount = 0
+        self.tearDownCount = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Prepare fixture state before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture state after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+
+    public function testBaseDateTimeError( self ) -> Void:
+
+        """
+        Verify DateTimeError stores message, code, and chained cause.
+
+        Raises:
+            AssertionError: When diagnostic fields are not preserved.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Error cause = new Error( "root cause", 1, None )
+        DateTimeError error = new DateTimeError( "calendar failure", 42, cause )
+        assertEqStr( "calendar failure", error.getMessage(), "DateTimeError preserves its message" )
+        assertEqI64( 42, error.getCode(), "DateTimeError preserves its code" )
+        assertFalse( error.getPrevious() is None, "DateTimeError retains the chained cause" )
+
+        DateTimeError plain = new DateTimeError( "plain failure", 7, None )
+        assertTrue( plain.getPrevious() is None, "DateTimeError allows a missing cause" )
+        assertEqI64( 7, plain.getCode(), "DateTimeError preserves code with no cause" )
+
+    public function testDateParseError( self ) -> Void:
+
+        """
+        Verify DateParseError can be caught both specifically and as its parent.
+
+        Raises:
+            AssertionError: When the raised error or its fields are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Boolean caught = False
+        try:
+            raise new DateParseError( "unrecognized date", 101, None )
+        except DateParseError as error:
+            caught = True
+            assertEqStr( "unrecognized date", error.getMessage(), "DateParseError preserves its message" )
+            assertEqI64( 101, error.getCode(), "DateParseError preserves its code" )
+        assertTrue( caught, "DateParseError is caught by its own handler" )
+
+        caught = False
+        try:
+            raise new DateParseError( "parent handler", 102, None )
+        except DateTimeError as error:
+            caught = True
+            assertEqStr( "parent handler", error.getMessage(), "parent handler sees the subclass message" )
+            assertEqI64( 102, error.getCode(), "parent handler sees the subclass code" )
+        assertTrue( caught, "DateParseError is caught by DateTimeError" )
+
+    public function testInvalidDateError( self ) -> Void:
+
+        """
+        Verify InvalidDateError can be caught specifically and as DateTimeError.
+
+        Raises:
+            AssertionError: When the raised error or its fields are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Boolean caught = False
+        try:
+            raise new InvalidDateError( "day out of range", 201, None )
+        except InvalidDateError as error:
+            caught = True
+            assertEqStr( "day out of range", error.getMessage(), "InvalidDateError preserves its message" )
+            assertEqI64( 201, error.getCode(), "InvalidDateError preserves its code" )
+        assertTrue( caught, "InvalidDateError is caught by its own handler" )
+
+        caught = False
+        try:
+            raise new InvalidDateError( "month out of range", 202, None )
+        except DateTimeError as error:
+            caught = True
+            assertEqI64( 202, error.getCode(), "parent handler sees InvalidDateError code" )
+        assertTrue( caught, "InvalidDateError is caught by DateTimeError" )
+
+    public function testTimezoneError( self ) -> Void:
+
+        """
+        Verify TimezoneError can be caught specifically and as DateTimeError.
+
+        Raises:
+            AssertionError: When the raised error or its fields are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Boolean caught = False
+        try:
+            raise new TimezoneError( "unknown zone", 301, None )
+        except TimezoneError as error:
+            caught = True
+            assertEqStr( "unknown zone", error.getMessage(), "TimezoneError preserves its message" )
+            assertEqI64( 301, error.getCode(), "TimezoneError preserves its code" )
+        assertTrue( caught, "TimezoneError is caught by its own handler" )
+
+        caught = False
+        try:
+            raise new TimezoneError( "offset out of range", 302, None )
+        except DateTimeError as error:
+            caught = True
+            assertEqStr( "offset out of range", error.getMessage(), "parent handler sees TimezoneError message" )
+        assertTrue( caught, "TimezoneError is caught by DateTimeError" )
+
+    public function testErrorAsThrowable( self ) -> Void:
+
+        """
+        Verify every time error type is also an Error and a Throwable.
+
+        Raises:
+            AssertionError: When an error does not satisfy its base types.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        DateParseError parseError = new DateParseError( "parse", 1, None )
+        InvalidDateError dateError = new InvalidDateError( "date", 2, None )
+        TimezoneError zoneError = new TimezoneError( "zone", 3, None )
+
+        assertTrue( parseError instanceof DateTimeError, "DateParseError subclasses DateTimeError" )
+        assertTrue( dateError instanceof DateTimeError, "InvalidDateError subclasses DateTimeError" )
+        assertTrue( zoneError instanceof DateTimeError, "TimezoneError subclasses DateTimeError" )
+        assertTrue( parseError instanceof Error, "DateParseError subclasses Error" )
+        assertTrue( dateError instanceof Error, "InvalidDateError subclasses Error" )
+        assertTrue( zoneError instanceof Error, "TimezoneError subclasses Error" )
+
+        Boolean caught = False
+        try:
+            raise new InvalidDateError( "diagnostic", 404, None )
+        except Error as error:
+            caught = True
+            assertEqI64( 404, error.getCode(), "Error handler sees the time error code" )
+            assertTrue( error.getMessage().contains( "diagnostic" ), "Error handler sees the diagnostic message" )
+        assertTrue( caught, "time errors are caught through the Error base type" )
+
+public function main() -> I32:
+
+    """
+    Execute the time errors test suite.
+
+    Returns:
+        I32:
+            Zero when all test cases pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    TimeErrorsTest test = new TimeErrorsTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "base DateTimeError", test, test.testBaseDateTimeError )
+    suite.runCase( "DateParseError", test, test.testDateParseError )
+    suite.runCase( "InvalidDateError", test, test.testInvalidDateError )
+    suite.runCase( "TimezoneError", test, test.testTimezoneError )
+    suite.runCase( "Error hierarchy", test, test.testErrorAsThrowable )
+
+    assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+    assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+    assertEqStr( "uranite.testing.test-time-errors.TimeErrorsTest", test.name, "test case name is preserved" )
+
+    return suite.exitCode()
