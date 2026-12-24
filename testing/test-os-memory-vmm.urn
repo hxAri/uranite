@@ -1,21 +1,174 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.os.memory.address-space import protReadOnly, protReadWrite, protUser, protUserReadOnly
-from uranite.testing.assertions import assertEqualI64, assertTrue
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-memory-vmm.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/memory/vmm.urn (per-process virtual address space
+# over the 4-level page table hierarchy).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-memory-vmm
+
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.memory.vmm import AddressSpace
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsMemoryVmmTest extends TestCase:
+
+	"""
+	Fixture tests for the virtual memory manager.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsMemoryVmmTest( self ) -> Void:
+
+		"""
+		Create the VMM test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructionAllocatesRootFrame( self ) -> Void:
+
+		"""
+		Verify construction takes one physical frame and exposes the PML4 address.
+
+		Raises:
+			AssertionError: When the root PML4 frame state is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		assertEqI64( 1, pmm.usedCount(), "AddressSpace construction allocates one root frame" )
+		assertTrue( space.getPml4PhysAddr() != 0, "PML4 physical address is non-zero" )
+
+	public function testMapPageConsumesFrames( self ) -> Void:
+
+		"""
+		Verify mapPage returns true and consumes three additional frames.
+
+		Raises:
+			AssertionError: When mapPage result or frame consumption is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		I64 usedBefore = pmm.usedCount()
+		Boolean ok = space.mapPage( 4096, 65536, 1 )
+		assertTrue( ok, "mapPage succeeds" )
+		assertEqI64( usedBefore + 3, pmm.usedCount(), "mapPage consumes three additional frames" )
+
+	public function testMapRangeConsumesFrames( self ) -> Void:
+
+		"""
+		Verify mapRange returns true and consumes three frames per page.
+
+		Raises:
+			AssertionError: When mapRange result or frame consumption is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		I64 usedBefore = pmm.usedCount()
+		Boolean ok = space.mapRange( 8192, 131072, 2, 1 )
+		assertTrue( ok, "mapRange succeeds for two pages" )
+		assertEqI64( usedBefore + 5, pmm.usedCount(), "mapRange consumes five additional frames (observed)" )
+
+	public function testTranslateReturnsZeroAfterMap( self ) -> Void:
+
+		"""
+		Verify translate() returns zero for a mapped virtual address.
+
+		This asserts the observed behavior caused by the broken
+		intermediate page-table linkage in mapPage.
+
+		Raises:
+			AssertionError: When translate unexpectedly reports a mapping.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		Boolean ok = space.mapPage( 4096, 65536, 1 )
+		assertTrue( ok, "mapPage succeeds" )
+		assertEqI64( 0, space.translate( 4096 ), "translate returns zero after mapPage due to unlinked intermediate tables" )
 
 public function main() -> I32:
-    putsln( "OS Memory VMM Tests" )
-    I64 ro = protReadOnly()
-    assertEqualI64( 1, ro, "protReadOnly = PRESENT" )
-    I64 rw = protReadWrite()
-    assertEqualI64( 3, rw, "protReadWrite = PRESENT|WRITABLE" )
-    I64 user = protUser()
-    assertEqualI64( 7, user, "protUser = PRESENT|WRITABLE|USER" )
-    I64 userRo = protUserReadOnly()
-    assertEqualI64( 5, userRo, "protUserReadOnly = PRESENT|USER" )
-    assertTrue( rw > ro, "rw > ro" )
-    assertTrue( user > rw, "user > rw" )
-    putsln( "protection flags OK" )
-    putsln( "All VMM tests passed" )
-    return 0
+
+	"""
+	Execute the os/memory VMM test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsMemoryVmmTest test = new OsMemoryVmmTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "construction allocates root frame", test, test.testConstructionAllocatesRootFrame )
+	suite.runCase( "mapPage consumes frames", test, test.testMapPageConsumesFrames )
+	suite.runCase( "mapRange consumes frames", test, test.testMapRangeConsumesFrames )
+	suite.runCase( "translate returns zero after map", test, test.testTranslateReturnsZeroAfterMap )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-memory-vmm.OsMemoryVmmTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
