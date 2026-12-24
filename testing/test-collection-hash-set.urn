@@ -367,6 +367,22 @@ public function testHashSetIteratorAndDestroy() -> Void:
     owned.add( 1 )
     owned.destroy()
 
+public function testHashSetLiterals() -> Void:
+
+    """
+    Verify hash set literals construct sets with expected members.
+
+    Raises:
+        AssertionError: When literal construction or membership is wrong.
+    """
+
+    HashSet<I64> values = { 1, 2, 3 }
+    assertEqI64( 3, values.length, "set literal preserves unique element count" )
+    assertTrue( values.exists( 1 ), "set literal contains first element" )
+    assertTrue( values.exists( 2 ), "set literal contains second element" )
+    assertTrue( values.exists( 3 ), "set literal contains third element" )
+    assertFalse( values.exists( 4 ), "set literal does not contain missing element" )
+
 public function main() -> I32:
 
     """
@@ -385,4 +401,5 @@ public function main() -> I32:
     suite.run( "mutating algebra", testHashSetMutatingAlgebra )
     suite.run( "functional and utility", testHashSetFunctionalAndUtility )
     suite.run( "iterator and destroy", testHashSetIteratorAndDestroy )
+    suite.run( "hash set literals", testHashSetLiterals )
     return suite.exitCode()
