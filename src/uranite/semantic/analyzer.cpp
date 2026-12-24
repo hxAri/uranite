@@ -4503,6 +4503,26 @@ namespace uranite::semantic {
 					TypeSharedPointer intReturnType = this->typeRegistry.lookupType( qualname::classes::Int::Name );
 					return intReturnType != nullptr ? intReturnType : this->typeRegistry.getError();
 				}
+				FieldInfo* callableFieldInformation = nullptr;
+				ClassTypeSharedPointer callableFieldWalker = classType;
+				while( callableFieldWalker != nullptr && callableFieldInformation == nullptr ) {
+					FieldInfo* candidateFieldInformation = callableFieldWalker->findField( expression.method );
+					if( candidateFieldInformation != nullptr && candidateFieldInformation->type != nullptr &&
+						( candidateFieldInformation->type->kind == Type::Kind::Function ||
+						  candidateFieldInformation->type->kind == Type::Kind::Callable ) ) {
+						callableFieldInformation = candidateFieldInformation;
+					}
+					else {
+						callableFieldWalker = ( callableFieldWalker->baseClass != nullptr && callableFieldWalker->baseClass->kind == Type::Kind::Class )
+							? std::static_pointer_cast<ClassType>( callableFieldWalker->baseClass ) : nullptr;
+					}
+				}
+				if( callableFieldInformation != nullptr ) {
+					if( callableFieldInformation->type->kind == Type::Kind::Function ) {
+						return std::static_pointer_cast<FunctionType>( callableFieldInformation->type )->returnType;
+					}
+					return std::static_pointer_cast<CallableType>( callableFieldInformation->type )->returnType;
+				}
 				bool isCodegenIntrinsic = (
 					expression.method == qualname::classes::string::methods::CharCodeAt ||
 					expression.method == qualname::classes::string::methods::CharAt ||
