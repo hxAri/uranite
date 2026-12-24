@@ -15,6 +15,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
@@ -105,7 +106,33 @@ namespace uranite::ir::mir {
 		 * @return One LLVM type per eightbyte, or empty when the struct must be passed indirectly (>16 bytes).
 		 */
 		std::vector<llvm::Type*> classifyCAbiStruct( llvm::StructType* structType );
-		/** @brief Argument indexes that need byval attributes on the next indirect C call. */
+		/** @brief SysV AMD64 lowering plan for one C ABI parameter. */
+		struct CAbiParameterPlan {
+			/** @brief LLVM parameter types contributed by this argument. */
+			std::vector<llvm::Type*> abiTypes;
+			/** @brief Flattened eightbytes when the value is passed in registers. */
+			std::vector<llvm::Type*> eightbytes;
+			/** @brief Struct type passed indirectly byval, or nullptr. */
+			llvm::StructType* byvalType = nullptr;
+		};
+		/** @brief SysV AMD64 lowering plan for a C ABI return value. */
+		struct CAbiReturnPlan {
+			/** @brief LLVM return type (coerced eightbyte, struct, void for sret, or native). */
+			llvm::Type* returnType = nullptr;
+			/** @brief Hidden sret struct type, or nullptr when returned in registers. */
+			llvm::StructType* sretType = nullptr;
+			/** @brief Original struct type when the return value is a struct. */
+			llvm::StructType* originalStructType = nullptr;
+			/** @brief Flattened eightbytes for a register return. */
+			std::vector<llvm::Type*> eightbytes;
+		};
+		/** @brief Resets per-call SysV register accounting and deferred attributes. */
+		void resetCAbiRegisterState( bool hasSret );
+		/** @brief Plans one C ABI parameter, consuming its SysV registers. */
+		CAbiParameterPlan planCAbiParameter( semantic::TypeSharedPointer parameterType );
+		/** @brief Plans a C ABI return value (coerced eightbytes or sret). */
+		CAbiReturnPlan planCAbiReturn( semantic::TypeSharedPointer returnType );
+		/** @brief Argument indexes that need byval attributes on the next C call. */
 		std::vector<size_t> pendingByvalIndexes;
 		/** @brief Struct types matching pendingByvalIndexes. */
 		std::vector<llvm::StructType*> pendingByvalTypes;
@@ -113,6 +140,8 @@ namespace uranite::ir::mir {
 		int remainingGpRegisters = 6;
 		/** @brief Remaining SysV AMD64 SSE registers for the current call. */
 		int remainingSseRegisters = 8;
+		/** @brief Semantic C signatures of declared extern functions keyed by their LLVM function. */
+		std::unordered_map<llvm::Function*, MIRExternFunction> externFunctionSignatures;
 		llvm::Value* emitCallOrInvoke( const MIRInstruction& instruction, llvm::Function* callee, std::vector<llvm::Value*>& arguments );
 		llvm::Value* emitIndirectCallOrInvoke( const MIRInstruction& instruction, llvm::FunctionType* calleeType, llvm::Value* calleePointer, std::vector<llvm::Value*>& arguments );
 		llvm::Value* reinterpretErasedPrimitiveResult( const MIRInstruction& instruction, llvm::Value* callResult );
