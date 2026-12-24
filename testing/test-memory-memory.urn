@@ -1,36 +1,202 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-memory-memory.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/memory/memory.urn (compiler-intrinsic typed Memory<T>).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-memory-memory
+
 from uranite.memory.memory import Memory
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class MemoryMemoryTest extends TestCase:
+
+	"""
+	Fixture tests for the compiler-intrinsic typed Memory block.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MemoryMemoryTest( self ) -> Void:
+
+		"""
+		Create the Memory test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testSetAndGet( self ) -> Void:
+
+		"""
+		Verify values written with set can be read back with get.
+
+		Raises:
+			AssertionError: When a stored value is not preserved.
+		"""
+
+		Memory<I64> memory = new Memory<I64>( 4 )
+		memory.set( 0, 10 )
+		memory.set( 1, -5 )
+		memory.set( 2, 1024 )
+		memory.set( 3, 0 )
+		assertEqI64( 10, memory.get( 0 ), "first element is preserved" )
+		assertEqI64( -5, memory.get( 1 ), "negative element is preserved" )
+		assertEqI64( 1024, memory.get( 2 ), "large positive element is preserved" )
+		assertEqI64( 0, memory.get( 3 ), "zero element is preserved" )
+		memory.free()
+
+	public function testCopyToWholeBlock( self ) -> Void:
+
+		"""
+		Verify copyTo copies the requested whole range into another block.
+
+		Raises:
+			AssertionError: When copied values do not match the source.
+		"""
+
+		Memory<I64> source = new Memory<I64>( 8 )
+		Memory<I64> destination = new Memory<I64>( 8 )
+		I64 index = 0
+		while index < 8:
+			source.set( index, index * 11 + 3 )
+			index = index + 1
+
+		source.copyTo( destination, 8 )
+		index = 0
+		while index < 8:
+			assertEqI64( source.get( index ), destination.get( index ), "copied element matches source" )
+			index = index + 1
+
+		destination.free()
+		source.free()
+
+	public function testCopyToIsIndependentAndPartial( self ) -> Void:
+
+		"""
+		Verify copied data is independent and partial copy leaves the tail intact.
+
+		Raises:
+			AssertionError: When copy independence or partial-copy bounds are wrong.
+		"""
+
+		Memory<I64> source = new Memory<I64>( 6 )
+		Memory<I64> destination = new Memory<I64>( 6 )
+		I64 index = 0
+		while index < 6:
+			source.set( index, index + 1 )
+			destination.set( index, 100 + index )
+			index = index + 1
+
+		source.copyTo( destination, 3 )
+		assertEqI64( 1, destination.get( 0 ), "partial copy writes first element" )
+		assertEqI64( 2, destination.get( 1 ), "partial copy writes second element" )
+		assertEqI64( 3, destination.get( 2 ), "partial copy writes third element" )
+		assertEqI64( 103, destination.get( 3 ), "partial copy leaves fourth element unchanged" )
+		assertEqI64( 104, destination.get( 4 ), "partial copy leaves fifth element unchanged" )
+		assertEqI64( 105, destination.get( 5 ), "partial copy leaves sixth element unchanged" )
+
+		destination.set( 0, 999 )
+		assertEqI64( 1, source.get( 0 ), "changing destination after copy does not change source" )
+		assertFalse( source.get( 0 ) == destination.get( 0 ), "source and destination remain independent blocks" )
+
+		destination.free()
+		source.free()
+
+	public function testOverwriteAfterAllocation( self ) -> Void:
+
+		"""
+		Verify a slot can be overwritten after initial writes.
+
+		Raises:
+			AssertionError: When an overwritten value is not observed.
+		"""
+
+		Memory<I64> memory = new Memory<I64>( 2 )
+		memory.set( 0, 7 )
+		memory.set( 0, 8 )
+		memory.set( 1, 9 )
+		assertEqI64( 8, memory.get( 0 ), "overwritten slot returns the latest value" )
+		assertEqI64( 9, memory.get( 1 ), "adjacent slot remains unaffected" )
+		memory.free()
 
 public function main() -> I32:
-    putsln( "Memory Tests" )
-    Memory<Int> mem = new Memory<Int>( 10 )
-    mem.set( 0, 100 )
-    mem.set( 1, 200 )
-    mem.set( 2, 300 )
-    mem.set( 3, 400 )
-    mem.set( 4, 500 )
-    assertEqualI64( 100, mem.get( 0 ), "get(0)" )
-    assertEqualI64( 200, mem.get( 1 ), "get(1)" )
-    assertEqualI64( 300, mem.get( 2 ), "get(2)" )
-    assertEqualI64( 400, mem.get( 3 ), "get(3)" )
-    assertEqualI64( 500, mem.get( 4 ), "get(4)" )
-    putsln( "get/set OK" )
-    mem.set( 0, 999 )
-    assertEqualI64( 999, mem.get( 0 ), "overwrite get(0)" )
-    putsln( "overwrite OK" )
-    Memory<Int> dest = new Memory<Int>( 10 )
-    mem.copyTo( dest, 5 )
-    assertEqualI64( 999, dest.get( 0 ), "copy get(0)" )
-    assertEqualI64( 200, dest.get( 1 ), "copy get(1)" )
-    assertEqualI64( 300, dest.get( 2 ), "copy get(2)" )
-    assertEqualI64( 400, dest.get( 3 ), "copy get(3)" )
-    assertEqualI64( 500, dest.get( 4 ), "copy get(4)" )
-    putsln( "copyTo OK" )
-    mem.free()
-    dest.free()
-    putsln( "free OK" )
-    putsln( "All memory tests passed" )
-    return 0
+
+	"""
+	Execute the Memory<T> test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	MemoryMemoryTest test = new MemoryMemoryTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "set and get", test, test.testSetAndGet )
+	suite.runCase( "copyTo whole block", test, test.testCopyToWholeBlock )
+	suite.runCase( "copyTo independence and partial", test, test.testCopyToIsIndependentAndPartial )
+	suite.runCase( "overwrite after allocation", test, test.testOverwriteAfterAllocation )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-memory-memory.MemoryMemoryTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
