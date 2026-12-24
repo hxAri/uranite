@@ -1,0 +1,409 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-time-timezone.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/time/timezone.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-time-timezone
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertTrue
+}
+from uranite.time.errors import TimezoneError
+from uranite.time.timezone import {
+    Offset,
+    Timezone,
+    aestTimezone,
+    cdtTimezone,
+    cestTimezone,
+    cetTimezone,
+    cstTimezone,
+    edtTimezone,
+    eestTimezone,
+    eetTimezone,
+    estTimezone,
+    fromHoursMinutesOffset,
+    fromHoursOffset,
+    fromOffset,
+    gmtTimezone,
+    istTimezone,
+    jstTimezone,
+    kstTimezone,
+    lookupTimezone,
+    mdtTimezone,
+    mstTimezone,
+    nzstTimezone,
+    pdtTimezone,
+    pstTimezone,
+    utcTimezone,
+    wibTimezone
+}
+
+public class TimezoneTest extends TestCase:
+
+    """
+    Fixture tests for Offset variants, Timezone formatting, factories, and lookup.
+
+    Note: validation tests pass offsets divisible by 60 when checking the
+    UTC-12:00..UTC+14:00 range. For out-of-range offsets that are not whole
+    minutes, validateTimezone reports the minute-granularity error before the
+    range error, so range assertions use -43260 and +50460.
+    """
+
+    public I64 fixtureOffset
+    """ Offset in seconds seeded by setUp and cleared by tearDown. """
+
+    public I64 setUpCount
+    """ Number of setUp invocations observed by this fixture. """
+
+    public I64 tearDownCount
+    """ Number of tearDown invocations observed by this fixture. """
+
+    public function TimezoneTest( self ) -> Void:
+
+        """
+        Create the timezone test fixture with zeroed state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.fixtureOffset = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Seed the fixture offset before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+        self.fixtureOffset = 25200
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Reset the fixture offset after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+        self.fixtureOffset = 0
+
+    public function testOffsetSeconds( self ) -> Void:
+
+        """
+        Verify seconds() for every named Offset variant.
+
+        Raises:
+            AssertionError: When an Offset maps to an unexpected UTC offset.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 0, Offset.UTC.seconds(), "UTC offset is zero" )
+        assertEqI64( 0, Offset.GMT.seconds(), "GMT offset is zero" )
+        assertEqI64( -18000, Offset.EST.seconds(), "EST is UTC-05:00" )
+        assertEqI64( -14400, Offset.EDT.seconds(), "EDT is UTC-04:00" )
+        assertEqI64( -21600, Offset.CST.seconds(), "CST is UTC-06:00" )
+        assertEqI64( -18000, Offset.CDT.seconds(), "CDT is UTC-05:00" )
+        assertEqI64( -25200, Offset.MST.seconds(), "MST is UTC-07:00" )
+        assertEqI64( -21600, Offset.MDT.seconds(), "MDT is UTC-06:00" )
+        assertEqI64( -28800, Offset.PST.seconds(), "PST is UTC-08:00" )
+        assertEqI64( -25200, Offset.PDT.seconds(), "PDT is UTC-07:00" )
+        assertEqI64( -32400, Offset.AKST.seconds(), "AKST is UTC-09:00" )
+        assertEqI64( -28800, Offset.AKDT.seconds(), "AKDT is UTC-08:00" )
+        assertEqI64( -36000, Offset.HST.seconds(), "HST is UTC-10:00" )
+        assertEqI64( 3600, Offset.CET.seconds(), "CET is UTC+01:00" )
+        assertEqI64( 7200, Offset.CEST.seconds(), "CEST is UTC+02:00" )
+        assertEqI64( 7200, Offset.EET.seconds(), "EET is UTC+02:00" )
+        assertEqI64( 10800, Offset.EEST.seconds(), "EEST is UTC+03:00" )
+        assertEqI64( 19800, Offset.IST.seconds(), "IST is UTC+05:30" )
+        assertEqI64( 28800, Offset.CST_CHINA.seconds(), "CST_CHINA is UTC+08:00" )
+        assertEqI64( 32400, Offset.JST.seconds(), "JST is UTC+09:00" )
+        assertEqI64( 32400, Offset.KST.seconds(), "KST is UTC+09:00" )
+        assertEqI64( 36000, Offset.AEST.seconds(), "AEST is UTC+10:00" )
+        assertEqI64( 39600, Offset.AEDT.seconds(), "AEDT is UTC+11:00" )
+        assertEqI64( 43200, Offset.NZST.seconds(), "NZST is UTC+12:00" )
+        assertEqI64( 46800, Offset.NZDT.seconds(), "NZDT is UTC+13:00" )
+        assertEqI64( 25200, Offset.WIB.seconds(), "WIB is UTC+07:00" )
+
+    public function testOffsetAbbreviationsAndTimezone( self ) -> Void:
+
+        """
+        Verify abbreviation() and timezone() on Offset variants.
+
+        Raises:
+            AssertionError: When an abbreviation or derived Timezone is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqStr( "UTC", Offset.UTC.abbreviation(), "UTC abbreviation" )
+        assertEqStr( "GMT", Offset.GMT.abbreviation(), "GMT abbreviation" )
+        assertEqStr( "EST", Offset.EST.abbreviation(), "EST abbreviation" )
+        assertEqStr( "AKST", Offset.AKST.abbreviation(), "AKST abbreviation" )
+        assertEqStr( "HST", Offset.HST.abbreviation(), "HST abbreviation" )
+        assertEqStr( "CST", Offset.CST_CHINA.abbreviation(), "CST_CHINA uses the CST abbreviation" )
+        assertEqStr( "AEDT", Offset.AEDT.abbreviation(), "AEDT abbreviation" )
+        assertEqStr( "NZDT", Offset.NZDT.abbreviation(), "NZDT abbreviation" )
+        assertEqStr( "WIB", Offset.WIB.abbreviation(), "WIB abbreviation" )
+
+        Timezone fromVariant = Offset.EST.timezone()
+        assertEqStr( "EST", fromVariant.abbreviation(), "Offset.timezone copies the abbreviation" )
+        assertEqI64( -18000, fromVariant.offset, "Offset.timezone copies the seconds" )
+        assertEqStr( "-05:00", fromVariant.formatOffset(), "Offset.timezone formats EST correctly" )
+
+        Timezone fromConstructor = new Timezone( Offset.WIB )
+        assertEqStr( "WIB", fromConstructor.abbreviation(), "Timezone(Offset) copies the abbreviation" )
+        assertEqI64( 25200, fromConstructor.offset, "Timezone(Offset) copies the seconds" )
+
+    public function testTimezoneFieldsAndFormatting( self ) -> Void:
+
+        """
+        Verify Timezone construction, factories, components, and formatOffset.
+
+        Raises:
+            AssertionError: When fields or offset formatting are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Timezone direct = new Timezone( "FIX", self.fixtureOffset )
+        assertEqStr( "FIX", direct.abbreviation(), "constructor stores the abbreviation" )
+        assertEqI64( 25200, direct.offset, "constructor stores the offset" )
+        assertEqI64( 7, direct.offsetHours(), "offsetHours returns whole hours" )
+        assertEqI64( 0, direct.offsetMinutes(), "offsetMinutes returns zero for a whole-hour offset" )
+        assertEqStr( "+07:00", direct.formatOffset(), "formatOffset emits +HH:MM for positive offsets" )
+
+        Timezone negativeHalf = fromHoursMinutesOffset( "NH", -3, -30 )
+        assertEqI64( -12600, negativeHalf.offset, "fromHoursMinutesOffset combines negative hours and minutes" )
+        assertEqI64( -3, negativeHalf.offsetHours(), "offsetHours truncates toward zero" )
+        assertEqI64( 30, negativeHalf.offsetMinutes(), "offsetMinutes returns the absolute remainder" )
+        assertEqStr( "-03:30", negativeHalf.formatOffset(), "formatOffset emits -HH:MM for negative offsets" )
+
+        Timezone positiveHalf = fromHoursMinutesOffset( "PH", 5, 45 )
+        assertEqI64( 20700, positiveHalf.offset, "fromHoursMinutesOffset combines positive hours and minutes" )
+        assertEqStr( "+05:45", positiveHalf.formatOffset(), "formatOffset pads hour and minute fields" )
+
+        Timezone byHours = fromHoursOffset( "H7", 7 )
+        assertEqI64( 25200, byHours.offset, "fromHoursOffset converts hours to seconds" )
+        assertEqStr( "+07:00", byHours.formatOffset(), "fromHoursOffset formats the offset" )
+
+        Timezone bySeconds = fromOffset( "M45", 2700 )
+        assertEqI64( 2700, bySeconds.offset, "fromOffset preserves seconds" )
+        assertEqStr( "+00:45", bySeconds.formatOffset(), "formatOffset formats sub-hour positive offsets" )
+
+        assertEqStr( "+00:00", utcTimezone().formatOffset(), "UTC formats as +00:00" )
+        assertEqStr( "-12:00", fromOffset( "MIN", -43200 ).formatOffset(), "UTC-12:00 is the minimum supported offset" )
+        assertEqStr( "+14:00", fromOffset( "MAX", 50400 ).formatOffset(), "UTC+14:00 is the maximum supported offset" )
+
+    public function testNamedTimezoneHelpers( self ) -> Void:
+
+        """
+        Verify every named timezone factory returns its documented name and offset.
+
+        Raises:
+            AssertionError: When a named helper returns the wrong timezone.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqStr( "UTC", utcTimezone().abbreviation(), "utcTimezone name" )
+        assertEqI64( 0, utcTimezone().offset, "utcTimezone offset" )
+        assertEqStr( "GMT", gmtTimezone().abbreviation(), "gmtTimezone name" )
+        assertEqI64( 0, gmtTimezone().offset, "gmtTimezone offset" )
+        assertEqStr( "EST", estTimezone().abbreviation(), "estTimezone name" )
+        assertEqI64( -18000, estTimezone().offset, "estTimezone offset" )
+        assertEqStr( "EDT", edtTimezone().abbreviation(), "edtTimezone name" )
+        assertEqI64( -14400, edtTimezone().offset, "edtTimezone offset" )
+        assertEqStr( "CST", cstTimezone().abbreviation(), "cstTimezone name" )
+        assertEqI64( -21600, cstTimezone().offset, "cstTimezone offset" )
+        assertEqStr( "CDT", cdtTimezone().abbreviation(), "cdtTimezone name" )
+        assertEqI64( -18000, cdtTimezone().offset, "cdtTimezone offset" )
+        assertEqStr( "MST", mstTimezone().abbreviation(), "mstTimezone name" )
+        assertEqI64( -25200, mstTimezone().offset, "mstTimezone offset" )
+        assertEqStr( "MDT", mdtTimezone().abbreviation(), "mdtTimezone name" )
+        assertEqI64( -21600, mdtTimezone().offset, "mdtTimezone offset" )
+        assertEqStr( "PST", pstTimezone().abbreviation(), "pstTimezone name" )
+        assertEqI64( -28800, pstTimezone().offset, "pstTimezone offset" )
+        assertEqStr( "PDT", pdtTimezone().abbreviation(), "pdtTimezone name" )
+        assertEqI64( -25200, pdtTimezone().offset, "pdtTimezone offset" )
+        assertEqStr( "CET", cetTimezone().abbreviation(), "cetTimezone name" )
+        assertEqI64( 3600, cetTimezone().offset, "cetTimezone offset" )
+        assertEqStr( "CEST", cestTimezone().abbreviation(), "cestTimezone name" )
+        assertEqI64( 7200, cestTimezone().offset, "cestTimezone offset" )
+        assertEqStr( "EET", eetTimezone().abbreviation(), "eetTimezone name" )
+        assertEqI64( 7200, eetTimezone().offset, "eetTimezone offset" )
+        assertEqStr( "EEST", eestTimezone().abbreviation(), "eestTimezone name" )
+        assertEqI64( 10800, eestTimezone().offset, "eestTimezone offset" )
+        assertEqStr( "IST", istTimezone().abbreviation(), "istTimezone name" )
+        assertEqI64( 19800, istTimezone().offset, "istTimezone offset" )
+        assertEqStr( "JST", jstTimezone().abbreviation(), "jstTimezone name" )
+        assertEqI64( 32400, jstTimezone().offset, "jstTimezone offset" )
+        assertEqStr( "KST", kstTimezone().abbreviation(), "kstTimezone name" )
+        assertEqI64( 32400, kstTimezone().offset, "kstTimezone offset" )
+        assertEqStr( "AEST", aestTimezone().abbreviation(), "aestTimezone name" )
+        assertEqI64( 36000, aestTimezone().offset, "aestTimezone offset" )
+        assertEqStr( "NZST", nzstTimezone().abbreviation(), "nzstTimezone name" )
+        assertEqI64( 43200, nzstTimezone().offset, "nzstTimezone offset" )
+        assertEqStr( "WIB", wibTimezone().abbreviation(), "wibTimezone name" )
+        assertEqI64( 25200, wibTimezone().offset, "wibTimezone offset" )
+
+    public function testLookupTimezone( self ) -> Void:
+
+        """
+        Verify lookupTimezone resolves every supported abbreviation.
+
+        Raises:
+            AssertionError: When a lookup returns the wrong name or offset.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 0, lookupTimezone( "UTC" ).offset, "lookup UTC" )
+        assertEqI64( 0, lookupTimezone( "GMT" ).offset, "lookup GMT" )
+        assertEqI64( -18000, lookupTimezone( "EST" ).offset, "lookup EST" )
+        assertEqI64( -14400, lookupTimezone( "EDT" ).offset, "lookup EDT" )
+        assertEqI64( -21600, lookupTimezone( "CST" ).offset, "lookup CST" )
+        assertEqI64( -18000, lookupTimezone( "CDT" ).offset, "lookup CDT" )
+        assertEqI64( -25200, lookupTimezone( "MST" ).offset, "lookup MST" )
+        assertEqI64( -21600, lookupTimezone( "MDT" ).offset, "lookup MDT" )
+        assertEqI64( -28800, lookupTimezone( "PST" ).offset, "lookup PST" )
+        assertEqI64( -25200, lookupTimezone( "PDT" ).offset, "lookup PDT" )
+        assertEqI64( 3600, lookupTimezone( "CET" ).offset, "lookup CET" )
+        assertEqI64( 7200, lookupTimezone( "CEST" ).offset, "lookup CEST" )
+        assertEqI64( 7200, lookupTimezone( "EET" ).offset, "lookup EET" )
+        assertEqI64( 10800, lookupTimezone( "EEST" ).offset, "lookup EEST" )
+        assertEqI64( 19800, lookupTimezone( "IST" ).offset, "lookup IST" )
+        assertEqI64( 32400, lookupTimezone( "JST" ).offset, "lookup JST" )
+        assertEqI64( 32400, lookupTimezone( "KST" ).offset, "lookup KST" )
+        assertEqI64( 36000, lookupTimezone( "AEST" ).offset, "lookup AEST" )
+        assertEqI64( 43200, lookupTimezone( "NZST" ).offset, "lookup NZST" )
+        assertEqI64( 25200, lookupTimezone( "WIB" ).offset, "lookup WIB" )
+        assertEqStr( "WIB", lookupTimezone( "WIB" ).abbreviation(), "lookup preserves the abbreviation" )
+
+    public function testValidationErrors( self ) -> Void:
+
+        """
+        Verify TimezoneError messages and codes for invalid names, offsets, and lookups.
+
+        Raises:
+            AssertionError: When validation fails to raise the expected error.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Boolean caught = False
+        try:
+            fromOffset( "   ", 0 )
+        except TimezoneError as error:
+            caught = True
+            assertEqI64( 1, error.getCode(), "blank abbreviation reports code 1" )
+            assertEqStr( "timezone abbreviation must not be blank", error.getMessage(), "blank abbreviation message" )
+        assertTrue( caught, "blank abbreviation raises TimezoneError" )
+
+        caught = False
+        try:
+            fromOffset( "BAD", 61 )
+        except TimezoneError as error:
+            caught = True
+            assertEqI64( 2, error.getCode(), "non-minute offset reports code 2" )
+            assertEqStr( "timezone offset must be a whole number of minutes", error.getMessage(), "non-minute offset message" )
+        assertTrue( caught, "non-minute offset raises TimezoneError" )
+
+        caught = False
+        try:
+            fromOffset( "LOW", -43260 )
+        except TimezoneError as error:
+            caught = True
+            assertEqI64( 3, error.getCode(), "too-negative offset reports code 3" )
+            assertEqStr( "timezone offset must be between UTC-12:00 and UTC+14:00", error.getMessage(), "range error message" )
+        assertTrue( caught, "offset below UTC-12:00 raises TimezoneError" )
+
+        caught = False
+        try:
+            fromOffset( "HIGH", 50460 )
+        except TimezoneError as error:
+            caught = True
+            assertEqI64( 3, error.getCode(), "too-positive offset reports code 3" )
+        assertTrue( caught, "offset above UTC+14:00 raises TimezoneError" )
+
+        caught = False
+        try:
+            lookupTimezone( "NOPE" )
+        except TimezoneError as error:
+            caught = True
+            assertEqI64( 4, error.getCode(), "unknown abbreviation reports code 4" )
+            assertEqStr( "unknown timezone abbreviation \"NOPE\"", error.getMessage(), "unknown abbreviation message" )
+        assertTrue( caught, "unknown abbreviation raises TimezoneError" )
+
+public function main() -> I32:
+
+    """
+    Execute the timezone test suite.
+
+    Returns:
+        I32:
+            Zero when all test cases pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    TimezoneTest test = new TimezoneTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "Offset seconds", test, test.testOffsetSeconds )
+    suite.runCase( "Offset abbreviations", test, test.testOffsetAbbreviationsAndTimezone )
+    suite.runCase( "fields and formatting", test, test.testTimezoneFieldsAndFormatting )
+    suite.runCase( "named helper factories", test, test.testNamedTimezoneHelpers )
+    suite.runCase( "lookupTimezone", test, test.testLookupTimezone )
+    suite.runCase( "validation errors", test, test.testValidationErrors )
+
+    assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+    assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+    assertEqI64( 0, test.fixtureOffset, "tearDown resets the fixture offset" )
+    assertEqStr( "uranite.testing.test-time-timezone.TimezoneTest", test.name, "test case name is preserved" )
+
+    return suite.exitCode()
