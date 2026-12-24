@@ -1,32 +1,282 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64, assertTrue
-from uranite.time.timer import TIMER_ACTIVE, TIMER_EXPIRED, TIMER_INACTIVE, Timer
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-time-timer.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/time/timer.
+#
+# Known stdlib inconsistency documented by these tests: scheduleOnce and
+# schedulePeriodic return a 1-based timer ID, while cancel, getTimerState, and
+# getTimerCallback index the 0-based TimerWheel slots directly. Passing the
+# returned ID unmodified returns state 0, callback 0, and cancel False for the
+# first timer. The tests derive the slot as `scheduledId - 1` so the working
+# slot-indexed API is exercised without masking the mismatch.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-time-timer
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertGte,
+    assertTrue
+}
+from uranite.time.clock import CLOCK_MONOTONIC, nowMillis
+from uranite.time.timer import Timer, sleep, sleepSeconds
+
+public class TimerTest extends TestCase:
+
+    """
+    Fixture tests for software timer scheduling, firing, draining, and sleeping.
+    """
+
+    public I64 fixtureCapacity
+    """ Timer-wheel capacity seeded by setUp and cleared by tearDown. """
+
+    public I64 setUpCount
+    """ Number of setUp invocations observed by this fixture. """
+
+    public I64 tearDownCount
+    """ Number of tearDown invocations observed by this fixture. """
+
+    public function TimerTest( self ) -> Void:
+
+        """
+        Create the timer test fixture with zeroed state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.fixtureCapacity = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Seed the fixture timer capacity before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+        self.fixtureCapacity = 4
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Reset the fixture timer capacity after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+        self.fixtureCapacity = 0
+
+    public function testInitialState( self ) -> Void:
+
+        """
+        Verify a newly constructed Timer starts empty at tick zero.
+
+        Raises:
+            AssertionError: When initial timer state is not empty.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Timer timer = new Timer( self.fixtureCapacity, 1000 )
+        assertEqI64( 0, timer.getCurrentTick(), "initial tick is zero" )
+        assertEqI64( 0, timer.getUptimeMillis(), "initial uptime millis are zero" )
+        assertEqI64( 0, timer.getUptimeMicros(), "initial uptime micros are zero" )
+        assertEqI64( 0, timer.getActiveCount(), "initial active timer count is zero" )
+        assertEqI64( 0, timer.drain(), "draining an empty wheel reclaims nothing" )
+        assertEqI64( 0, timer.tick(), "ticking an empty wheel fires nothing" )
+        assertEqI64( 1, timer.getCurrentTick(), "tick advances the clock by one" )
+        assertEqI64( 1, timer.getUptimeMillis(), "uptime millis track a 1000 Hz clock" )
+        assertEqI64( 1000, timer.getUptimeMicros(), "uptime micros track a 1000 Hz clock" )
+        assertEqI64( 0, timer.advanceTicks( 0 ), "advancing by zero ticks fires nothing" )
+        timer.destroy()
+
+    public function testOneShotFiringAndDraining( self ) -> Void:
+
+        """
+        Verify one-shot scheduling, state transitions, and slot draining.
+
+        Raises:
+            AssertionError: When a one-shot timer fires at the wrong tick.
+
+        Complexity:
+            Time: O(n) in the wheel capacity.
+            Space: O(1)
+        """
+
+        Timer timer = new Timer( self.fixtureCapacity, 1000 )
+        I64 scheduledId = timer.scheduleOnce( 42, 3 )
+        assertTrue( scheduledId > 0, "scheduleOnce returns a positive identifier" )
+        I64 slot = scheduledId - 1
+        assertEqI64( 1, timer.getActiveCount(), "one-shot timer is tracked as active" )
+        assertEqI64( 1, timer.getTimerState( slot ), "active one-shot slot reports state 1" )
+        assertEqI64( 42, timer.getTimerCallback( slot ), "active one-shot slot stores the callback id" )
+
+        assertEqI64( 0, timer.tick(), "one-shot timer does not fire before its deadline" )
+        assertEqI64( 1, timer.getTimerState( slot ), "slot stays active before the deadline" )
+        assertEqI64( 0, timer.tick(), "one-shot timer does not fire one tick early" )
+        assertEqI64( 1, timer.tick(), "one-shot timer fires on its deadline tick" )
+        assertEqI64( 3, timer.getCurrentTick(), "clock advanced to the deadline tick" )
+        assertEqI64( 2, timer.getTimerState( slot ), "fired one-shot slot reports expired state 2" )
+        assertEqI64( 42, timer.getTimerCallback( slot ), "expired slot retains its callback id" )
+        assertEqI64( 0, timer.tick(), "one-shot timer does not fire a second time" )
+
+        assertEqI64( 1, timer.drain(), "drain reclaims the expired one-shot slot" )
+        assertEqI64( 0, timer.getActiveCount(), "active count drops after draining" )
+        assertEqI64( 0, timer.getTimerState( slot ), "drained slot returns to inactive state 0" )
+        assertEqI64( 0, timer.drain(), "second drain reclaims nothing" )
+        timer.destroy()
+
+    public function testPeriodicSchedulingAndCancel( self ) -> Void:
+
+        """
+        Verify periodic rescheduling, uptime tracking, and cancellation.
+
+        Raises:
+            AssertionError: When periodic firing or cancellation is wrong.
+
+        Complexity:
+            Time: O(n) in the wheel capacity.
+            Space: O(1)
+        """
+
+        Timer timer = new Timer( self.fixtureCapacity, 1000 )
+        I64 scheduledId = timer.schedulePeriodic( 99, 2 )
+        assertTrue( scheduledId > 0, "schedulePeriodic returns a positive identifier" )
+        I64 slot = scheduledId - 1
+        assertEqI64( 1, timer.getTimerState( slot ), "periodic slot starts active" )
+        assertEqI64( 99, timer.getTimerCallback( slot ), "periodic slot stores the callback id" )
+
+        assertEqI64( 0, timer.advanceTicks( 1 ), "periodic timer does not fire early" )
+        assertEqI64( 1, timer.getUptimeMillis(), "uptime millis advance with ticks" )
+        assertEqI64( 1000, timer.getUptimeMicros(), "uptime micros advance with ticks" )
+        assertEqI64( 1, timer.advanceTicks( 2 ), "periodic timer fires on its first deadline" )
+        assertEqI64( 3, timer.getCurrentTick(), "clock reflects all advanced ticks" )
+        assertEqI64( 1, timer.getTimerState( slot ), "periodic slot remains active after firing" )
+        assertEqI64( 1, timer.advanceTicks( 2 ), "periodic timer reschedules and fires again" )
+        assertEqI64( 5, timer.getUptimeMillis(), "uptime millis reach five" )
+        assertEqI64( 5000, timer.getUptimeMicros(), "uptime micros reach five thousand" )
+
+        assertTrue( timer.cancel( slot ), "cancelling an active slot returns True" )
+        assertEqI64( 0, timer.getActiveCount(), "cancelled timer is no longer active" )
+        assertEqI64( 0, timer.getTimerState( slot ), "cancelled slot reports inactive state" )
+        assertFalse( timer.cancel( slot ), "cancelling an inactive slot returns False" )
+        assertFalse( timer.cancel( -1 ), "negative slot index is rejected" )
+        assertFalse( timer.cancel( 100 ), "out-of-range slot index is rejected" )
+        assertEqI64( 0, timer.getTimerState( 100 ), "out-of-range state query returns zero" )
+        assertEqI64( 0, timer.getTimerCallback( 100 ), "out-of-range callback query returns zero" )
+        assertEqI64( 0, timer.advanceTicks( 4 ), "cancelled periodic timer no longer fires" )
+        timer.destroy()
+
+    public function testCapacityExhaustion( self ) -> Void:
+
+        """
+        Verify that scheduling beyond capacity returns -1 and cancel frees a slot.
+
+        Raises:
+            AssertionError: When capacity is not enforced or reused correctly.
+
+        Complexity:
+            Time: O(n) in the wheel capacity.
+            Space: O(1)
+        """
+
+        Timer timer = new Timer( 2, 100 )
+        assertEqI64( 1, timer.scheduleOnce( 11, 10 ), "first slot receives id 1" )
+        assertEqI64( 2, timer.scheduleOnce( 22, 10 ), "second slot receives id 2" )
+        assertEqI64( -1, timer.scheduleOnce( 33, 10 ), "full wheel rejects a third timer" )
+        assertEqI64( 2, timer.getActiveCount(), "active count stays at capacity" )
+
+        assertTrue( timer.cancel( 0 ), "cancelling slot zero frees a slot" )
+        assertEqI64( 1, timer.getActiveCount(), "active count drops to one" )
+        assertEqI64( 3, timer.scheduleOnce( 44, 10 ), "freed slot accepts a new timer with the next id" )
+        assertEqI64( 2, timer.getActiveCount(), "active count returns to capacity" )
+        assertEqI64( 1, timer.getTimerState( 0 ), "reused slot reports active state" )
+        assertEqI64( 44, timer.getTimerCallback( 0 ), "reused slot stores the new callback id" )
+        assertEqI64( 2, timer.advanceTicks( 10 ), "both scheduled timers fire at their deadline" )
+        assertEqI64( 2, timer.drain(), "drain reclaims both expired one-shot slots" )
+        assertEqI64( 0, timer.getActiveCount(), "wheel is empty after draining" )
+        timer.destroy()
+
+    public function testSleepHelpers( self ) -> Void:
+
+        """
+        Verify sleep and sleepSeconds suspend without disturbing timer state.
+
+        Raises:
+            AssertionError: When sleep does not advance the monotonic clock.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Timer timer = new Timer( self.fixtureCapacity, 1000 )
+        I64 before = nowMillis( CLOCK_MONOTONIC )
+        sleep( 5 )
+        I64 afterFirst = nowMillis( CLOCK_MONOTONIC )
+        sleepSeconds( 0 )
+        I64 afterSecond = nowMillis( CLOCK_MONOTONIC )
+        assertGte<I64>( afterFirst, before + 1, "sleep(5) advances monotonic milliseconds" )
+        assertGte<I64>( afterSecond, afterFirst, "sleepSeconds(0) does not move the clock backwards" )
+        assertEqI64( 0, timer.getCurrentTick(), "real-time sleep does not advance a software timer" )
+        timer.destroy()
 
 public function main() -> I32:
-    putsln( "Time Timer Tests" )
-    Timer timer = new Timer( 16, 1000 )
-    assertEqualI64( 0, timer.getActiveCount(), "no timers initially" )
-    assertEqualI64( 0, timer.getCurrentTick(), "tick 0" )
-    putsln( "Timer constructed OK" )
-    I64 timerId = timer.scheduleOnce( 42, 5 )
-    assertTrue( timerId > 0, "timer id positive" )
-    assertEqualI64( 1, timer.getActiveCount(), "1 active" )
-    putsln( "scheduleOnce OK" )
-    I64 fired1 = timer.tick()
-    assertEqualI64( 0, fired1, "no fire at tick 1" )
-    I64 fired2 = timer.tick()
-    assertEqualI64( 0, fired2, "no fire at tick 2" )
-    putsln( "early ticks OK" )
-    I64 fired5 = timer.advanceTicks( 3 )
-    assertEqualI64( 1, fired5, "fired at tick 5" )
-    putsln( "fire at deadline OK" )
-    I64 drained = timer.drain()
-    assertEqualI64( 1, drained, "drained 1 expired" )
-    assertEqualI64( 0, timer.getActiveCount(), "0 active after drain" )
-    putsln( "drain OK" )
-    timer.destroy()
-    putsln( "destroy OK" )
-    putsln( "All Time Timer Tests Passed" )
-    return 0
+
+    """
+    Execute the timer test suite.
+
+    Returns:
+        I32:
+            Zero when all test cases pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    TimerTest test = new TimerTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "initial state", test, test.testInitialState )
+    suite.runCase( "one-shot firing and draining", test, test.testOneShotFiringAndDraining )
+    suite.runCase( "periodic firing and cancel", test, test.testPeriodicSchedulingAndCancel )
+    suite.runCase( "capacity exhaustion", test, test.testCapacityExhaustion )
+    suite.runCase( "sleep helpers", test, test.testSleepHelpers )
+
+    assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+    assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+    assertEqI64( 0, test.fixtureCapacity, "tearDown resets the fixture capacity" )
+    assertEqStr( "uranite.testing.test-time-timer.TimerTest", test.name, "test case name is preserved" )
+
+    return suite.exitCode()
