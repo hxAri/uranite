@@ -25,6 +25,15 @@
 #include <spdlog/spdlog.h>
 #include <string>
 
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+
+#include "uranite/diagnostic/diagnostic.hpp"
+#include "uranite/ir/mir.hpp"
+#include "uranite/ir/mir/codegen.hpp"
+#include "uranite/semantic/analyzer.hpp"
+
 /**
  * @class IntegrationTest
  * @brief Test fixture for end-to-end integration testing of the Uranite compiler.
@@ -158,6 +167,28 @@ class IntegrationTest : public ::testing::Test {
 			CompileResult rr = this->run();
 			rr.output = cr.output + rr.output;
 			return rr;
+		}
+		
+		/**
+		 * @brief Compiles a program linked against a shared fixture library and runs it.
+		 * * The library search path is scoped to this harness invocation only, so
+		 * ordinary non-FFI binaries never gain a libdl or fixture dependency.
+		 * @param code The source code text.
+		 * @param libraryName The linker name of the fixture library (without the lib prefix).
+		 * @return CompileResult The runtime results if compilation succeeds, otherwise the compilation errors.
+		 */
+		CompileResult compileAndRunLinked( const std::string& code, const std::string& libraryName ) {
+			std::string filename( "test-integration.urn" );
+			this->writeSource( filename, code );
+			std::string src( fmt::format( "{}/{}", this->temporary, filename ) );
+			std::string bin( fmt::format( "{}/out", this->temporary ) );
+			CompileResult cr = this->runCmd( fmt::format(
+				"LIBRARY_PATH=./build {} {} -l {} -o {} 2>&1", this->compiler, src, libraryName, bin
+			) );
+			if( cr.status != 0 ) {
+				return cr;
+			}
+			return this->runCmd( fmt::format( "LD_LIBRARY_PATH=./build {} 2>&1", bin ) );
 		}
 		
 		/**
@@ -477,7 +508,7 @@ TEST_F( IntegrationTest, CAbiStructArgumentsByValue ) {
 		"        self.c = c\n"
 		"        self.d = d\n"
 		"public function main() -> I32:\n"
-		"    DynamicLibrary library = new DynamicLibrary( \"./build/ffi-test-lib.so\" )\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
 		"    library.open()\n"
 		"    Callable<I32, <CPair>> pairCall = library.lookupSymbol( \"ffi_test_sum_pair\" ) as Callable<I32, <CPair>>\n"
 		"    CPair pair = new CPair( 3, 4 )\n"
@@ -500,6 +531,942 @@ TEST_F( IntegrationTest, CAbiStructArgumentsByValue ) {
 	);
 	EXPECT_EQ( compiled.status, 0 );
 }
+
+TEST_F( IntegrationTest, CAbiStructReturnsByValue ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunFull(
+		"package main\n"
+		"from uranite.ffi import DynamicLibrary\n"
+		"from uranite.io.console import puts\n"
+		"public struct I64Pair:\n"
+		"    public I64 left\n"
+		"    public I64 right\n"
+		"    public function I64Pair( self, I64 left, I64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"public struct Mixed:\n"
+		"    public I32 code\n"
+		"    public F64 weight\n"
+		"    public function Mixed( self, I32 code, F64 weight ) -> Void:\n"
+		"        self.code = code\n"
+		"        self.weight = weight\n"
+		"public function main() -> I32:\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
+		"    library.open()\n"
+		"    Callable<I64Pair, <I64, I64>> makePair = library.lookupSymbol( \"ffi_test_make_i64_pair\" ) as Callable<I64Pair, <I64, I64>>\n"
+		"    I64Pair made = makePair( 5, 6 )\n"
+		"    puts( \"pair={} {}\".format( made.left, made.right ) )\n"
+		"    Callable<Mixed, <I32, F64>> makeMixed = library.lookupSymbol( \"ffi_test_make_mixed\" ) as Callable<Mixed, <I32, F64>>\n"
+		"    Mixed mixed = makeMixed( 7 as I32, 2.5 )\n"
+		"    puts( \"mixed={} {}\".format( mixed.code, mixed.weight ) )\n"
+		"    library.close()\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "pair=5 6" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "mixed=7 2.500000" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiPartialTailStructs ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunFull(
+		"package main\n"
+		"from uranite.ffi import DynamicLibrary\n"
+		"from uranite.io.console import puts\n"
+		"public struct Triple:\n"
+		"    public I32 a\n"
+		"    public I32 b\n"
+		"    public I32 c\n"
+		"    public function Triple( self, I32 a, I32 b, I32 c ) -> Void:\n"
+		"        self.a = a\n"
+		"        self.b = b\n"
+		"        self.c = c\n"
+		"public struct FloatTriple:\n"
+		"    public F32 a\n"
+		"    public F32 b\n"
+		"    public F32 c\n"
+		"    public function FloatTriple( self, F32 a, F32 b, F32 c ) -> Void:\n"
+		"        self.a = a\n"
+		"        self.b = b\n"
+		"        self.c = c\n"
+		"public function main() -> I32:\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
+		"    library.open()\n"
+		"    I64 sentinelBefore = 123456789\n"
+		"    Callable<I32, <Triple>> sumTriple = library.lookupSymbol( \"ffi_test_sum_i32_triple\" ) as Callable<I32, <Triple>>\n"
+		"    Triple triple = new Triple( 1 as I32, 2 as I32, 3 as I32 )\n"
+		"    I32 sum = sumTriple( triple )\n"
+		"    I64 sentinelAfter = 987654321\n"
+		"    puts( \"sum={} before={} after={}\".format( sum, sentinelBefore, sentinelAfter ) )\n"
+		"    Callable<Triple, <I32, I32, I32>> makeTriple = library.lookupSymbol( \"ffi_test_make_i32_triple\" ) as Callable<Triple, <I32, I32, I32>>\n"
+		"    Triple made = makeTriple( 4 as I32, 5 as I32, 6 as I32 )\n"
+		"    puts( \"triple={} {} {}\".format( made.a, made.b, made.c ) )\n"
+		"    Callable<F32, <FloatTriple>> sumFloatTriple = library.lookupSymbol( \"ffi_test_sum_float_triple\" ) as Callable<F32, <FloatTriple>>\n"
+		"    FloatTriple floatTriple = new FloatTriple( 1.0 as F32, 2.0 as F32, 3.0 as F32 )\n"
+		"    F32 floatSum = sumFloatTriple( floatTriple )\n"
+		"    puts( \"floatSum={}\".format( floatSum ) )\n"
+		"    Callable<FloatTriple, <F32, F32, F32>> makeFloatTriple = library.lookupSymbol( \"ffi_test_make_float_triple\" ) as Callable<FloatTriple, <F32, F32, F32>>\n"
+		"    FloatTriple madeFloat = makeFloatTriple( 4.0 as F32, 5.0 as F32, 6.0 as F32 )\n"
+		"    puts( \"floatTriple={} {} {}\".format( madeFloat.a, madeFloat.b, madeFloat.c ) )\n"
+		"    library.close()\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "sum=6 before=123456789 after=987654321" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "triple=4 5 6" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "floatSum=6.000000" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "floatTriple=4.000000 5.000000 6.000000" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiLargeStructByValueAndSret ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunFull(
+		"package main\n"
+		"from uranite.ffi import DynamicLibrary\n"
+		"from uranite.io.console import puts\n"
+		"public struct Large:\n"
+		"    public I32 code\n"
+		"    public I64 count\n"
+		"    public F64 weight\n"
+		"    public *U8 label\n"
+		"    public I32 tail\n"
+		"    public function Large( self, I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Void:\n"
+		"        self.code = code\n"
+		"        self.count = count\n"
+		"        self.weight = weight\n"
+		"        self.label = label\n"
+		"        self.tail = tail\n"
+		"public function main() -> I32:\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
+		"    library.open()\n"
+		"    Callable<Large, <I32, I64, F64, *U8, I32>> makeLarge = library.lookupSymbol( \"ffi_test_make_large\" ) as Callable<Large, <I32, I64, F64, *U8, I32>>\n"
+		"    Large made = makeLarge( 3 as I32, 7, 1.5, 0 as *U8, 9 as I32 )\n"
+		"    puts( \"made={} {} {} {}\".format( made.code, made.count, made.weight, made.tail ) )\n"
+		"    Callable<I32, <Large>> mutateLarge = library.lookupSymbol( \"ffi_test_mutate_large\" ) as Callable<I32, <Large>>\n"
+		"    I32 original = mutateLarge( made )\n"
+		"    puts( \"original={} afterCode={} afterCount={}\".format( original, made.code, made.count ) )\n"
+		"    Callable<Large, <Large>> roundtripLarge = library.lookupSymbol( \"ffi_test_roundtrip_large\" ) as Callable<Large, <Large>>\n"
+		"    Large roundtripped = roundtripLarge( made )\n"
+		"    puts( \"roundtrip={} {}\".format( roundtripped.code, roundtripped.count ) )\n"
+		"    library.close()\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "made=3 7 1.500000 9" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "original=3 afterCode=3 afterCount=7" ), std::string::npos );
+	EXPECT_NE( compiled.output.find( "roundtrip=4 9" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, ExternFunctionPointerType ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunFull(
+		"package main\n"
+		"from uranite.ffi import DynamicLibrary\n"
+		"from uranite.io.console import puts\n"
+		"public struct CPair:\n"
+		"    public I32 first\n"
+		"    public I32 second\n"
+		"    public function CPair( self, I32 first, I32 second ) -> Void:\n"
+		"        self.first = first\n"
+		"        self.second = second\n"
+		"public class Holder:\n"
+		"    public extern function( I32, I32 ) -> I32 callback\n"
+		"public function invoke( extern function( I32, I32 ) -> I32 callback ) -> I32:\n"
+		"    return callback( 20 as I32, 22 as I32 )\n"
+		"public function invokeStruct( extern function( CPair ) -> I32 callback, CPair pair ) -> I32:\n"
+		"    return callback( pair )\n"
+		"public function main() -> I32:\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
+		"    library.open()\n"
+		"    I64 addAddress = library.lookupSymbol( \"ffi_test_add_i32\" )\n"
+		"    extern function( I32, I32 ) -> I32 addFunction = addAddress as extern function( I32, I32 ) -> I32\n"
+		"    Holder holder = new Holder()\n"
+		"    holder.callback = addFunction\n"
+		"    I32 directResult = addFunction( 1 as I32, 2 as I32 )\n"
+		"    I32 fieldResult = invoke( holder.callback )\n"
+		"    I64 sumAddress = library.lookupSymbol( \"ffi_test_sum_pair\" )\n"
+		"    extern function( CPair ) -> I32 sumPair = sumAddress as extern function( CPair ) -> I32\n"
+		"    CPair pair = new CPair( 3 as I32, 4 as I32 )\n"
+		"    I32 structResult = invokeStruct( sumPair, pair )\n"
+		"    library.close()\n"
+		"    puts( \"direct={} field={} struct={}\".format( directResult, fieldResult, structResult ) )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "direct=3 field=42 struct=7" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, ExternFunctionPointerStructField ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunFull(
+		"package main\n"
+		"from uranite.ffi import DynamicLibrary\n"
+		"from uranite.io.console import puts\n"
+		"public struct CPair:\n"
+		"    public I32 first\n"
+		"    public I32 second\n"
+		"    public function CPair( self, I32 first, I32 second ) -> Void:\n"
+		"        self.first = first\n"
+		"        self.second = second\n"
+		"public struct Holder:\n"
+		"    public extern function( I32, I32 ) -> I32 callback\n"
+		"public struct PairHolder:\n"
+		"    public extern function( CPair ) -> I32 pairCallback\n"
+		"public function invoke( extern function( I32, I32 ) -> I32 callback ) -> I32:\n"
+		"    return callback( 20 as I32, 22 as I32 )\n"
+		"public function invokePair( extern function( CPair ) -> I32 callback, CPair pair ) -> I32:\n"
+		"    return callback( pair )\n"
+		"public function main() -> I32:\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
+		"    library.open()\n"
+		"    I64 addAddress = library.lookupSymbol( \"ffi_test_add_i32\" )\n"
+		"    extern function( I32, I32 ) -> I32 addFunction = addAddress as extern function( I32, I32 ) -> I32\n"
+		"    Holder holder = new Holder()\n"
+		"    holder.callback = addFunction\n"
+		"    I32 directResult = holder.callback( 1 as I32, 2 as I32 )\n"
+		"    I32 fieldResult = invoke( holder.callback )\n"
+		"    I64 sumAddress = library.lookupSymbol( \"ffi_test_sum_pair\" )\n"
+		"    extern function( CPair ) -> I32 sumPair = sumAddress as extern function( CPair ) -> I32\n"
+		"    PairHolder pairHolder = new PairHolder()\n"
+		"    pairHolder.pairCallback = sumPair\n"
+		"    CPair pair = new CPair( 3 as I32, 4 as I32 )\n"
+		"    I32 directPairResult = pairHolder.pairCallback( pair )\n"
+		"    I32 fieldPairResult = invokePair( pairHolder.pairCallback, pair )\n"
+		"    library.close()\n"
+		"    puts( \"direct={} field={} directPair={} fieldPair={}\".format( directResult, fieldResult, directPairResult, fieldPairResult ) )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "direct=3 field=42 directPair=7 fieldPair=7" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiRegisterExhaustionSpill ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunFull(
+		"package main\n"
+		"from uranite.ffi import DynamicLibrary\n"
+		"from uranite.io.console import puts\n"
+		"public struct I64Pair:\n"
+		"    public I64 left\n"
+		"    public I64 right\n"
+		"    public function I64Pair( self, I64 left, I64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"public struct Doubles:\n"
+		"    public F64 left\n"
+		"    public F64 right\n"
+		"    public function Doubles( self, F64 left, F64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"public function main() -> I32:\n"
+		"    DynamicLibrary library = new DynamicLibrary( \"./build/liburanite-ffi-test.so\" )\n"
+		"    library.open()\n"
+		"    Callable<I64, <I64, I64, I64, I64, I64, I64Pair, I64>> gpPressure = library.lookupSymbol( \"ffi_test_register_pressure\" ) as Callable<I64, <I64, I64, I64, I64, I64, I64Pair, I64>>\n"
+		"    I64Pair pair = new I64Pair( 10, 20 )\n"
+		"    I64 gpResult = gpPressure( 1, 2, 3, 4, 5, pair, 6 )\n"
+		"    Callable<F64, <F64, F64, F64, F64, F64, F64, F64, Doubles, F64>> ssePressure = library.lookupSymbol( \"ffi_test_sse_pressure\" ) as Callable<F64, <F64, F64, F64, F64, F64, F64, F64, Doubles, F64>>\n"
+		"    Doubles doubles = new Doubles( 10.0, 20.0 )\n"
+		"    F64 sseResult = ssePressure( 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, doubles, 8.0 )\n"
+		"    library.close()\n"
+		"    puts( \"gp={} sse={}\".format( gpResult, sseResult ) )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "gp=51 sse=66.000000" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternSmallStructParity ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct CPair:\n"
+		"    public I32 first\n"
+		"    public I32 second\n"
+		"    public function CPair( self, I32 first, I32 second ) -> Void:\n"
+		"        self.first = first\n"
+		"        self.second = second\n"
+		"public struct I64Pair:\n"
+		"    public I64 left\n"
+		"    public I64 right\n"
+		"    public function I64Pair( self, I64 left, I64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"public struct Mixed:\n"
+		"    public I32 code\n"
+		"    public F64 weight\n"
+		"    public function Mixed( self, I32 code, F64 weight ) -> Void:\n"
+		"        self.code = code\n"
+		"        self.weight = weight\n"
+		"public struct Floats:\n"
+		"    public F32 a\n"
+		"    public F32 b\n"
+		"    public F32 c\n"
+		"    public F32 d\n"
+		"    public function Floats( self, F32 a, F32 b, F32 c, F32 d ) -> Void:\n"
+		"        self.a = a\n"
+		"        self.b = b\n"
+		"        self.c = c\n"
+		"        self.d = d\n"
+		"public struct Triple:\n"
+		"    public I32 a\n"
+		"    public I32 b\n"
+		"    public I32 c\n"
+		"    public function Triple( self, I32 a, I32 b, I32 c ) -> Void:\n"
+		"        self.a = a\n"
+		"        self.b = b\n"
+		"        self.c = c\n"
+		"public struct FloatTriple:\n"
+		"    public F32 a\n"
+		"    public F32 b\n"
+		"    public F32 c\n"
+		"    public function FloatTriple( self, F32 a, F32 b, F32 c ) -> Void:\n"
+		"        self.a = a\n"
+		"        self.b = b\n"
+		"        self.c = c\n"
+		"extern function ffi_test_sum_pair( CPair pair ) -> I32\n"
+		"extern function ffi_test_check_i64_pair( I64Pair pair ) -> I32\n"
+		"extern function ffi_test_check_mixed( Mixed value ) -> I32\n"
+		"extern function ffi_test_check_floats( Floats value ) -> I32\n"
+		"extern function ffi_test_make_floats( F32 a, F32 b, F32 c, F32 d ) -> Floats\n"
+		"extern function ffi_test_sum_i32_triple( Triple value ) -> I32\n"
+		"extern function ffi_test_make_i32_triple( I32 a, I32 b, I32 c ) -> Triple\n"
+		"extern function ffi_test_sum_float_triple( FloatTriple value ) -> F32\n"
+		"extern function ffi_test_make_float_triple( F32 a, F32 b, F32 c ) -> FloatTriple\n"
+		"public function main() -> I32:\n"
+		"    CPair pair = new CPair( 3 as I32, 4 as I32 )\n"
+		"    extern function( CPair ) -> I32 pairPointer = ffi_test_sum_pair as extern function( CPair ) -> I32\n"
+		"    I32 pairDirect = ffi_test_sum_pair( pair )\n"
+		"    I32 pairIndirect = pairPointer( pair )\n"
+		"    I64Pair i64Pair = new I64Pair( 11, 31 )\n"
+		"    I32 i64Check = ffi_test_check_i64_pair( i64Pair )\n"
+		"    Mixed mixed = new Mixed( 7 as I32, 2.5 )\n"
+		"    I32 mixedCheck = ffi_test_check_mixed( mixed )\n"
+		"    Floats floats = new Floats( 1.0 as F32, 2.0 as F32, 3.0 as F32, 4.0 as F32 )\n"
+		"    I32 floatsCheck = ffi_test_check_floats( floats )\n"
+		"    extern function( F32, F32, F32, F32 ) -> Floats makeFloatsPointer = ffi_test_make_floats as extern function( F32, F32, F32, F32 ) -> Floats\n"
+		"    Floats madeFloatsDirect = ffi_test_make_floats( 1.0 as F32, 2.0 as F32, 3.0 as F32, 4.0 as F32 )\n"
+		"    Floats madeFloatsIndirect = makeFloatsPointer( 1.0 as F32, 2.0 as F32, 3.0 as F32, 4.0 as F32 )\n"
+		"    I64 sentinelBefore = 123456789\n"
+		"    Triple triple = new Triple( 1 as I32, 2 as I32, 3 as I32 )\n"
+		"    I32 tripleSum = ffi_test_sum_i32_triple( triple )\n"
+		"    I64 sentinelAfter = 987654321\n"
+		"    Triple madeTriple = ffi_test_make_i32_triple( 4 as I32, 5 as I32, 6 as I32 )\n"
+		"    FloatTriple floatTriple = new FloatTriple( 1.0 as F32, 2.0 as F32, 3.0 as F32 )\n"
+		"    F32 floatSum = ffi_test_sum_float_triple( floatTriple )\n"
+		"    FloatTriple madeFloat = ffi_test_make_float_triple( 4.0 as F32, 5.0 as F32, 6.0 as F32 )\n"
+		"    puts( \"pair={}/{} i64={} mixed={} floats={} madeFloats={} {} {} {} indirectFloats={} {} {} {} before={} after={} triple={} madeTriple={} {} {} floatSum={} madeFloat={} {} {}\".format(\n"
+		"        pairDirect, pairIndirect, i64Check, mixedCheck, floatsCheck,\n"
+		"        madeFloatsDirect.a, madeFloatsDirect.b, madeFloatsDirect.c, madeFloatsDirect.d,\n"
+		"        madeFloatsIndirect.a, madeFloatsIndirect.b, madeFloatsIndirect.c, madeFloatsIndirect.d,\n"
+		"        sentinelBefore, sentinelAfter, tripleSum, madeTriple.a, madeTriple.b, madeTriple.c,\n"
+		"        floatSum, madeFloat.a, madeFloat.b, madeFloat.c ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"pair=7/7 i64=1 mixed=1 floats=1 madeFloats=1.000000 2.000000 3.000000 4.000000 "
+		"indirectFloats=1.000000 2.000000 3.000000 4.000000 before=123456789 after=987654321 "
+		"triple=6 madeTriple=4 5 6 floatSum=6.000000 madeFloat=4.000000 5.000000 6.000000"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternLargeAndFiveI32 ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct Large:\n"
+		"    public I32 code\n"
+		"    public I64 count\n"
+		"    public F64 weight\n"
+		"    public *U8 label\n"
+		"    public I32 tail\n"
+		"    public function Large( self, I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Void:\n"
+		"        self.code = code\n"
+		"        self.count = count\n"
+		"        self.weight = weight\n"
+		"        self.label = label\n"
+		"        self.tail = tail\n"
+		"public struct FiveI32:\n"
+		"    public I32 a\n"
+		"    public I32 b\n"
+		"    public I32 c\n"
+		"    public I32 d\n"
+		"    public I32 e\n"
+		"    public function FiveI32( self, I32 a, I32 b, I32 c, I32 d, I32 e ) -> Void:\n"
+		"        self.a = a\n"
+		"        self.b = b\n"
+		"        self.c = c\n"
+		"        self.d = d\n"
+		"        self.e = e\n"
+		"extern function ffi_test_make_large( I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Large\n"
+		"extern function ffi_test_mutate_large( Large value ) -> I32\n"
+		"extern function ffi_test_roundtrip_large( Large value ) -> Large\n"
+		"extern function ffi_test_make_five_i32( I32 a, I32 b, I32 c, I32 d, I32 e ) -> FiveI32\n"
+		"extern function ffi_test_sum_five_i32( FiveI32 value ) -> I32\n"
+		"public function main() -> I32:\n"
+		"    Large made = ffi_test_make_large( 3 as I32, 7, 1.5, 0 as *U8, 9 as I32 )\n"
+		"    I32 original = ffi_test_mutate_large( made )\n"
+		"    Large roundtrip = ffi_test_roundtrip_large( made )\n"
+		"    FiveI32 five = ffi_test_make_five_i32( 1 as I32, 2 as I32, 3 as I32, 4 as I32, 5 as I32 )\n"
+		"    I32 fiveSum = ffi_test_sum_five_i32( five )\n"
+		"    puts( \"made={} {} {} {} original={} after={} {} roundtrip={} {} five={} {} {} {} {} sum={}\".format(\n"
+		"        made.code, made.count, made.weight, made.tail, original, made.code, made.count,\n"
+		"        roundtrip.code, roundtrip.count, five.a, five.b, five.c, five.d, five.e, fiveSum ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"made=3 7 1.500000 9 original=3 after=3 7 roundtrip=4 9 five=1 2 3 4 5 sum=15"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternSretGpSpillAndPressure ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct I64Pair:\n"
+		"    public I64 left\n"
+		"    public I64 right\n"
+		"    public function I64Pair( self, I64 left, I64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"public struct SpillResult:\n"
+		"    public I64 total\n"
+		"    public I64 tail\n"
+		"    public I64 extra\n"
+		"    public function SpillResult( self, I64 total, I64 tail, I64 extra ) -> Void:\n"
+		"        self.total = total\n"
+		"        self.tail = tail\n"
+		"        self.extra = extra\n"
+		"public struct Doubles:\n"
+		"    public F64 left\n"
+		"    public F64 right\n"
+		"    public function Doubles( self, F64 left, F64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"extern function ffi_test_sret_gp_spill( I64 a, I64 b, I64 c, I64 d, I64Pair pair, I64 e ) -> SpillResult\n"
+		"extern function ffi_test_register_pressure( I64 a, I64 b, I64 c, I64 d, I64 e, I64Pair pair, I64 f ) -> I64\n"
+		"extern function ffi_test_sse_pressure( F64 a, F64 b, F64 c, F64 d, F64 e, F64 f, F64 g, Doubles pair, F64 h ) -> F64\n"
+		"public function main() -> I32:\n"
+		"    I64Pair pair = new I64Pair( 10, 20 )\n"
+		"    extern function( I64, I64, I64, I64, I64Pair, I64 ) -> SpillResult spillPointer = ffi_test_sret_gp_spill as extern function( I64, I64, I64, I64, I64Pair, I64 ) -> SpillResult\n"
+		"    SpillResult spillDirect = ffi_test_sret_gp_spill( 1, 2, 3, 4, pair, 6 )\n"
+		"    SpillResult spillIndirect = spillPointer( 1, 2, 3, 4, pair, 6 )\n"
+		"    I64 gpDirect = ffi_test_register_pressure( 1, 2, 3, 4, 5, pair, 6 )\n"
+		"    extern function( I64, I64, I64, I64, I64, I64Pair, I64 ) -> I64 gpPointer = ffi_test_register_pressure as extern function( I64, I64, I64, I64, I64, I64Pair, I64 ) -> I64\n"
+		"    I64 gpIndirect = gpPointer( 1, 2, 3, 4, 5, pair, 6 )\n"
+		"    Doubles doubles = new Doubles( 10.0, 20.0 )\n"
+		"    F64 sseDirect = ffi_test_sse_pressure( 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, doubles, 8.0 )\n"
+		"    extern function( F64, F64, F64, F64, F64, F64, F64, Doubles, F64 ) -> F64 ssePointer = ffi_test_sse_pressure as extern function( F64, F64, F64, F64, F64, F64, F64, Doubles, F64 ) -> F64\n"
+		"    F64 sseIndirect = ssePointer( 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, doubles, 8.0 )\n"
+		"    puts( \"spill={}/{}/{} tail={}/{} extra={}/{} gp={}/{} sse={}/{}\".format(\n"
+		"        spillDirect.total, spillIndirect.total, spillDirect.total,\n"
+		"        spillDirect.tail, spillIndirect.tail, spillDirect.extra, spillIndirect.extra,\n"
+		"        gpDirect, gpIndirect, sseDirect, sseIndirect ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"spill=46/46/46 tail=6/6 extra=10/10 gp=51/51 sse=66.000000/66.000000"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternNestedStructParity ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct NestedInner:\n"
+		"    public I32 code\n"
+		"    public F64 weight\n"
+		"    public function NestedInner( self, I32 code, F64 weight ) -> Void:\n"
+		"        self.code = code\n"
+		"        self.weight = weight\n"
+		"public struct NestedOuter:\n"
+		"    public NestedInner inner\n"
+		"    public I64 count\n"
+		"    public function NestedOuter( self, NestedInner inner, I64 count ) -> Void:\n"
+		"        self.inner = inner\n"
+		"        self.count = count\n"
+		"extern function ffi_test_make_nested( I32 code, F64 weight, I64 count ) -> NestedOuter\n"
+		"extern function ffi_test_check_nested( NestedOuter value ) -> I32\n"
+		"public function main() -> I32:\n"
+		"    NestedOuter direct = ffi_test_make_nested( 5 as I32, 1.5, 9 )\n"
+		"    I32 checkDirect = ffi_test_check_nested( direct )\n"
+		"    extern function( I32, F64, I64 ) -> NestedOuter makePointer = ffi_test_make_nested as extern function( I32, F64, I64 ) -> NestedOuter\n"
+		"    extern function( NestedOuter ) -> I32 checkPointer = ffi_test_check_nested as extern function( NestedOuter ) -> I32\n"
+		"    NestedOuter indirect = makePointer( 5 as I32, 1.5, 9 )\n"
+		"    I32 checkIndirect = checkPointer( indirect )\n"
+		"    puts( \"nested={} {} {} check={}/{} indirect={} {} {}\".format(\n"
+		"        direct.inner.code, direct.inner.weight, direct.count, checkDirect, checkIndirect,\n"
+		"        indirect.inner.code, indirect.inner.weight, indirect.count ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"nested=5 1.500000 9 check=1/1 indirect=5 1.500000 9"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternStructAbiIR ) {
+	std::string ir = this->emitLLVM(
+		"package main\n"
+		"public struct Large:\n"
+		"    public I32 code\n"
+		"    public I64 count\n"
+		"    public F64 weight\n"
+		"    public *U8 label\n"
+		"    public I32 tail\n"
+		"public struct FiveI32:\n"
+		"    public I32 a\n"
+		"    public I32 b\n"
+		"    public I32 c\n"
+		"    public I32 d\n"
+		"    public I32 e\n"
+		"public struct Triple:\n"
+		"    public I32 a\n"
+		"    public I32 b\n"
+		"    public I32 c\n"
+		"public struct FloatTriple:\n"
+		"    public F32 a\n"
+		"    public F32 b\n"
+		"    public F32 c\n"
+		"public struct Floats:\n"
+		"    public F32 a\n"
+		"    public F32 b\n"
+		"    public F32 c\n"
+		"    public F32 d\n"
+		"extern function ffi_test_make_large( I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Large\n"
+		"extern function ffi_test_mutate_large( Large value ) -> I32\n"
+		"extern function ffi_test_make_five_i32( I32 a, I32 b, I32 c, I32 d, I32 e ) -> FiveI32\n"
+		"extern function ffi_test_sum_five_i32( FiveI32 value ) -> I32\n"
+		"extern function ffi_test_make_i32_triple( I32 a, I32 b, I32 c ) -> Triple\n"
+		"extern function ffi_test_make_float_triple( F32 a, F32 b, F32 c ) -> FloatTriple\n"
+		"extern function ffi_test_make_floats( F32 a, F32 b, F32 c, F32 d ) -> Floats\n"
+		"public function main() -> I32:\n"
+		"    Large large = ffi_test_make_large( 1 as I32, 2, 3.0, 0 as *U8, 4 as I32 )\n"
+		"    I32 mutated = ffi_test_mutate_large( large )\n"
+		"    FiveI32 five = ffi_test_make_five_i32( 1 as I32, 2 as I32, 3 as I32, 4 as I32, 5 as I32 )\n"
+		"    I32 sum = ffi_test_sum_five_i32( five )\n"
+		"    Triple triple = ffi_test_make_i32_triple( 1 as I32, 2 as I32, 3 as I32 )\n"
+		"    FloatTriple floatTriple = ffi_test_make_float_triple( 1.0 as F32, 2.0 as F32, 3.0 as F32 )\n"
+		"    Floats floats = ffi_test_make_floats( 1.0 as F32, 2.0 as F32, 3.0 as F32, 4.0 as F32 )\n"
+		"    return mutated + sum + triple.a + floatTriple.a as I32 + floats.a as I32\n"
+	);
+	ASSERT_FALSE( ir.empty() );
+	EXPECT_NE( ir.find( "declare void @ffi_test_make_large(ptr sret(%main.Large) align 8" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_mutate_large(ptr byval(%main.Large) align 8" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare void @ffi_test_make_five_i32(ptr sret(%main.FiveI32) align 4" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_sum_five_i32(ptr byval(%main.FiveI32) align 4" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare { i64, i32 } @ffi_test_make_i32_triple" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare { <2 x float>, float } @ffi_test_make_float_triple" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare { <2 x float>, <2 x float> } @ffi_test_make_floats" ), std::string::npos );
+	EXPECT_NE( ir.find( "abi.ret.eb" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, InternalStructFunctionKeepsPointerAbi ) {
+	std::string ir = this->emitLLVM(
+		"package main\n"
+		"public struct Pair:\n"
+		"    public I32 first\n"
+		"    public I32 second\n"
+		"public function identity( Pair value ) -> Pair:\n"
+		"    return value\n"
+		"public function main() -> I32:\n"
+		"    Pair pair = new Pair()\n"
+		"    Pair copy = identity( pair )\n"
+		"    return copy.first\n"
+	);
+	ASSERT_FALSE( ir.empty() );
+	EXPECT_NE( ir.find( "define ptr " ), std::string::npos );
+	EXPECT_NE( ir.find( ".identity(ptr %value)" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiClassifyTrueNestedStructTypes ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "cabi-classify-test";
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	llvm::Module* generatedModule = codegen.getModule();
+	ASSERT_NE( generatedModule, nullptr );
+	llvm::LLVMContext& llvmContext = generatedModule->getContext();
+	llvm::Type* floatType = llvm::Type::getFloatTy( llvmContext );
+	llvm::Type* doubleType = llvm::Type::getDoubleTy( llvmContext );
+	llvm::Type* i32Type = llvm::Type::getInt32Ty( llvmContext );
+	llvm::StructType* floatPairType = llvm::StructType::create( llvmContext, { floatType, floatType }, "CabiClassifyFloatPair" );
+	llvm::StructType* floatOuterType = llvm::StructType::create( llvmContext, { floatPairType, doubleType }, "CabiClassifyFloatOuter" );
+	std::vector<llvm::Type*> classifiedFloatOuter = codegen.classifyCAbiStruct( floatOuterType );
+	ASSERT_EQ( classifiedFloatOuter.size(), 2u );
+	ASSERT_TRUE( classifiedFloatOuter[0]->isVectorTy() );
+	llvm::FixedVectorType* classifiedVector = static_cast<llvm::FixedVectorType*>( classifiedFloatOuter[0] );
+	EXPECT_EQ( classifiedVector->getNumElements(), 2u );
+	EXPECT_TRUE( classifiedVector->getElementType()->isFloatTy() );
+	EXPECT_TRUE( classifiedFloatOuter[1]->isDoubleTy() );
+	llvm::StructType* i32PairType = llvm::StructType::create( llvmContext, { i32Type, i32Type }, "CabiClassifyI32Pair" );
+	llvm::StructType* i32OuterType = llvm::StructType::create( llvmContext, { i32PairType, i32Type }, "CabiClassifyI32Outer" );
+	std::vector<llvm::Type*> classifiedI32Outer = codegen.classifyCAbiStruct( i32OuterType );
+	ASSERT_EQ( classifiedI32Outer.size(), 2u );
+	EXPECT_TRUE( classifiedI32Outer[0]->isIntegerTy( 64 ) );
+	EXPECT_TRUE( classifiedI32Outer[1]->isIntegerTy( 32 ) );
+}
+
+TEST_F( IntegrationTest, CAbiLoopStructReturnsDoNotAlias ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct I64Pair:\n"
+		"    public I64 left\n"
+		"    public I64 right\n"
+		"public struct Large:\n"
+		"    public I32 code\n"
+		"    public I64 count\n"
+		"    public F64 weight\n"
+		"    public *U8 label\n"
+		"    public I32 tail\n"
+		"extern function ffi_test_make_i64_pair( I64 left, I64 right ) -> I64Pair\n"
+		"extern function ffi_test_make_large( I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Large\n"
+		"public function main() -> I32:\n"
+		"    ArrayList<I64Pair> pairs = new ArrayList<I64Pair>()\n"
+		"    ArrayList<Large> larges = new ArrayList<Large>()\n"
+		"    I64 index = 0\n"
+		"    while index < 3:\n"
+		"        I64Pair pair = ffi_test_make_i64_pair( index, index + 100 )\n"
+		"        Large large = ffi_test_make_large( index as I32, index + 1000, 1.5, 0 as *U8, ( index + 200 ) as I32 )\n"
+		"        pairs.append( pair )\n"
+		"        larges.append( large )\n"
+		"        index = index + 1\n"
+		"    extern function( I64, I64 ) -> I64Pair makePairPointer = ffi_test_make_i64_pair as extern function( I64, I64 ) -> I64Pair\n"
+		"    extern function( I32, I64, F64, *U8, I32 ) -> Large makeLargePointer = ffi_test_make_large as extern function( I32, I64, F64, *U8, I32 ) -> Large\n"
+		"    ArrayList<I64Pair> indirectPairs = new ArrayList<I64Pair>()\n"
+		"    ArrayList<Large> indirectLarges = new ArrayList<Large>()\n"
+		"    I64 indirectIndex = 0\n"
+		"    while indirectIndex < 3:\n"
+		"        I64Pair indirectPair = makePairPointer( indirectIndex, indirectIndex + 100 )\n"
+		"        Large indirectLarge = makeLargePointer( indirectIndex as I32, indirectIndex + 1000, 1.5, 0 as *U8, ( indirectIndex + 200 ) as I32 )\n"
+		"        indirectPairs.append( indirectPair )\n"
+		"        indirectLarges.append( indirectLarge )\n"
+		"        indirectIndex = indirectIndex + 1\n"
+		"    puts( \"pairs={} {} {} {} {} {} larges={} {} {} {} {} {} indirect={} {} {} {} {} {} ilarge={} {} {} {} {} {}\".format(\n"
+		"        pairs.get( 0 ).left, pairs.get( 0 ).right, pairs.get( 1 ).left, pairs.get( 1 ).right, pairs.get( 2 ).left, pairs.get( 2 ).right,\n"
+		"        larges.get( 0 ).code, larges.get( 0 ).count, larges.get( 1 ).code, larges.get( 1 ).count, larges.get( 2 ).code, larges.get( 2 ).count,\n"
+		"        indirectPairs.get( 0 ).left, indirectPairs.get( 0 ).right, indirectPairs.get( 1 ).left, indirectPairs.get( 1 ).right, indirectPairs.get( 2 ).left, indirectPairs.get( 2 ).right,\n"
+		"        indirectLarges.get( 0 ).code, indirectLarges.get( 0 ).count, indirectLarges.get( 1 ).code, indirectLarges.get( 1 ).count, indirectLarges.get( 2 ).code, indirectLarges.get( 2 ).count ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"pairs=0 100 1 101 2 102 larges=0 1000 1 1001 2 1002 "
+		"indirect=0 100 1 101 2 102 ilarge=0 1000 1 1001 2 1002"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiEmbeddedNestedStructs ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct EmbeddedOuter:\n"
+		"    public F32 posX\n"
+		"    public F32 posY\n"
+		"    public F64 scale\n"
+		"public struct EmbeddedLargeOuter:\n"
+		"    public I32 innerCode\n"
+		"    public F64 innerWeight\n"
+		"    public I64 count\n"
+		"extern function ffi_test_make_embedded( F32 x, F32 y, F64 scale ) -> EmbeddedOuter\n"
+		"extern function ffi_test_check_embedded( EmbeddedOuter value ) -> I32\n"
+		"extern function ffi_test_roundtrip_embedded( EmbeddedOuter value ) -> EmbeddedOuter\n"
+		"extern function ffi_test_make_embedded_large( I32 code, F64 weight, I64 count ) -> EmbeddedLargeOuter\n"
+		"extern function ffi_test_check_embedded_large( EmbeddedLargeOuter value ) -> I32\n"
+		"extern function ffi_test_roundtrip_embedded_large( EmbeddedLargeOuter value ) -> EmbeddedLargeOuter\n"
+		"public function main() -> I32:\n"
+		"    EmbeddedOuter embedded = ffi_test_make_embedded( 1.5 as F32, -2.5 as F32, 3.25 )\n"
+		"    I32 embeddedCheck = ffi_test_check_embedded( embedded )\n"
+		"    EmbeddedOuter embeddedRoundtrip = ffi_test_roundtrip_embedded( embedded )\n"
+		"    extern function( F32, F32, F64 ) -> EmbeddedOuter makeEmbeddedPointer = ffi_test_make_embedded as extern function( F32, F32, F64 ) -> EmbeddedOuter\n"
+		"    extern function( EmbeddedOuter ) -> I32 checkEmbeddedPointer = ffi_test_check_embedded as extern function( EmbeddedOuter ) -> I32\n"
+		"    EmbeddedOuter embeddedIndirect = makeEmbeddedPointer( 1.5 as F32, -2.5 as F32, 3.25 )\n"
+		"    I32 embeddedIndirectCheck = checkEmbeddedPointer( embeddedIndirect )\n"
+		"    EmbeddedLargeOuter embeddedLarge = ffi_test_make_embedded_large( 7 as I32, 2.5, 42 )\n"
+		"    I32 embeddedLargeCheck = ffi_test_check_embedded_large( embeddedLarge )\n"
+		"    EmbeddedLargeOuter embeddedLargeRoundtrip = ffi_test_roundtrip_embedded_large( embeddedLarge )\n"
+		"    extern function( I32, F64, I64 ) -> EmbeddedLargeOuter makeEmbeddedLargePointer = ffi_test_make_embedded_large as extern function( I32, F64, I64 ) -> EmbeddedLargeOuter\n"
+		"    extern function( EmbeddedLargeOuter ) -> I32 checkEmbeddedLargePointer = ffi_test_check_embedded_large as extern function( EmbeddedLargeOuter ) -> I32\n"
+		"    EmbeddedLargeOuter embeddedLargeIndirect = makeEmbeddedLargePointer( 7 as I32, 2.5, 42 )\n"
+		"    I32 embeddedLargeIndirectCheck = checkEmbeddedLargePointer( embeddedLargeIndirect )\n"
+		"    puts( \"embedded={} {} {} check={}/{} rt={} indcheck={} large={} {} {} check={}/{} rt={} ind={} {}\".format(\n"
+		"        embedded.posX, embedded.posY, embedded.scale, embeddedCheck, embeddedIndirectCheck, embeddedRoundtrip.scale, embeddedIndirectCheck,\n"
+		"        embeddedLarge.innerCode, embeddedLarge.innerWeight, embeddedLarge.count, embeddedLargeCheck, embeddedLargeIndirectCheck,\n"
+		"        embeddedLargeRoundtrip.count, embeddedLargeIndirect.innerCode, embeddedLargeIndirect.count ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"embedded=1.500000 -2.500000 3.250000 check=1/1 rt=4.250000 indcheck=1 "
+		"large=7 2.500000 42 check=1/1 rt=43 ind=7 42"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiInlineArrayAndTaggedUnionStructs ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"extern function malloc( I64 size ) -> I64\n"
+		"extern function free( I64 pointer ) -> Void\n"
+		"public struct InlineArray:\n"
+		"    public I32 tag\n"
+		"    public I64 firstValue\n"
+		"    public I64 secondValue\n"
+		"    public I64 thirdValue\n"
+		"public struct TaggedUnion:\n"
+		"    public I32 kind\n"
+		"    public I64 dataBits\n"
+		"extern function ffi_test_make_inline_array( I32 tag, I64 first, I64 second, I64 third ) -> InlineArray\n"
+		"extern function ffi_test_check_inline_array( InlineArray value ) -> I32\n"
+		"extern function ffi_test_roundtrip_inline_array( InlineArray value ) -> InlineArray\n"
+		"extern function ffi_test_make_tagged_i64( I32 kind, I64 data ) -> TaggedUnion\n"
+		"extern function ffi_test_make_tagged_f64( I32 kind, F64 data ) -> TaggedUnion\n"
+		"extern function ffi_test_check_tagged_i64( TaggedUnion value ) -> I32\n"
+		"extern function ffi_test_check_tagged_f64( TaggedUnion value ) -> I32\n"
+		"extern function ffi_test_roundtrip_tagged( TaggedUnion value ) -> TaggedUnion\n"
+		"public function main() -> I32:\n"
+		"    InlineArray inlineArray = ffi_test_make_inline_array( 9 as I32, 11, 22, 33 )\n"
+		"    I32 inlineCheck = ffi_test_check_inline_array( inlineArray )\n"
+		"    InlineArray inlineRoundtrip = ffi_test_roundtrip_inline_array( inlineArray )\n"
+		"    extern function( I32, I64, I64, I64 ) -> InlineArray makeInlinePointer = ffi_test_make_inline_array as extern function( I32, I64, I64, I64 ) -> InlineArray\n"
+		"    extern function( InlineArray ) -> I32 checkInlinePointer = ffi_test_check_inline_array as extern function( InlineArray ) -> I32\n"
+		"    InlineArray inlineIndirect = makeInlinePointer( 9 as I32, 11, 22, 33 )\n"
+		"    I32 inlineIndirectCheck = checkInlinePointer( inlineIndirect )\n"
+		"    TaggedUnion taggedInt = ffi_test_make_tagged_i64( 1 as I32, 123456789 )\n"
+		"    I32 taggedIntCheck = ffi_test_check_tagged_i64( taggedInt )\n"
+		"    TaggedUnion taggedFloat = ffi_test_make_tagged_f64( 2 as I32, 2.5 )\n"
+		"    I32 taggedFloatCheck = ffi_test_check_tagged_f64( taggedFloat )\n"
+		"    TaggedUnion taggedRoundtrip = ffi_test_roundtrip_tagged( taggedFloat )\n"
+		"    extern function( I32, I64 ) -> TaggedUnion makeTaggedPointer = ffi_test_make_tagged_i64 as extern function( I32, I64 ) -> TaggedUnion\n"
+		"    extern function( TaggedUnion ) -> I32 checkTaggedPointer = ffi_test_check_tagged_f64 as extern function( TaggedUnion ) -> I32\n"
+		"    TaggedUnion taggedIndirect = makeTaggedPointer( 1 as I32, 123456789 )\n"
+		"    I32 taggedIndirectCheck = checkTaggedPointer( taggedFloat )\n"
+		"    I64 rawBits = malloc( 16 )\n"
+		"    F64 floatBitsRoundtrip = 0.0\n"
+		"    unsafe:\n"
+		"        *F64 doubleSlot = ( rawBits + 8 ) as *F64\n"
+		"        *I64 intSlot = ( rawBits + 8 ) as *I64\n"
+		"        *doubleSlot = 2.5\n"
+		"        if *intSlot != taggedFloat.dataBits:\n"
+		"            return 10\n"
+		"        *intSlot = taggedFloat.dataBits\n"
+		"        floatBitsRoundtrip = *doubleSlot\n"
+		"        if floatBitsRoundtrip != 2.5:\n"
+		"            return 11\n"
+		"    free( rawBits )\n"
+		"    puts( \"inline={} {} {} {} check={}/{} rt={} ind={} taggedInt={} {} {} taggedFloat={} {} check={}/{} rt={} indcheck={} floatBits={} intBits={}\".format(\n"
+		"        inlineArray.tag, inlineArray.firstValue, inlineArray.secondValue, inlineArray.thirdValue, inlineCheck, inlineIndirectCheck,\n"
+		"        inlineRoundtrip.secondValue, inlineIndirect.firstValue,\n"
+		"        taggedInt.kind, taggedInt.dataBits, taggedIntCheck, taggedFloat.kind, taggedFloat.dataBits, taggedFloatCheck, taggedIndirectCheck,\n"
+		"        taggedRoundtrip.dataBits, taggedIndirectCheck, floatBitsRoundtrip, taggedInt.dataBits ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find(
+		"inline=9 11 22 33 check=1/1 rt=23 ind=11 "
+		"taggedInt=1 123456789 1 taggedFloat=2 4612811918334230528 check=1/1 rt=4612811918334230528 indcheck=1 "
+		"floatBits=2.500000 intBits=123456789"
+	), std::string::npos );
+}
+
+TEST_F( IntegrationTest, CAbiEmbeddedArrayUnionStructAbiIR ) {
+	std::string ir = this->emitLLVM(
+		"package main\n"
+		"public struct EmbeddedOuter:\n"
+		"    public F32 posX\n"
+		"    public F32 posY\n"
+		"    public F64 scale\n"
+		"public struct EmbeddedLargeOuter:\n"
+		"    public I32 innerCode\n"
+		"    public F64 innerWeight\n"
+		"    public I64 count\n"
+		"public struct InlineArray:\n"
+		"    public I32 tag\n"
+		"    public I64 firstValue\n"
+		"    public I64 secondValue\n"
+		"    public I64 thirdValue\n"
+		"public struct TaggedUnion:\n"
+		"    public I32 kind\n"
+		"    public I64 dataBits\n"
+		"extern function ffi_test_make_embedded( F32 x, F32 y, F64 scale ) -> EmbeddedOuter\n"
+		"extern function ffi_test_check_embedded( EmbeddedOuter value ) -> I32\n"
+		"extern function ffi_test_make_embedded_large( I32 code, F64 weight, I64 count ) -> EmbeddedLargeOuter\n"
+		"extern function ffi_test_check_embedded_large( EmbeddedLargeOuter value ) -> I32\n"
+		"extern function ffi_test_make_inline_array( I32 tag, I64 first, I64 second, I64 third ) -> InlineArray\n"
+		"extern function ffi_test_check_inline_array( InlineArray value ) -> I32\n"
+		"extern function ffi_test_make_tagged_i64( I32 kind, I64 data ) -> TaggedUnion\n"
+		"extern function ffi_test_make_tagged_f64( I32 kind, F64 data ) -> TaggedUnion\n"
+		"extern function ffi_test_check_tagged_i64( TaggedUnion value ) -> I32\n"
+		"extern function ffi_test_check_tagged_f64( TaggedUnion value ) -> I32\n"
+		"public function main() -> I32:\n"
+		"    EmbeddedOuter embedded = ffi_test_make_embedded( 1.5 as F32, -2.5 as F32, 3.25 )\n"
+		"    I32 embeddedCheck = ffi_test_check_embedded( embedded )\n"
+		"    EmbeddedLargeOuter embeddedLarge = ffi_test_make_embedded_large( 7 as I32, 2.5, 42 )\n"
+		"    I32 embeddedLargeCheck = ffi_test_check_embedded_large( embeddedLarge )\n"
+		"    InlineArray inlineArray = ffi_test_make_inline_array( 9 as I32, 11, 22, 33 )\n"
+		"    I32 inlineCheck = ffi_test_check_inline_array( inlineArray )\n"
+		"    TaggedUnion taggedInt = ffi_test_make_tagged_i64( 1 as I32, 123456789 )\n"
+		"    TaggedUnion taggedFloat = ffi_test_make_tagged_f64( 2 as I32, 2.5 )\n"
+		"    I32 taggedIntCheck = ffi_test_check_tagged_i64( taggedInt )\n"
+		"    I32 taggedFloatCheck = ffi_test_check_tagged_f64( taggedFloat )\n"
+		"    return embeddedCheck + embeddedLargeCheck + inlineCheck + taggedIntCheck + taggedFloatCheck\n"
+	);
+	ASSERT_FALSE( ir.empty() );
+	EXPECT_NE( ir.find( "declare { <2 x float>, double } @ffi_test_make_embedded(float, float, double)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_check_embedded(<2 x float>, double)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare void @ffi_test_make_embedded_large(ptr sret(%main.EmbeddedLargeOuter) align 8, i32, double, i64)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_check_embedded_large(ptr byval(%main.EmbeddedLargeOuter) align 8)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare void @ffi_test_make_inline_array(ptr sret(%main.InlineArray) align 8, i32, i64, i64, i64)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_check_inline_array(ptr byval(%main.InlineArray) align 8)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare { i64, i64 } @ffi_test_make_tagged_i64(i32, i64)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare { i64, i64 } @ffi_test_make_tagged_f64(i32, double)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_check_tagged_i64(i64, i64)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_check_tagged_f64(i64, i64)" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternTryFinallyInvokeStructs ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct I64Pair:\n"
+		"    public I64 left\n"
+		"    public I64 right\n"
+		"public struct Large:\n"
+		"    public I32 code\n"
+		"    public I64 count\n"
+		"    public F64 weight\n"
+		"    public *U8 label\n"
+		"    public I32 tail\n"
+		"extern function ffi_test_make_i64_pair( I64 left, I64 right ) -> I64Pair\n"
+		"extern function ffi_test_make_large( I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Large\n"
+		"extern function ffi_test_mutate_large( Large value ) -> I32\n"
+		"public function main() -> I32:\n"
+		"    I64 finallyCount = 0\n"
+		"    I64 pairLeft = 0\n"
+		"    I64 pairRight = 0\n"
+		"    I32 largeCode = 0\n"
+		"    I64 largeCount = 0\n"
+		"    I32 mutatedOriginal = 0\n"
+		"    try:\n"
+		"        I64Pair pair = ffi_test_make_i64_pair( 5, 6 )\n"
+		"        pairLeft = pair.left\n"
+		"        pairRight = pair.right\n"
+		"        Large large = ffi_test_make_large( 3 as I32, 7, 1.5, 0 as *U8, 9 as I32 )\n"
+		"        largeCode = large.code\n"
+		"        largeCount = large.count\n"
+		"        mutatedOriginal = ffi_test_mutate_large( large )\n"
+		"        if large.code != 3:\n"
+		"            return 5\n"
+		"    finally:\n"
+		"        finallyCount = finallyCount + 1\n"
+		"    puts( \"pair={} {} large={} {} mutated={} finally={}\".format( pairLeft, pairRight, largeCode, largeCount, mutatedOriginal, finallyCount ) )\n"
+		"    if pairLeft != 5:\n"
+		"        return 1\n"
+		"    if pairRight != 6:\n"
+		"        return 2\n"
+		"    if largeCode != 3:\n"
+		"        return 3\n"
+		"    if mutatedOriginal != 3:\n"
+		"        return 4\n"
+		"    if finallyCount != 1:\n"
+		"        return 6\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "pair=5 6 large=3 7 mutated=3 finally=1" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternSsePressure ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"public struct Doubles:\n"
+		"    public F64 left\n"
+		"    public F64 right\n"
+		"    public function Doubles( self, F64 left, F64 right ) -> Void:\n"
+		"        self.left = left\n"
+		"        self.right = right\n"
+		"extern function ffi_test_sse_pressure( F64 a, F64 b, F64 c, F64 d, F64 e, F64 f, F64 g, Doubles pair, F64 h ) -> F64\n"
+		"public function main() -> I32:\n"
+		"    Doubles doubles = new Doubles( 10.0, 20.0 )\n"
+		"    F64 sseDirect = ffi_test_sse_pressure( 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, doubles, 8.0 )\n"
+		"    extern function( F64, F64, F64, F64, F64, F64, F64, Doubles, F64 ) -> F64 ssePointer = ffi_test_sse_pressure as extern function( F64, F64, F64, F64, F64, F64, F64, Doubles, F64 ) -> F64\n"
+		"    F64 sseIndirect = ssePointer( 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, doubles, 8.0 )\n"
+		"    puts( \"sse={}/{}\".format( sseDirect, sseIndirect ) )\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "sse=66.000000/66.000000" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, InheritedExternCallbackThroughChild ) {
+	IntegrationTest::CompileResult compiled = this->compileAndRunLinked(
+		"package main\n"
+		"from uranite.io.console import puts\n"
+		"extern function ffi_test_add_i32( I32 left, I32 right ) -> I32\n"
+		"public class CallbackParent:\n"
+		"    public extern function( I32, I32 ) -> I32 callback\n"
+		"    public I64 marker\n"
+		"    public function CallbackParent( self, I64 marker ) -> Void:\n"
+		"        self.marker = marker\n"
+		"public class CallbackChild extends CallbackParent:\n"
+		"    public I64 childMarker\n"
+		"    public function CallbackChild( self, I64 marker, I64 childMarker ) -> Void:\n"
+		"        self.marker = marker\n"
+		"        self.childMarker = childMarker\n"
+		"public function main() -> I32:\n"
+		"    CallbackChild child = new CallbackChild( 111, 222 )\n"
+		"    extern function( I32, I32 ) -> I32 addFunction = ffi_test_add_i32 as extern function( I32, I32 ) -> I32\n"
+		"    child.callback = addFunction\n"
+		"    I32 viaChild = child.callback( 20 as I32, 22 as I32 )\n"
+		"    puts( \"viaChild={} marker={} childMarker={}\".format( viaChild, child.marker, child.childMarker ) )\n"
+		"    if viaChild != 42:\n"
+		"        return 1\n"
+		"    if child.marker != 111:\n"
+		"        return 2\n"
+		"    if child.childMarker != 222:\n"
+		"        return 3\n"
+		"    return 0\n",
+		"uranite-ffi-test"
+	);
+	EXPECT_EQ( compiled.status, 0 );
+	EXPECT_NE( compiled.output.find( "viaChild=42 marker=111 childMarker=222" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, DirectExternTwelveByteReturnIR ) {
+	std::string ir = this->emitLLVM(
+		"package main\n"
+		"public struct Triple:\n"
+		"    public I32 a\n"
+		"    public I32 b\n"
+		"    public I32 c\n"
+		"extern function ffi_test_make_i32_triple( I32 a, I32 b, I32 c ) -> Triple\n"
+		"public function main() -> I32:\n"
+		"    Triple triple = ffi_test_make_i32_triple( 4 as I32, 5 as I32, 6 as I32 )\n"
+		"    return triple.a + triple.b + triple.c\n"
+	);
+	ASSERT_FALSE( ir.empty() );
+	EXPECT_NE( ir.find( "declare { i64, i32 } @ffi_test_make_i32_triple(i32, i32, i32)" ), std::string::npos );
+	EXPECT_NE( ir.find( "call { i64, i32 } @ffi_test_make_i32_triple(i32 4, i32 5, i32 6)" ), std::string::npos );
+	EXPECT_NE( ir.find( "%ffi.struct.ret = call ptr @malloc(i64 12)" ), std::string::npos );
+	EXPECT_NE( ir.find( "%abi.ret.eb = extractvalue { i64, i32 } %2, 0" ), std::string::npos );
+	EXPECT_NE( ir.find( "store i64 %abi.ret.eb, ptr %abi.ret.gep, align 1" ), std::string::npos );
+	EXPECT_NE( ir.find( "%abi.ret.eb1 = extractvalue { i64, i32 } %2, 1" ), std::string::npos );
+	EXPECT_NE( ir.find( "getelementptr i8, ptr %ffi.struct.ret, i64 8" ), std::string::npos );
+	EXPECT_NE( ir.find( "store i32 %abi.ret.eb1, ptr %abi.ret.gep2, align 1" ), std::string::npos );
+	EXPECT_EQ( ir.find( "%ffi.struct.ret = alloca" ), std::string::npos );
+	EXPECT_EQ( ir.find( "%ffi.sret.ret = alloca" ), std::string::npos );
+}
+
 
 TEST_F( IntegrationTest, BreakInWhile ) {
 	IntegrationTest::CompileResult compiled = this->compileAndRun(
