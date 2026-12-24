@@ -1,61 +1,245 @@
-package testing
 
-from uranite.functions.externs import {
-    calloc,
-    clock,
-    free,
-    malloc,
-    memcpy,
-    memset,
-    printf,
-    puts,
-    realloc,
-    strcmp,
-    strlen
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-functions-externs.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/functions/externs.
+# The `exit` binding is deliberately not invoked because it terminates the
+# test process.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-functions-externs
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqF64,
+    assertEqI64,
+    assertEqStr,
+    assertTrue
 }
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64, assertGreaterThan, assertTrue
+from uranite.functions.externs import {
+    calloc as libcCalloc,
+    clock as libcClock,
+    free as libcFree,
+    malloc as libcMalloc,
+    memcpy as libcMemcpy,
+    memset as libcMemset,
+    printf as libcPrintf,
+    putchar as libcPutchar,
+    puts as libcPuts,
+    realloc as libcRealloc,
+    snprintf as libcSnprintf,
+    sqrt as libcSqrt,
+    strcat as libcStrcat,
+    strcmp as libcStrcmp,
+    strlen as libcStrlen
+}
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import ptrToString, readByteAt, writeByteAt
+
+public class FunctionsExternsTest extends TestCase:
+
+    """
+    Verifies libc extern bindings declared by stdlibs/functions/externs.
+
+    Each test exercises real libc calls through the aliased extern bindings.
+    Raw pointers are converted to integer addresses immediately so ownership
+    stays explicit, and every libc allocation is released in the same test.
+    """
+
+    public function FunctionsExternsTest( self ) -> Void:
+
+        """
+        Create the externs test case without heap state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Prepare fixture state before each extern test method.
+
+        The extern bindings are stateless, so no per-test allocation is needed.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture state after each extern test method.
+
+        All allocations are released inside the test methods that create them.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public function testStringExterns( self ) -> Void:
+
+        """
+        Verify strlen, strcmp, and strcat bindings.
+
+        Raises:
+            AssertionError: When a libc string binding behaves unexpectedly.
+
+        Complexity:
+            Time: O(n) for the tested string lengths
+            Space: O(1)
+        """
+
+        assertEqI64( 7, libcStrlen( "uranite" ), "strlen returns byte length" )
+        assertEqI64( 0, libcStrcmp( "abc", "abc" ), "strcmp returns zero for equal strings" )
+        assertTrue( libcStrcmp( "abc", "abd" ) < 0, "strcmp orders smaller left side" )
+        assertTrue( libcStrcmp( "abd", "abc" ) > 0, "strcmp orders larger left side" )
+
+        I64 destination = alloc( 16 )
+        writeByteAt( destination, 0, 104 )
+        writeByteAt( destination, 1, 105 )
+        writeByteAt( destination, 2, 0 )
+        String concatenated = libcStrcat( ptrToString( destination ), "!" )
+        assertEqStr( "hi!", concatenated, "strcat appends source to destination" )
+        assertEqStr( "hi!", ptrToString( destination ), "strcat updates destination buffer" )
+        dealloc( destination )
+
+    public function testMemoryExterns( self ) -> Void:
+
+        """
+        Verify malloc, free, memset, memcpy, realloc, and calloc bindings.
+
+        Raises:
+            AssertionError: When a libc memory binding behaves unexpectedly.
+
+        Complexity:
+            Time: O(n) for the copied byte ranges
+            Space: O(1)
+        """
+
+        *Void sourceAllocation = libcMalloc( 8 )
+        I64 sourceAddress = sourceAllocation as I64
+        assertTrue( sourceAddress != 0, "malloc returns a non-null source pointer" )
+
+        *Void destinationAllocation = libcMalloc( 8 )
+        I64 destinationAddress = destinationAllocation as I64
+        assertTrue( destinationAddress != 0, "malloc returns a non-null destination pointer" )
+
+        writeByteAt( sourceAddress, 0, 65 )
+        writeByteAt( sourceAddress, 1, 66 )
+        writeByteAt( sourceAddress, 2, 67 )
+        writeByteAt( sourceAddress, 3, 0 )
+
+        *Void memsetResult = libcMemset( destinationAddress as *Void, 88, 4 )
+        I64 memsetAddress = memsetResult as I64
+        assertEqI64( destinationAddress, memsetAddress, "memset returns destination pointer" )
+        assertEqI64( 88, readByteAt( destinationAddress, 0 ), "memset fills first byte" )
+        assertEqI64( 88, readByteAt( destinationAddress, 3 ), "memset fills last requested byte" )
+
+        *Void memcpyResult = libcMemcpy( destinationAddress as *Void, sourceAddress as *Void, 4 )
+        I64 memcpyAddress = memcpyResult as I64
+        assertEqI64( destinationAddress, memcpyAddress, "memcpy returns destination pointer" )
+        assertEqI64( 65, readByteAt( destinationAddress, 0 ), "memcpy copies first byte" )
+        assertEqI64( 67, readByteAt( destinationAddress, 2 ), "memcpy copies middle byte" )
+        assertEqI64( 0, readByteAt( destinationAddress, 3 ), "memcpy copies terminator" )
+
+        libcFree( sourceAddress as *Void )
+
+        *Void resizedAllocation = libcRealloc( destinationAddress as *Void, 16 )
+        I64 resizedAddress = resizedAllocation as I64
+        assertTrue( resizedAddress != 0, "realloc returns a non-null pointer" )
+        assertEqI64( 65, readByteAt( resizedAddress, 0 ), "realloc preserves existing bytes" )
+        writeByteAt( resizedAddress, 8, 90 )
+        assertEqI64( 90, readByteAt( resizedAddress, 8 ), "reallocated block is writable" )
+
+        *Void zeroedAllocation = libcCalloc( 4, 1 )
+        I64 zeroedAddress = zeroedAllocation as I64
+        assertTrue( zeroedAddress != 0, "calloc returns a non-null pointer" )
+        assertEqI64( 0, readByteAt( zeroedAddress, 0 ), "calloc zeroes first byte" )
+        assertEqI64( 0, readByteAt( zeroedAddress, 3 ), "calloc zeroes last requested byte" )
+
+        libcFree( resizedAddress as *Void )
+        libcFree( zeroedAddress as *Void )
+
+    public function testMathAndClockExterns( self ) -> Void:
+
+        """
+        Verify sqrt and clock bindings.
+
+        Raises:
+            AssertionError: When a numeric extern returns an unexpected value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqF64( 3.0, libcSqrt( 9.0 ), 0.000001, "sqrt computes square root" )
+        assertEqF64( 0.0, libcSqrt( 0.0 ), 0.000001, "sqrt computes zero" )
+        assertTrue( libcClock() >= -1, "clock returns a clock value" )
+
+    public function testFormattingAndIoExterns( self ) -> Void:
+
+        """
+        Verify snprintf, printf, putchar, and puts bindings.
+
+        Raises:
+            AssertionError: When a formatting extern returns or writes an
+            unexpected value.
+
+        Complexity:
+            Time: O(n) for the formatted output length
+            Space: O(1)
+        """
+
+        I64 buffer = alloc( 32 )
+        I64 written = libcSnprintf( ptrToString( buffer ), 32, "value=%d", 12 )
+        assertEqI64( 8, written, "snprintf reports formatted byte count" )
+        assertEqStr( "value=12", ptrToString( buffer ), "snprintf writes formatted text" )
+        dealloc( buffer )
+
+        assertTrue( libcPuts( "extern puts ok" ) > 0, "puts returns a positive byte count" )
+        assertEqI64( 10, libcPutchar( 10 ), "putchar returns the written character" )
+        assertTrue( libcPrintf( "extern printf ok: %d\n", 7 ) > 0, "printf reports bytes written" )
 
 public function main() -> I32:
-    putsln( "Functions Externs Tests" )
-    printf( "printf: %d %s %f\n", 42, "hello", 3.14 )
-    putsln( "printf OK" )
-    puts( "puts: ok" )
-    putsln( "puts OK" )
-    I64 len = strlen( "Hello, World!" )
-    assertEqualI64( 13, len, "strlen Hello World" )
-    putsln( "strlen OK" )
-    I32 cmpEq = strcmp( "abc", "abc" )
-    assertEqualI64( 0, cmpEq as I64, "strcmp equal" )
-    putsln( "strcmp equal OK" )
-    I32 cmpLt = strcmp( "abc", "def" )
-    assertTrue( cmpLt < 0, "strcmp less" )
-    putsln( "strcmp less OK" )
-    I32 cmpGt = strcmp( "def", "abc" )
-    assertTrue( cmpGt > 0, "strcmp greater" )
-    putsln( "strcmp greater OK" )
-    I64 ptr = malloc( 64 ) as I64
-    assertGreaterThan( ptr, 0, "malloc not null" )
-    memset( ptr as *Void, 0, 64 )
-    free( ptr as *Void )
-    putsln( "malloc+memset+free OK" )
-    I64 cptr = calloc( 10, 8 ) as I64
-    assertGreaterThan( cptr, 0, "calloc not null" )
-    free( cptr as *Void )
-    putsln( "calloc OK" )
-    I64 rptr = malloc( 32 ) as I64
-    rptr = realloc( rptr as *Void, 128 ) as I64
-    assertGreaterThan( rptr, 0, "realloc not null" )
-    free( rptr as *Void )
-    putsln( "realloc OK" )
-    I64 src = malloc( 16 ) as I64
-    I64 dst = malloc( 16 ) as I64
-    memset( src as *Void, 65, 16 )
-    memcpy( dst as *Void, src as *Void, 16 )
-    free( src as *Void )
-    free( dst as *Void )
-    putsln( "memcpy OK" )
-    I64 t = clock()
-    putsln( "clock OK" )
-    putsln( "All extern function tests passed" )
-    return 0
+
+    """
+    Execute the externs test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    FunctionsExternsTest test = new FunctionsExternsTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "string externs", test, test.testStringExterns )
+    suite.runCase( "memory externs", test, test.testMemoryExterns )
+    suite.runCase( "math and clock externs", test, test.testMathAndClockExterns )
+    suite.runCase( "formatting and io externs", test, test.testFormattingAndIoExterns )
+    return suite.exitCode()
