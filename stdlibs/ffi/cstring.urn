@@ -1,0 +1,242 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/ffi/cstring.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.ffi.cstring
+
+from uranite.ffi.errors import CStringError
+from uranite.io.syscall import stringLen
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import ptrToString, readByteAt, stringToPtr, writeByteAt
+
+public class CString:
+
+    """
+    Null-terminated UTF-8 C string bridge with explicit ownership.
+
+    A CString either borrows the backing buffer of a Uranite String (no copy)
+    or owns a C-heap buffer allocated through the Uranite allocator. Owned
+    buffers must be released with `close()`.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    protect *U8 data
+    protect Boolean ownsData
+    protect I64 byteLength
+
+    public function CString( self, *U8 data, Boolean ownsData, I64 byteLength ) -> Void:
+
+        """
+        Wrap an existing C string address with explicit ownership metadata.
+
+        Parameters:
+            data (*U8):
+                Pointer to a null-terminated UTF-8 buffer.
+            ownsData (Boolean):
+                True when `close()` must release the buffer.
+            byteLength (I64):
+                Number of bytes before the terminator.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.data = data
+        self.ownsData = ownsData
+        self.byteLength = byteLength
+
+    public static function fromString( String value ) -> CString:
+
+        """
+        Create a borrowed C string view over a Uranite String.
+
+        The String's buffer is already null-terminated, so no copy occurs. The
+        view is valid only while the source String is alive.
+
+        Parameters:
+            value (String):
+                Source string to expose as a C string.
+
+        Returns:
+            CString:
+                Borrowed view with embedded-NUL validation already performed.
+
+        Raises:
+            CStringError:
+                When the source contains an embedded NUL byte.
+
+        Complexity:
+            Time: O(n)
+            Space: O(1)
+        """
+
+        I64 length = stringLen( value )
+        I64 address = stringToPtr( value )
+        *U8 pointer = address as *U8
+        unsafe:
+            I64 index = 0
+            while index < length:
+                if *( pointer + index ) == 0:
+                    raise new CStringError( "string contains an embedded NUL byte at index " + index.toString() )
+                index = index + 1
+            if *( pointer + length ) != 0:
+                raise new CStringError( "string buffer is not null-terminated" )
+        return new CString( pointer, False, length )
+
+    public static function ownedFromString( String value ) -> CString:
+
+        """
+        Copy a Uranite String into a newly allocated C-heap buffer.
+
+        Parameters:
+            value (String):
+                Source string to copy.
+
+        Returns:
+            CString:
+                Owning handle; call `close()` when the C side no longer needs it.
+
+        Raises:
+            CStringError:
+                When the source contains an embedded NUL byte.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        I64 length = stringLen( value )
+        I64 sourceAddress = stringToPtr( value )
+        I64 destinationAddress = alloc( length + 1 )
+        I64 index = 0
+        while index < length:
+            I64 byteValue = readByteAt( sourceAddress, index )
+            if byteValue == 0:
+                dealloc( destinationAddress )
+                raise new CStringError( "string contains an embedded NUL byte at index " + index.toString() )
+            writeByteAt( destinationAddress, index, byteValue )
+            index = index + 1
+        writeByteAt( destinationAddress, length, 0 )
+        return new CString( destinationAddress as *U8, True, length )
+
+    public static function fromPointer( *U8 pointer ) -> ?String:
+
+        """
+        Convert a C string pointer into a Uranite String without dereferencing NULL.
+
+        Parameters:
+            pointer (*U8):
+                Null-terminated C string pointer, possibly NULL.
+
+        Returns:
+            ?String:
+                None when the pointer is NULL, otherwise a copied Uranite String.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        if ( pointer as I64 ) == 0:
+            return None
+        return ptrToString( pointer as I64 )
+
+    public function isNull( self ) -> Boolean:
+
+        """
+        Check whether the wrapped pointer is NULL.
+
+        Returns:
+            Boolean:
+                True when no buffer is attached.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return ( self.data as I64 ) == 0
+
+    public function length( self ) -> I64:
+
+        """
+        Return the number of bytes before the terminator.
+
+        Returns:
+            I64:
+                Cached byte length.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.byteLength
+
+    public function pointer( self ) -> *U8:
+
+        """
+        Return the underlying C string pointer.
+
+        Returns:
+            *U8:
+                Raw pointer suitable for passing to an extern C function.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.data
+
+    public function toString( self ) -> String:
+
+        """
+        Copy the C string into a Uranite String.
+
+        Returns:
+            String:
+                Empty string when the pointer is NULL, otherwise the contents.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        if self.isNull():
+            return ""
+        return ptrToString( self.data as I64 )
+
+    public function close( self ) -> Void:
+
+        """
+        Release an owned C-heap buffer. Borrowed views are left untouched.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.ownsData and self.isNull() == False:
+            dealloc( self.data as I64 )
+            self.data = 0 as *U8
+            self.ownsData = False
+            self.byteLength = 0
