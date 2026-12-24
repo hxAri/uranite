@@ -1,0 +1,224 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-memory-address-space.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/memory/address-space.urn (software address space
+# bookkeeping and protection flag helpers).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-memory-address-space
+
+from uranite.os.memory.address-space import AddressSpace, protReadOnly, protReadWrite, protUser, protUserReadOnly
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsMemoryAddressSpaceTest extends TestCase:
+
+	"""
+	Fixture tests for the software address space and its protection helpers.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsMemoryAddressSpaceTest( self ) -> Void:
+
+		"""
+		Create the address-space test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testProtectionFlagFunctions( self ) -> Void:
+
+		"""
+		Verify protection flag helper results match the paging flag bits.
+
+		Raises:
+			AssertionError: When a protection helper returns an unexpected value.
+		"""
+
+		assertEqI64( 1, protReadOnly(), "protReadOnly returns PAGE_PRESENT only" )
+		assertEqI64( 3, protReadWrite(), "protReadWrite returns PRESENT and WRITABLE" )
+		assertEqI64( 7, protUser(), "protUser returns PRESENT, WRITABLE, and USER" )
+		assertEqI64( 5, protUserReadOnly(), "protUserReadOnly returns PRESENT and USER" )
+
+	public function testAddressSpaceConstruction( self ) -> Void:
+
+		"""
+		Verify a new address space has a root address and maps nothing.
+
+		Raises:
+			AssertionError: When the initial address space state is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		assertTrue( space.getRootAddress() != 0, "address space root address is non-zero" )
+		assertFalse( space.isMapped( 0 ), "new address space maps no virtual address" )
+		space.activate()
+
+	public function testMapPageAndTranslate( self ) -> Void:
+
+		"""
+		Verify mapPage, isMapped, and translate for a single page.
+
+		Raises:
+			AssertionError: When mapping, translation, or unmapping is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		Boolean mapped = space.mapPage( 4096, 65536, 0 )
+		assertTrue( mapped, "mapPage succeeds for a valid virtual and physical address" )
+		assertTrue( space.isMapped( 4096 ), "mapped virtual address is reported mapped" )
+		assertEqI64( 65536, space.translate( 4096 ), "translate of a mapped address returns its physical base" )
+		assertEqI64( 65540, space.translate( 4100 ), "translate adds the in-page offset" )
+		assertFalse( space.isMapped( 8192 ), "unmapped virtual address is not mapped" )
+		assertEqI64( 0, space.translate( 8192 ), "translate of an unmapped address returns zero" )
+
+		space.unmapPage( 4096 )
+		assertFalse( space.isMapped( 4096 ), "unmapPage removes the mapping" )
+		assertEqI64( 0, space.translate( 4096 ), "translate after unmapPage returns zero" )
+
+	public function testMapRangeAndUnmapRange( self ) -> Void:
+
+		"""
+		Verify mapRange, translate, and unmapRange for a contiguous range.
+
+		Raises:
+			AssertionError: When range mapping or unmap range is wrong.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		Boolean mapped = space.mapRange( 8192, 131072, 2, 0 )
+		assertTrue( mapped, "mapRange succeeds for two pages" )
+		assertTrue( space.isMapped( 8192 ), "first range page is mapped" )
+		assertTrue( space.isMapped( 8192 + 4096 ), "second range page is mapped" )
+		assertEqI64( 131072, space.translate( 8192 ), "first range page translates to its physical base" )
+		assertEqI64( 131072 + 4096, space.translate( 8192 + 4096 ), "second range page translates to its physical base" )
+		assertEqI64( 131072 + 100, space.translate( 8192 + 100 ), "in-page offset is preserved for the first range page" )
+
+		space.unmapRange( 8192, 2 )
+		assertFalse( space.isMapped( 8192 ), "unmapRange removes the first range page" )
+		assertFalse( space.isMapped( 8192 + 4096 ), "unmapRange removes the second range page" )
+
+	public function testUnmapUnknownAddressIsSafe( self ) -> Void:
+
+		"""
+		Verify unmapping unknown virtual addresses is a safe no-op.
+
+		Raises:
+			AssertionError: When unknown unmapping is not a no-op.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		space.unmapPage( 12345 )
+		space.unmapRange( 999999, 3 )
+		assertFalse( space.isMapped( 12345 ), "unknown unmap does not create a mapping" )
+		assertFalse( space.isMapped( 999999 ), "unknown unmap range does not create a mapping" )
+
+	public function testMapPageCapacityLimit( self ) -> Void:
+
+		"""
+		Verify mapPage stops succeeding after the 256-entry mapping capacity.
+
+		Raises:
+			AssertionError: When mapping capacity is not enforced.
+		"""
+
+		PhysicalMemoryManager pmm = new PhysicalMemoryManager( 1048576 )
+		AddressSpace space = new AddressSpace( pmm )
+		I64 index = 0
+		while index < 256:
+			Boolean ok = space.mapPage( index * 4096, 65536, 0 )
+			assertTrue( ok, "mapping within capacity succeeds" )
+			index = index + 1
+
+		Boolean overflow = space.mapPage( 256 * 4096, 65536, 0 )
+		assertFalse( overflow, "mapPage returns false beyond the mapping capacity" )
+		assertFalse( space.isMapped( 256 * 4096 ), "the overflow mapping is not recorded" )
+
+public function main() -> I32:
+
+	"""
+	Execute the os/memory address-space test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsMemoryAddressSpaceTest test = new OsMemoryAddressSpaceTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "protection flag functions", test, test.testProtectionFlagFunctions )
+	suite.runCase( "address space construction", test, test.testAddressSpaceConstruction )
+	suite.runCase( "mapPage and translate", test, test.testMapPageAndTranslate )
+	suite.runCase( "mapRange and unmapRange", test, test.testMapRangeAndUnmapRange )
+	suite.runCase( "unmap unknown address is safe", test, test.testUnmapUnknownAddressIsSafe )
+	suite.runCase( "mapPage capacity limit", test, test.testMapPageCapacityLimit )
+
+	assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-memory-address-space.OsMemoryAddressSpaceTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
