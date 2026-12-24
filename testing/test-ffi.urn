@@ -1,6 +1,7 @@
 package uranite.testing.test-ffi
 
 from uranite.ffi import {
+    CString,
     DynamicLibrary,
     FFIError,
     ForeignSymbol,
@@ -8,7 +9,11 @@ from uranite.ffi import {
     SymbolNotFoundError
 }
 from uranite.io.syscall import stringLen
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import ptrToString
 from uranite.testing import Test, TestCase, assertEqI64, assertEqStr, assertFalse, assertTrue
+
+extern function snprintf( *U8 buffer, I64 size, String format, ... ) -> I32
 
 private const String LIBCURL_PATH = "libcurl.so.4"
 private const String MISSING_LIBRARY_PATH = "/tmp/opencode/uranite-missing-ffi-library.so"
@@ -31,6 +36,34 @@ private const I64 CURLINFO_RESPONSE_CODE = 2097154
 private const I64 CURLAUTH_BASIC = 1
 private const I64 CURLAUTH_DIGEST = 2
 private const I64 CURLAUTH_BEARER = 64
+
+public function variadicDefaultPromotions() -> Void:
+
+    """
+    Verify C default argument promotions at a variadic call boundary.
+
+    Signed narrow integers must sign-extend, unsigned narrow integers must
+    zero-extend, and F32 must promote to F64 before reaching printf-style
+    format specifiers.
+
+    Raises:
+        AssertionError: When the formatted output differs from the expected text.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    *U8 buffer = alloc( 128 ) as *U8
+    I8 signedByte = -5 as I8
+    U8 unsignedByte = 250 as U8
+    I16 signedShort = -1234 as I16
+    U16 unsignedShort = 60000 as U16
+    F32 ratio = 1.5 as F32
+    snprintf( buffer, 128, "%d %u %d %u %.1f", signedByte, unsignedByte, signedShort, unsignedShort, ratio )
+    String rendered = ptrToString( buffer as I64 )
+    assertEqStr( "-5 250 -1234 60000 1.5", rendered, "variadic promotions preserve signedness and float width" )
+    dealloc( buffer as I64 )
 
 public function testFFIErrors() -> Void:
 
@@ -162,6 +195,38 @@ public function testForeignSymbol() -> Void:
     assertEqStr( "curl_easy_init", symbol.name(), "ForeignSymbol.name returns the symbol name" )
     assertEqStr( "curl_easy_init", symbol.symbolName, "symbolName field matches the name accessor" )
     assertEqStr( LIBCURL_PATH, symbol.libraryPath, "libraryPath field is preserved" )
+
+public function testCStringMarshalling() -> Void:
+
+    """
+    Verify CString borrowed, owned, and pointer conversion paths.
+
+    Raises:
+        AssertionError: When a marshalled value differs from its source.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    String original = "hello utf8"
+    CString borrowed = CString.fromString( original )
+    assertEqStr( original, borrowed.toString(), "borrowed CString round-trips" )
+    assertFalse( borrowed.isNull(), "borrowed CString is not null" )
+    assertEqI64( 10, borrowed.length(), "borrowed CString reports byte length" )
+
+    CString owned = CString.ownedFromString( original )
+    assertEqStr( original, owned.toString(), "owned CString round-trips" )
+    owned.close()
+    assertTrue( owned.isNull(), "closing an owned CString clears its pointer" )
+
+    ?String missing = CString.fromPointer( 0 as *U8 )
+    assertTrue( missing is None, "null C pointer maps to None" )
+
+    ?String restored = CString.fromPointer( borrowed.pointer() )
+    assertTrue( restored is not None, "non-null C pointer maps to a String" )
+    if restored is not None:
+        assertEqStr( original, restored, "restored CString matches the source" )
 
 public function testLibcurlFFICalls() -> Void:
 
@@ -1693,7 +1758,9 @@ public function main() -> I32:
     suite.run( "library load error", testLibraryLoadError )
     suite.run( "symbol not found error", testSymbolNotFoundError )
     suite.run( "foreign symbol", testForeignSymbol )
+    suite.run( "cstring marshalling", testCStringMarshalling )
     suite.run( "libcurl FFI calls", testLibcurlFFICalls )
+    suite.run( "ffi variadic promotions", variadicDefaultPromotions )
 
     HttpbinFFITest httpbin = new HttpbinFFITest()
     suite.runCase( "httpbin /", httpbin, httpbin.testRoot )
@@ -1761,4 +1828,5 @@ public function main() -> I32:
     suite.runCase( "httpbin /xhr/status/500", httpbin, httpbin.testXhrStatus500 )
     suite.runCase( "httpbin /xml", httpbin, httpbin.testXml )
     suite.runCase( "httpbin /zstd", httpbin, httpbin.testZstd )
+    
     return suite.exitCode()
