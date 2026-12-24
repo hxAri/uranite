@@ -1,0 +1,286 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-time-duration.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/time/duration.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-time-duration
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqBool,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.time.duration import {
+    Duration,
+    NANOS_PER_MICROSECOND,
+    NANOS_PER_MILLISECOND,
+    NANOS_PER_SECOND,
+    SECONDS_PER_DAY,
+    SECONDS_PER_HOUR,
+    SECONDS_PER_MINUTE,
+    fromDays,
+    fromHours,
+    fromMicroseconds,
+    fromMilliseconds,
+    fromMinutes,
+    fromNanoseconds,
+    fromSeconds
+}
+
+public class DurationTest extends TestCase:
+
+    """
+    Fixture tests for Duration normalization, conversion, and arithmetic.
+    """
+
+    public I64 scale
+    """ Multiplier seeded by setUp and cleared by tearDown. """
+
+    public I64 setUpCount
+    """ Number of setUp invocations observed by this fixture. """
+
+    public I64 tearDownCount
+    """ Number of tearDown invocations observed by this fixture. """
+
+    public function DurationTest( self ) -> Void:
+
+        """
+        Create the duration test fixture with zeroed state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.scale = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Seed the fixture multiplier before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+        self.scale = 1
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Reset the fixture multiplier after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+        self.scale = 0
+
+    public function testUnitConstants( self ) -> Void:
+
+        """
+        Verify the duration unit conversion constants.
+
+        Raises:
+            AssertionError: When a unit constant has an unexpected value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 1000, NANOS_PER_MICROSECOND, "one microsecond is 1000 nanoseconds" )
+        assertEqI64( 1000000, NANOS_PER_MILLISECOND, "one millisecond is 1000000 nanoseconds" )
+        assertEqI64( 1000000000, NANOS_PER_SECOND, "one second is 1000000000 nanoseconds" )
+        assertEqI64( 60, SECONDS_PER_MINUTE, "one minute is 60 seconds" )
+        assertEqI64( 3600, SECONDS_PER_HOUR, "one hour is 3600 seconds" )
+        assertEqI64( 86400, SECONDS_PER_DAY, "one day is 86400 seconds" )
+
+    public function testFactoryFunctions( self ) -> Void:
+
+        """
+        Verify every Duration factory produces the expected seconds and nanos.
+
+        Raises:
+            AssertionError: When a factory produces the wrong components.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Duration nano = fromNanoseconds( 1500000000 )
+        assertEqI64( 1, nano.seconds, "fromNanoseconds carries whole seconds" )
+        assertEqI64( 500000000, nano.nanoseconds, "fromNanoseconds keeps the remainder" )
+
+        Duration micro = fromMicroseconds( 3500000 )
+        assertEqI64( 3, micro.seconds, "fromMicroseconds converts whole seconds" )
+        assertEqI64( 500000000, micro.nanoseconds, "fromMicroseconds converts the remainder" )
+
+        Duration milli = fromMilliseconds( 2500 * self.scale )
+        assertEqI64( 2, milli.seconds, "fromMilliseconds converts whole seconds" )
+        assertEqI64( 500000000, milli.nanoseconds, "fromMilliseconds converts the remainder" )
+
+        assertEqI64( 45, fromSeconds( 45 ).totalSeconds(), "fromSeconds stores whole seconds" )
+        assertEqI64( 120, fromMinutes( 2 ).totalSeconds(), "fromMinutes converts minutes to seconds" )
+        assertEqI64( 7200, fromHours( 2 ).totalSeconds(), "fromHours converts hours to seconds" )
+        assertEqI64( 172800, fromDays( 2 ).totalSeconds(), "fromDays converts days to seconds" )
+
+    public function testNormalization( self ) -> Void:
+
+        """
+        Verify that Duration normalizes nanoseconds into [0, 999999999].
+
+        Raises:
+            AssertionError: When nanoseconds fall outside the normalized range.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Duration over = new Duration( 2, 1500000000 )
+        assertEqI64( 3, over.seconds, "overflowing positive nanoseconds increment seconds" )
+        assertEqI64( 500000000, over.nanoseconds, "overflowing positive nanoseconds leave the remainder" )
+
+        Duration under = new Duration( 2, -1 )
+        assertEqI64( 1, under.seconds, "negative nanoseconds borrow one second" )
+        assertEqI64( 999999999, under.nanoseconds, "negative nanoseconds wrap into a positive remainder" )
+
+        Duration doubleBorrow = new Duration( -1, -1500000000 )
+        assertEqI64( -3, doubleBorrow.seconds, "negative overflow borrows two seconds" )
+        assertEqI64( 500000000, doubleBorrow.nanoseconds, "negative overflow leaves a positive remainder" )
+
+        Duration zero = new Duration( 0, 0 )
+        assertEqI64( 0, zero.seconds, "zero duration has zero seconds" )
+        assertEqI64( 0, zero.nanoseconds, "zero duration has zero nanoseconds" )
+
+    public function testTotalConversions( self ) -> Void:
+
+        """
+        Verify totalSeconds, totalMilliseconds, totalMicroseconds, and totalNanoseconds.
+
+        Raises:
+            AssertionError: When any unit conversion is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Duration combined = new Duration( 2, 345678901 )
+        assertEqI64( 2, combined.totalSeconds(), "totalSeconds returns whole seconds" )
+        assertEqI64( 2345, combined.totalMilliseconds(), "totalMilliseconds truncates sub-millisecond nanos" )
+        assertEqI64( 2345678, combined.totalMicroseconds(), "totalMicroseconds truncates sub-microsecond nanos" )
+        assertEqI64( 2345678901, combined.totalNanoseconds(), "totalNanoseconds combines both components" )
+
+    public function testArithmetic( self ) -> Void:
+
+        """
+        Verify add, subtract, and negate including carry and borrow cases.
+
+        Raises:
+            AssertionError: When arithmetic produces unexpected components.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Duration sum = new Duration( 0, 750000000 ).add( new Duration( 1, 500000000 ) )
+        assertEqI64( 2, sum.seconds, "add carries across the nanosecond boundary" )
+        assertEqI64( 250000000, sum.nanoseconds, "add keeps the wrapped nanosecond remainder" )
+
+        Duration difference = new Duration( 2, 250000000 ).subtract( new Duration( 0, 500000000 ) )
+        assertEqI64( 1, difference.seconds, "subtract borrows across the nanosecond boundary" )
+        assertEqI64( 750000000, difference.nanoseconds, "subtract keeps the wrapped nanosecond remainder" )
+
+        Duration negated = sum.negate()
+        assertEqI64( -3, negated.seconds, "negate produces a normalized negative seconds component" )
+        assertEqI64( 750000000, negated.nanoseconds, "negate normalizes the nanosecond remainder into [0, 1e9)" )
+
+        Duration roundTrip = sum.add( sum.negate() )
+        assertTrue( roundTrip.isZero(), "adding a duration and its negation yields zero" )
+
+    public function testPredicates( self ) -> Void:
+
+        """
+        Verify isZero and isNegative for zero, positive, and negative durations.
+
+        Raises:
+            AssertionError: When a predicate misclassifies a duration.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertTrue( fromSeconds( 0 ).isZero(), "zero duration reports isZero" )
+        assertFalse( fromSeconds( 0 ).isNegative(), "zero duration is not negative" )
+        assertFalse( fromSeconds( 5 ).isNegative(), "positive duration is not negative" )
+        assertFalse( fromNanoseconds( 500000000 ).isZero(), "sub-second duration is not zero" )
+
+        Duration negativeWhole = fromSeconds( -3 )
+        assertTrue( negativeWhole.isNegative(), "negative whole-second duration reports isNegative" )
+        assertFalse( negativeWhole.isZero(), "negative duration is not zero" )
+
+        Duration negativeFraction = fromNanoseconds( -500000000 )
+        assertEqI64( -1, negativeFraction.seconds, "negative sub-second duration borrows one second" )
+        assertTrue( negativeFraction.isNegative(), "negative sub-second duration reports isNegative" )
+        assertEqBool( False, negativeFraction.isZero(), "negative sub-second duration is not zero" )
+
+public function main() -> I32:
+
+    """
+    Execute the duration test suite.
+
+    Returns:
+        I32:
+            Zero when all test cases pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    DurationTest test = new DurationTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "unit constants", test, test.testUnitConstants )
+    suite.runCase( "factory functions", test, test.testFactoryFunctions )
+    suite.runCase( "normalization", test, test.testNormalization )
+    suite.runCase( "total conversions", test, test.testTotalConversions )
+    suite.runCase( "arithmetic", test, test.testArithmetic )
+    suite.runCase( "predicates", test, test.testPredicates )
+
+    assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+    assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+    assertEqI64( 0, test.scale, "tearDown resets the fixture multiplier" )
+    assertEqStr( "uranite.testing.test-time-duration.DurationTest", test.name, "test case name is preserved" )
+
+    return suite.exitCode()
