@@ -1,0 +1,454 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-time-datetime.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/time/datetime.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-time-datetime
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqBool,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertGte,
+    assertLte,
+    assertTrue
+}
+from uranite.time.datetime import {
+    DateTime,
+    EPOCH_YEAR,
+    currentTimeMillis,
+    currentTimeNanos,
+    date,
+    daysInMonth,
+    daysInYear,
+    fromTimestamp,
+    isLeapYear,
+    now,
+    nowMonotonic,
+    padFour,
+    padTwo,
+    utc
+}
+from uranite.time.duration import fromHours, fromMilliseconds, fromNanoseconds
+from uranite.time.errors import InvalidDateError
+from uranite.time.timezone import Timezone, fromHoursOffset, utcTimezone
+
+public class DatetimeTest extends TestCase:
+
+    """
+    Fixture tests for calendar helpers, DateTime arithmetic, formatting, and conversion.
+    """
+
+    public I64 referenceYear
+    """ Leap year seeded by setUp and cleared by tearDown. """
+
+    public I64 setUpCount
+    """ Number of setUp invocations observed by this fixture. """
+
+    public I64 tearDownCount
+    """ Number of tearDown invocations observed by this fixture. """
+
+    public function DatetimeTest( self ) -> Void:
+
+        """
+        Create the datetime test fixture with zeroed state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.referenceYear = 0
+        self.setUpCount = 0
+        self.tearDownCount = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Seed the fixture leap year before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+        self.referenceYear = 2024
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Reset the fixture leap year after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+        self.referenceYear = 0
+
+    public function testCalendarHelpers( self ) -> Void:
+
+        """
+        Verify leap years, month/year lengths, and numeric padding helpers.
+
+        Raises:
+            AssertionError: When a calendar helper returns an unexpected value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 1970, EPOCH_YEAR, "EPOCH_YEAR is 1970" )
+        assertTrue( isLeapYear( 2000 ), "century years divisible by 400 are leap years" )
+        assertFalse( isLeapYear( 1900 ), "century years not divisible by 400 are not leap years" )
+        assertTrue( isLeapYear( self.referenceYear ), "2024 is a leap year" )
+        assertFalse( isLeapYear( 2023 ), "2023 is not a leap year" )
+
+        assertEqI64( 366, daysInYear( 2000 ), "leap century year has 366 days" )
+        assertEqI64( 365, daysInYear( 1900 ), "non-leap century year has 365 days" )
+        assertEqI64( 366, daysInYear( 2024 ), "2024 has 366 days" )
+        assertEqI64( 365, daysInYear( 2023 ), "2023 has 365 days" )
+
+        assertEqI64( 31, daysInMonth( 2023, 1 ), "January has 31 days" )
+        assertEqI64( 28, daysInMonth( 2023, 2 ), "February has 28 days in a common year" )
+        assertEqI64( 29, daysInMonth( 2024, 2 ), "February has 29 days in a leap year" )
+        assertEqI64( 31, daysInMonth( 2024, 3 ), "March has 31 days" )
+        assertEqI64( 30, daysInMonth( 2024, 4 ), "April has 30 days" )
+        assertEqI64( 31, daysInMonth( 2024, 5 ), "May has 31 days" )
+        assertEqI64( 30, daysInMonth( 2024, 6 ), "June has 30 days" )
+        assertEqI64( 31, daysInMonth( 2024, 7 ), "July has 31 days" )
+        assertEqI64( 31, daysInMonth( 2024, 8 ), "August has 31 days" )
+        assertEqI64( 30, daysInMonth( 2024, 9 ), "September has 30 days" )
+        assertEqI64( 31, daysInMonth( 2024, 10 ), "October has 31 days" )
+        assertEqI64( 30, daysInMonth( 2024, 11 ), "November has 30 days" )
+        assertEqI64( 31, daysInMonth( 2024, 12 ), "December has 31 days" )
+        assertEqI64( 0, daysInMonth( 2024, 0 ), "month zero is invalid" )
+        assertEqI64( 0, daysInMonth( 2024, 13 ), "month thirteen is invalid" )
+
+        assertEqStr( "00", padTwo( 0 ), "padTwo pads zero" )
+        assertEqStr( "07", padTwo( 7 ), "padTwo pads single digits" )
+        assertEqStr( "10", padTwo( 10 ), "padTwo leaves two digits unchanged" )
+        assertEqStr( "123", padTwo( 123 ), "padTwo leaves wider values unchanged" )
+        assertEqStr( "0000", padFour( 0 ), "padFour pads zero" )
+        assertEqStr( "0042", padFour( 42 ), "padFour pads two digits" )
+        assertEqStr( "0999", padFour( 999 ), "padFour pads three digits" )
+        assertEqStr( "2024", padFour( 2024 ), "padFour leaves four digits unchanged" )
+
+    public function testUtcAndDateConstructors( self ) -> Void:
+
+        """
+        Verify utc and date construction and InvalidDateError validation codes.
+
+        Raises:
+            AssertionError: When fields or validation errors are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        DateTime moment = utc( self.referenceYear, 2, 29, 13, 45, 59 )
+        assertEqI64( 2024, moment.year, "utc preserves year" )
+        assertEqI64( 2, moment.month, "utc preserves month" )
+        assertEqI64( 29, moment.day, "utc preserves day" )
+        assertEqI64( 13, moment.hour, "utc preserves hour" )
+        assertEqI64( 45, moment.minute, "utc preserves minute" )
+        assertEqI64( 59, moment.second, "utc preserves second" )
+        assertEqI64( 0, moment.nanosecond, "utc defaults nanosecond to zero" )
+        assertEqI64( 0, moment.timezone.offset, "utc uses a zero-offset timezone" )
+
+        DateTime midnight = date( 2023, 3, 1 )
+        assertEqStr( "2023-03-01 00:00:00", midnight.format( "YYYY-MM-DD HH:mm:ss" ), "date creates a UTC midnight" )
+
+        Boolean caught = False
+        try:
+            utc( 2024, 0, 1, 0, 0, 0 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 1, error.getCode(), "month zero reports code 1" )
+            assertEqStr( "Invalid month", error.getMessage(), "month zero message" )
+        assertTrue( caught, "month zero raises InvalidDateError" )
+
+        caught = False
+        try:
+            utc( 2024, 13, 1, 0, 0, 0 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 1, error.getCode(), "month thirteen reports code 1" )
+        assertTrue( caught, "month thirteen raises InvalidDateError" )
+
+        caught = False
+        try:
+            utc( 2023, 2, 29, 0, 0, 0 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 2, error.getCode(), "invalid February day reports code 2" )
+            assertEqStr( "Invalid day", error.getMessage(), "invalid day message" )
+        assertTrue( caught, "February 29 in a common year raises InvalidDateError" )
+
+        caught = False
+        try:
+            utc( 2024, 4, 31, 0, 0, 0 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 2, error.getCode(), "April 31 reports code 2" )
+        assertTrue( caught, "April 31 raises InvalidDateError" )
+
+        caught = False
+        try:
+            utc( 2024, 1, 1, 24, 0, 0 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 3, error.getCode(), "hour 24 reports code 3" )
+            assertEqStr( "Invalid time component", error.getMessage(), "invalid time component message" )
+        assertTrue( caught, "hour 24 raises InvalidDateError" )
+
+        caught = False
+        try:
+            utc( 2024, 1, 1, 0, 60, 0 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 3, error.getCode(), "minute 60 reports code 3" )
+        assertTrue( caught, "minute 60 raises InvalidDateError" )
+
+        caught = False
+        try:
+            utc( 2024, 1, 1, 0, 0, 60 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 3, error.getCode(), "second 60 reports code 3" )
+        assertTrue( caught, "second 60 raises InvalidDateError" )
+
+        caught = False
+        try:
+            date( 2023, 2, 29 )
+        except InvalidDateError as error:
+            caught = True
+            assertEqI64( 2, error.getCode(), "date forwards the InvalidDateError code" )
+        assertTrue( caught, "date validates its calendar day" )
+
+    public function testFromTimestampAndClockReads( self ) -> Void:
+
+        """
+        Verify timestamp conversion across timezones and current-time accessors.
+
+        Raises:
+            AssertionError: When timestamp conversion or wall-clock reads are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        DateTime epoch = fromTimestamp( 0, 0, utcTimezone() )
+        assertEqStr( "1970-01-01 00:00:00", epoch.format( "YYYY-MM-DD HH:mm:ss" ), "zero UTC timestamp is the Unix epoch" )
+        assertEqI64( 0, epoch.toTimestamp(), "epoch converts back to timestamp zero" )
+
+        DateTime beforeEpoch = fromTimestamp( -1, 0, utcTimezone() )
+        assertEqStr( "1969-12-31 23:59:59", beforeEpoch.format( "YYYY-MM-DD HH:mm:ss" ), "negative timestamp wraps into 1969" )
+
+        DateTime withNanos = fromTimestamp( 1704067200, 123456789, utcTimezone() )
+        assertEqStr( "2024-01-01 00:00:00", withNanos.format( "YYYY-MM-DD HH:mm:ss" ), "positive timestamp maps to 2024-01-01" )
+        assertEqI64( 123456789, withNanos.nanosecond, "fromTimestamp preserves sub-second nanoseconds" )
+        assertEqI64( 1704067200, withNanos.toTimestamp(), "positive timestamp round-trips" )
+
+        Timezone tokyo = fromHoursOffset( "JST", 9 )
+        DateTime tokyoEpoch = fromTimestamp( 0, 0, tokyo )
+        assertEqStr( "1970-01-01 09:00:00", tokyoEpoch.format( "YYYY-MM-DD HH:mm:ss" ), "JST local time at epoch is 09:00" )
+        assertEqI64( 0, tokyoEpoch.toTimestamp(), "JST local time converts back to timestamp zero" )
+
+        Timezone newYork = fromHoursOffset( "EST", -5 )
+        DateTime nyEpoch = fromTimestamp( 0, 0, newYork )
+        assertEqStr( "1969-12-31 19:00:00", nyEpoch.format( "YYYY-MM-DD HH:mm:ss" ), "EST local time at epoch is the previous evening" )
+        assertEqI64( 0, nyEpoch.toTimestamp(), "EST local time converts back to timestamp zero" )
+
+        I64 wallSeconds = now().toTimestamp()
+        I64 wallMillis = currentTimeMillis()
+        I64 wallNanos = currentTimeNanos()
+        assertGte<I64>( wallSeconds, 1700000000, "now() returns a plausible post-2023 timestamp" )
+        assertGte<I64>( wallMillis, wallSeconds * 1000, "currentTimeMillis is not behind now()" )
+        assertLte<I64>( wallMillis, ( wallSeconds + 2 ) * 1000, "currentTimeMillis agrees with now()" )
+        assertGte<I64>( wallNanos, wallMillis * 1000000, "currentTimeNanos is not behind currentTimeMillis" )
+        assertTrue( nowMonotonic() > 0, "nowMonotonic reports positive nanoseconds" )
+
+    public function testCalendarDerivedFields( self ) -> Void:
+
+        """
+        Verify dayOfWeek, dayOfYear, and toTimestamp for known dates.
+
+        Raises:
+            AssertionError: When derived calendar fields are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        DateTime epoch = date( 1970, 1, 1 )
+        assertEqI64( 0, epoch.toTimestamp(), "1970-01-01 is Unix timestamp zero" )
+        assertEqI64( 4, epoch.dayOfWeek(), "1970-01-01 was a Thursday" )
+        assertEqI64( 1, epoch.dayOfYear(), "1970-01-01 is day one of the year" )
+
+        DateTime y2k = date( 2000, 1, 1 )
+        assertEqI64( 946684800, y2k.toTimestamp(), "2000-01-01 has timestamp 946684800" )
+        assertEqI64( 6, y2k.dayOfWeek(), "2000-01-01 was a Saturday" )
+        assertEqI64( 1, y2k.dayOfYear(), "2000-01-01 is day one of the year" )
+
+        DateTime leapDay = date( 2024, 2, 29 )
+        assertEqI64( 1709164800, leapDay.toTimestamp(), "2024-02-29 has timestamp 1709164800" )
+        assertEqI64( 4, leapDay.dayOfWeek(), "2024-02-29 was a Thursday" )
+        assertEqI64( 60, leapDay.dayOfYear(), "2024-02-29 is day 60 of a leap year" )
+
+        DateTime marchFirstCommon = date( 2023, 3, 1 )
+        assertEqI64( 60, marchFirstCommon.dayOfYear(), "2023-03-01 is day 60 of a common year" )
+        assertEqI64( 3, marchFirstCommon.dayOfWeek(), "2023-03-01 was a Wednesday" )
+
+        DateTime endOfLeapYear = date( 2024, 12, 31 )
+        assertEqI64( 366, endOfLeapYear.dayOfYear(), "2024-12-31 is day 366 of a leap year" )
+
+    public function testFormatPatterns( self ) -> Void:
+
+        """
+        Verify format token substitution and literal passthrough.
+
+        Raises:
+            AssertionError: When a formatted pattern differs from expected text.
+
+        Complexity:
+            Time: O(n) over the pattern length.
+            Space: O(n) over the output length.
+        """
+
+        DateTime moment = utc( 2024, 2, 29, 7, 5, 3 )
+        assertEqStr( "2024-02-29 07:05:03", moment.format( "YYYY-MM-DD HH:mm:ss" ), "all six format tokens expand with padding" )
+        assertEqStr( "2024/02/29", moment.format( "YYYY/MM/DD" ), "date format tokens expand" )
+        assertEqStr( "07:05:03", moment.format( "HH:mm:ss" ), "time format tokens expand" )
+        assertEqStr( "date=2024/02/29 time=07:05:03 end", moment.format( "date=YYYY/MM/DD time=HH:mm:ss end" ), "literal text around tokens is preserved" )
+        assertEqStr( "no tokens here", moment.format( "no tokens here" ), "patterns without tokens are copied verbatim" )
+        assertEqStr( "0001-01-01", date( 1, 1, 1 ).format( "YYYY-MM-DD" ), "small years are padded to four digits" )
+
+    public function testArithmeticAndComparison( self ) -> Void:
+
+        """
+        Verify addDuration, subtractDuration, diffSeconds, and ordering predicates.
+
+        Raises:
+            AssertionError: When arithmetic or comparison behaves unexpectedly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        DateTime base = utc( 2024, 2, 28, 23, 30, 0 )
+        DateTime plusDay = base.addDuration( fromHours( 25 ) )
+        assertEqStr( "2024-03-01 00:30:00", plusDay.format( "YYYY-MM-DD HH:mm:ss" ), "addDuration crosses month and day boundaries" )
+        assertEqI64( 90000, plusDay.diffSeconds( base ), "diffSeconds measures the second difference" )
+        assertEqI64( -90000, base.diffSeconds( plusDay ), "diffSeconds is signed" )
+
+        DateTime back = plusDay.subtractDuration( fromHours( 25 ) )
+        assertTrue( back.isEqual( base ), "subtractDuration reverses addDuration" )
+
+        DateTime withNanos = new DateTime( 2024, 1, 1, 0, 0, 0, 400000000, utcTimezone() )
+        DateTime fromNanos = base.addDuration( fromNanoseconds( 500000000 ) )
+        assertEqI64( 500000000, fromNanos.nanosecond, "addDuration keeps sub-second nanoseconds" )
+        assertTrue( withNanos.isBefore( fromNanos ), "isBefore compares timestamps first" )
+        assertTrue( fromNanos.isAfter( withNanos ), "isAfter compares timestamps first" )
+        assertFalse( withNanos.isAfter( fromNanos ), "isAfter is false for an earlier instant" )
+        assertFalse( fromNanos.isBefore( withNanos ), "isBefore is false for a later instant" )
+
+        DateTime sameSecondLow = new DateTime( 2024, 1, 1, 0, 0, 0, 100000000, utcTimezone() )
+        DateTime sameSecondHigh = new DateTime( 2024, 1, 1, 0, 0, 0, 900000000, utcTimezone() )
+        assertTrue( sameSecondLow.isBefore( sameSecondHigh ), "isBefore breaks timestamp ties with nanoseconds" )
+        assertTrue( sameSecondHigh.isAfter( sameSecondLow ), "isAfter breaks timestamp ties with nanoseconds" )
+        assertFalse( sameSecondLow.isEqual( sameSecondHigh ), "isEqual requires matching nanoseconds" )
+        assertTrue( sameSecondLow.isEqual( sameSecondLow ), "isEqual holds for identical instants" )
+
+        DateTime minusMillis = base.subtractDuration( fromMilliseconds( 1500 ) )
+        assertEqStr( "2024-02-28 23:29:58", minusMillis.format( "YYYY-MM-DD HH:mm:ss" ), "subtractDuration handles millisecond borrows" )
+        assertEqI64( 500000000, minusMillis.nanosecond, "subtractDuration normalizes the borrowed nanoseconds" )
+
+    public function testSetTimezone( self ) -> Void:
+
+        """
+        Verify setTimezone preserves the instant while recomputing local fields.
+
+        Raises:
+            AssertionError: When timezone conversion changes the instant.
+
+        Complexity:
+            Time: O(1) average / O(y) in year loop.
+            Space: O(1)
+        """
+
+        DateTime instant = fromTimestamp( 1704067200, 250000000, utcTimezone() )
+        assertEqStr( "2024-01-01 00:00:00", instant.format( "YYYY-MM-DD HH:mm:ss" ), "UTC local reading at 2024 epoch" )
+        assertEqI64( 1704067200, instant.toTimestamp(), "original UTC timestamp" )
+
+        instant.setTimezone( fromHoursOffset( "JST", 9 ) )
+        assertEqStr( "2024-01-01 09:00:00", instant.format( "YYYY-MM-DD HH:mm:ss" ), "JST local reading shifts forward nine hours" )
+        assertEqI64( 9 * 3600, instant.timezone.offset, "setTimezone stores the new timezone" )
+        assertEqI64( 250000000, instant.nanosecond, "setTimezone preserves nanoseconds" )
+        assertEqI64( 1704067200, instant.toTimestamp(), "setTimezone preserves the absolute instant" )
+
+        instant.setTimezone( fromHoursOffset( "EST", -5 ) )
+        assertEqStr( "2023-12-31 19:00:00", instant.format( "YYYY-MM-DD HH:mm:ss" ), "EST local reading shifts back five hours" )
+        assertEqI64( -5 * 3600, instant.timezone.offset, "setTimezone stores the negative offset" )
+        assertEqI64( 1704067200, instant.toTimestamp(), "second conversion preserves the absolute instant" )
+
+        instant.setTimezone( utcTimezone() )
+        assertEqStr( "2024-01-01 00:00:00", instant.format( "YYYY-MM-DD HH:mm:ss" ), "returning to UTC restores the original local reading" )
+        assertEqI64( 1704067200, instant.toTimestamp(), "final timestamp matches the starting instant" )
+
+public function main() -> I32:
+
+    """
+    Execute the datetime test suite.
+
+    Returns:
+        I32:
+            Zero when all test cases pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    DatetimeTest test = new DatetimeTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "calendar helpers", test, test.testCalendarHelpers )
+    suite.runCase( "utc and date constructors", test, test.testUtcAndDateConstructors )
+    suite.runCase( "timestamps and current time", test, test.testFromTimestampAndClockReads )
+    suite.runCase( "calendar derived fields", test, test.testCalendarDerivedFields )
+    suite.runCase( "format patterns", test, test.testFormatPatterns )
+    suite.runCase( "arithmetic and comparison", test, test.testArithmeticAndComparison )
+    suite.runCase( "setTimezone", test, test.testSetTimezone )
+
+    assertEqI64( 7, test.setUpCount, "setUp runs once per test case" )
+    assertEqI64( 7, test.tearDownCount, "tearDown runs once per test case" )
+    assertEqI64( 0, test.referenceYear, "tearDown resets the fixture year" )
+    assertEqStr( "uranite.testing.test-time-datetime.DatetimeTest", test.name, "test case name is preserved" )
+
+    return suite.exitCode()
