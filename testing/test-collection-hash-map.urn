@@ -502,6 +502,23 @@ public function testHashMapDestroy() -> Void:
     assertEqI64( 3, values.length, "map has entries before destroy" )
     values.destroy()
 
+public function testHashMapLiterals() -> Void:
+
+    """
+    Verify hash map literals construct maps with expected entries.
+
+    Raises:
+        AssertionError: When literal construction or lookup is wrong.
+    """
+
+    HashMap<String, I64> values = { "one": 1, "two": 2, "three": 3 }
+    assertEqI64( 3, values.size, "map literal preserves entry count" )
+    assertEqI64( 1, values.get( "one" ), "map literal first entry" )
+    assertEqI64( 2, values.get( "two" ), "map literal second entry" )
+    assertEqI64( 3, values.get( "three" ), "map literal third entry" )
+    assertTrue( values.containsKey( "two" ), "map literal contains key" )
+    assertFalse( values.containsKey( "missing" ), "map literal missing key" )
+
 private function isEvenValue( I64 value ) -> Boolean:
 
     """
@@ -564,4 +581,5 @@ public function main() -> I32:
     suite.run( "views iteration and copy", testHashMapViewsIterationAndCopy )
     suite.run( "transforms and queries", testHashMapTransformsAndQueries )
     suite.run( "destroy", testHashMapDestroy )
+    suite.run( "hash map literals", testHashMapLiterals )
     return suite.exitCode()
