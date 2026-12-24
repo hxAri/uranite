@@ -19,14 +19,35 @@
 
 package uranite.ffi
 
-from uranite.ffi.errors import FFIError, LibraryLoadError, SymbolNotFoundError
-from uranite.ffi.library import DynamicLibrary
+from uranite.ffi.cstring import CString
+from uranite.ffi.errors import CStringError, FFIError, LibraryLoadError, SymbolNotFoundError
+from uranite.ffi.library import {
+    DynamicLibrary,
+    RTLD_GLOBAL,
+    RTLD_LAZY,
+    RTLD_LOCAL,
+    RTLD_NOW,
+    ffiGetErrno,
+    ffiIsValidHandle,
+    ffiLastError,
+    ffiSetErrno
+}
 from uranite.ffi.symbol import ForeignSymbol
 
 export {
+    CString,
+    CStringError,
     DynamicLibrary,
     FFIError,
     ForeignSymbol,
     LibraryLoadError,
-    SymbolNotFoundError
+    RTLD_GLOBAL,
+    RTLD_LAZY,
+    RTLD_LOCAL,
+    RTLD_NOW,
+    SymbolNotFoundError,
+    ffiGetErrno,
+    ffiIsValidHandle,
+    ffiLastError,
+    ffiSetErrno
 }
