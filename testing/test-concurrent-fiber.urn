@@ -1,0 +1,293 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-concurrent-fiber.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/concurrent/fiber.
+#
+# Direct Fiber ownership is exercised through start/resume/getReturn. The
+# FiberScheduler constructor and empty scheduling operations are exercised,
+# but spawn/run are intentionally omitted: the scheduler stores only the raw
+# address of a locally created Fiber, and the current runtime segfaults when
+# those slots are later inspected.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-concurrent-fiber
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.concurrent.fiber import {
+    DEFAULT_FIBER_STACK,
+    FIBER_CREATED,
+    FIBER_RUNNING,
+    FIBER_STARTED,
+    FIBER_SUSPENDED,
+    FIBER_TERMINATED,
+    Fiber,
+    FiberError,
+    FiberScheduler,
+    MAX_FIBERS,
+    fiberSuspend
+}
+
+private function immediateEntry() -> I64:
+
+    """
+    Return a constant value without suspending.
+
+    Returns:
+        I64:
+            Constant value 17.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return 17
+
+private function suspendingEntry() -> I64:
+
+    """
+    Suspend twice and return a value derived from the second resume value.
+
+    Returns:
+        I64:
+            The second resume value plus seven.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 firstResumeValue = fiberSuspend( 10 )
+    I64 secondResumeValue = fiberSuspend( firstResumeValue + 5 )
+    return secondResumeValue + 7
+
+public class FiberTest extends TestCase:
+
+    """
+    Verifies fiber lifecycle, state queries, error guards, and constants.
+
+    Every Fiber created by a test is destroyed before that test returns. The
+    scheduler is only used on paths that do not retain local Fiber objects.
+    """
+
+    public function FiberTest( self ) -> Void:
+
+        """
+        Create the fiber test case without heap state.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Prepare fixture state before each fiber test method.
+
+        Fibers are created locally by each test, so no fixture allocation is
+        required here.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture state after each fiber test method.
+
+        All fiber resources are released by the test methods themselves.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return
+
+    public function testImmediateFiber( self ) -> Void:
+
+        """
+        Verify a fiber that terminates during its first start.
+
+        Raises:
+            AssertionError: When immediate termination behaves unexpectedly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Fiber fiber = new Fiber( immediateEntry )
+        assertFalse( fiber.isStarted(), "fiber starts in created state" )
+        assertFalse( fiber.isRunning(), "fiber is not running before start" )
+        assertEqI64( 0, fiber.start(), "immediate termination yields no suspend value" )
+        assertTrue( fiber.isStarted(), "fiber is started after start" )
+        assertTrue( fiber.isTerminated(), "fiber terminates during first start" )
+        assertFalse( fiber.isSuspended(), "terminated fiber is not suspended" )
+        assertEqI64( 17, fiber.getReturn(), "fiber stores entry return value" )
+        fiber.destroy()
+
+    public function testRawAddressFiber( self ) -> Void:
+
+        """
+        Verify the raw function-address Fiber constructor.
+
+        Raises:
+            AssertionError: When the raw-address constructor behaves incorrectly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Fiber fiber = new Fiber( addressof immediateEntry )
+        assertEqI64( 0, fiber.start(), "raw-address fiber starts cleanly" )
+        assertTrue( fiber.isTerminated(), "raw-address fiber terminates" )
+        assertEqI64( 17, fiber.getReturn(), "raw-address fiber returns value" )
+        fiber.destroy()
+
+    public function testSuspendingFiber( self ) -> Void:
+
+        """
+        Verify suspend values, resume values, and repeated resumption.
+
+        Raises:
+            AssertionError: When suspend/resume transfers incorrect values.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Fiber fiber = new Fiber( suspendingEntry )
+        assertEqI64( 10, fiber.start(), "first suspend value" )
+        assertTrue( fiber.isSuspended(), "fiber suspends on first yield" )
+        assertFalse( fiber.isTerminated(), "suspended fiber is not terminated" )
+        assertEqI64( 8, fiber.resume( 3 ), "second suspend derives from first resume value" )
+        assertTrue( fiber.isSuspended(), "fiber suspends on second yield" )
+        assertEqI64( 14, fiber.resume( 7 ), "resume returns final fiber result" )
+        assertTrue( fiber.isTerminated(), "fiber terminates after final resume" )
+        assertEqI64( 14, fiber.getReturn(), "getReturn matches final resume result" )
+        fiber.destroy()
+
+    public function testFiberErrors( self ) -> Void:
+
+        """
+        Verify FiberError guards for invalid lifecycle operations.
+
+        Raises:
+            AssertionError: When an invalid operation is accepted or reports the
+            wrong message.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Fiber fiber = new Fiber( immediateEntry )
+        Boolean caught = False
+        try:
+            fiber.resume( 3 )
+        except FiberError as error:
+            caught = True
+            assertEqStr( "fiber not suspended", error.getMessage(), "resume requires suspended state" )
+        assertTrue( caught, "resume on created fiber raises FiberError" )
+
+        caught = False
+        try:
+            fiber.getReturn()
+        except FiberError as error:
+            caught = True
+            assertEqStr( "fiber not terminated", error.getMessage(), "getReturn requires termination" )
+        assertTrue( caught, "getReturn on created fiber raises FiberError" )
+
+        assertEqI64( 0, fiber.start(), "start before error checks" )
+        caught = False
+        try:
+            fiber.start()
+        except FiberError as error:
+            caught = True
+            assertEqStr( "fiber already started", error.getMessage(), "start is single-use" )
+        assertTrue( caught, "second start raises FiberError" )
+        fiber.destroy()
+
+    public function testFiberConstantsAndScheduler( self ) -> Void:
+
+        """
+        Verify exported fiber constants and empty-scheduler operations.
+
+        Raises:
+            AssertionError: When constants or empty scheduler state are wrong.
+
+        Complexity:
+            Time: O(n) for the scheduler slot array
+            Space: O(1)
+        """
+
+        assertEqI64( 65536, DEFAULT_FIBER_STACK, "default stack size" )
+        assertEqI64( 0, FIBER_CREATED, "created state constant" )
+        assertEqI64( 1, FIBER_STARTED, "started state constant" )
+        assertEqI64( 2, FIBER_RUNNING, "running state constant" )
+        assertEqI64( 3, FIBER_SUSPENDED, "suspended state constant" )
+        assertEqI64( 4, FIBER_TERMINATED, "terminated state constant" )
+        assertEqI64( 256, MAX_FIBERS, "scheduler capacity constant" )
+
+        FiberScheduler scheduler = new FiberScheduler()
+        assertEqI64( 0, scheduler.fiberCount, "scheduler starts with no fibers" )
+        assertEqI64( 1, scheduler.nextFiberId, "scheduler ids start at one" )
+        assertEqI64( -1, scheduler.currentIdx, "scheduler has no current fiber" )
+        assertEqI64( 0, scheduler.mainRspBuf.get( 0 ), "scheduler RSP buffer starts at zero" )
+        assertFalse( scheduler.hasPending(), "empty scheduler has no pending fibers" )
+        scheduler.runOnce()
+        assertFalse( scheduler.hasPending(), "runOnce is a no-op when empty" )
+        scheduler.cleanup()
+        assertEqI64( 0, scheduler.fiberCount, "cleanup keeps empty count at zero" )
+        scheduler.destroy()
+
+public function main() -> I32:
+
+    """
+    Execute the fiber test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    FiberTest test = new FiberTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "immediate fiber", test, test.testImmediateFiber )
+    suite.runCase( "raw address fiber", test, test.testRawAddressFiber )
+    suite.runCase( "suspending fiber", test, test.testSuspendingFiber )
+    suite.runCase( "fiber errors", test, test.testFiberErrors )
+    suite.runCase( "fiber constants and scheduler", test, test.testFiberConstantsAndScheduler )
+    return suite.exitCode()
