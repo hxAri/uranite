@@ -1,0 +1,333 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-functions-runtime.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/functions/runtime.
+#
+# Thread creation, process killing, and condition-variable waiting are not
+# invoked because they require callbacks or can block indefinitely; the
+# deterministic handle and syscall-backed paths are exercised instead.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-functions-runtime
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertTrue
+}
+from uranite.functions.runtime import {
+    uraniteAtomicAdd,
+    uraniteAtomicCompareExchange,
+    uraniteAtomicLoad,
+    uraniteAtomicStore,
+    uraniteAtomicSub,
+    uraniteCondVarBroadcast,
+    uraniteCondVarCreate,
+    uraniteCondVarDestroy,
+    uraniteCondVarSignal,
+    uraniteCondVarTimedWait,
+    uraniteMutexCreate,
+    uraniteMutexDestroy,
+    uraniteMutexLock,
+    uraniteMutexTryLock,
+    uraniteMutexUnlock,
+    uranitePipeCloseRead,
+    uranitePipeCloseWrite,
+    uranitePipeCreate,
+    uranitePipeDestroy,
+    uranitePipeRead,
+    uranitePipeReadFd,
+    uranitePipeWrite,
+    uranitePipeWriteFd,
+    uraniteProcessExec,
+    uraniteProcessFree,
+    uraniteProcessIsRunning,
+    uraniteProcessPid,
+    uraniteProcessResultFree,
+    uraniteProcessRun,
+    uraniteProcessSpawn,
+    uraniteProcessWait,
+    uraniteRWLockCreate,
+    uraniteRWLockDestroy,
+    uraniteRWLockReadLock,
+    uraniteRWLockUnlock,
+    uraniteRWLockWriteLock,
+    uraniteSemaphoreAcquire,
+    uraniteSemaphoreCreate,
+    uraniteSemaphoreDestroy,
+    uraniteSemaphoreRelease,
+    uraniteSemaphoreTryAcquire,
+    uraniteSharedMemoryClose,
+    uraniteSharedMemoryCreate,
+    uraniteSharedMemoryOpen,
+    uraniteSharedMemoryPtr,
+    uraniteSharedMemorySize,
+    uraniteSharedMemoryUnlink,
+    uraniteThreadSleep
+}
+from uranite.memory.allocator import alloc, dealloc
+from uranite.os.arch.native.memory import ptrToString, readByteAt, writeByteAt, writeI64At
+
+public class FunctionsRuntimeTest extends TestCase:
+
+    """
+    Verifies extern runtime bindings declared by stdlibs/functions/runtime.
+
+    The tests exercise real runtime handles and syscall-backed primitives.
+    Pointers and handles are released in the same test that creates them, with
+    fixture fields used to reclaim allocations after an assertion failure.
+    """
+
+    public I64 atomicPointer
+    """ Heap pointer used for atomic runtime operations. """
+
+    public I64 pipeBufferPointer
+    """ Heap buffer pointer used for pipe read operations. """
+
+    public function FunctionsRuntimeTest( self ) -> Void:
+
+        """
+        Create the runtime test case with null fixture pointers.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.atomicPointer = 0
+        self.pipeBufferPointer = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Initialize fixture pointers before each runtime test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.atomicPointer = 0
+        self.pipeBufferPointer = 0
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Release leaked fixture pointers after a failed runtime test.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.atomicPointer != 0:
+            dealloc( self.atomicPointer )
+            self.atomicPointer = 0
+        if self.pipeBufferPointer != 0:
+            dealloc( self.pipeBufferPointer )
+            self.pipeBufferPointer = 0
+
+    public function testAtomics( self ) -> Void:
+
+        """
+        Verify atomic load, store, add, subtract, and compare-exchange.
+
+        Raises:
+            AssertionError: When an atomic operation returns an unexpected value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.atomicPointer = alloc( 8 )
+        writeI64At( self.atomicPointer, 0, 10 )
+
+        assertEqI64( 10, uraniteAtomicLoad( self.atomicPointer ), "atomic load reads stored value" )
+        uraniteAtomicStore( self.atomicPointer, 20 )
+        assertEqI64( 20, uraniteAtomicLoad( self.atomicPointer ), "atomic store updates value" )
+        assertEqI64( 20, uraniteAtomicAdd( self.atomicPointer, 5 ), "atomic add returns previous value" )
+        assertEqI64( 25, uraniteAtomicLoad( self.atomicPointer ), "atomic add updates value" )
+        assertEqI64( 25, uraniteAtomicSub( self.atomicPointer, 3 ), "atomic sub returns previous value" )
+        assertEqI64( 22, uraniteAtomicLoad( self.atomicPointer ), "atomic sub updates value" )
+
+        I64 expectedValue = 22
+        assertTrue(
+            uraniteAtomicCompareExchange( self.atomicPointer, addressof expectedValue, 30 ) != 0,
+            "compare-exchange succeeds for expected value"
+        )
+        assertEqI64( 30, uraniteAtomicLoad( self.atomicPointer ), "compare-exchange stores desired value" )
+
+        I64 staleExpectedValue = 22
+        assertTrue(
+            uraniteAtomicCompareExchange( self.atomicPointer, addressof staleExpectedValue, 99 ) == 0,
+            "compare-exchange fails for stale expected value"
+        )
+        assertEqI64( 30, staleExpectedValue, "failed compare-exchange reports actual value" )
+        assertEqI64( 30, uraniteAtomicLoad( self.atomicPointer ), "failed compare-exchange leaves value unchanged" )
+
+        dealloc( self.atomicPointer )
+        self.atomicPointer = 0
+
+    public function testMutexCondVarAndRwLock( self ) -> Void:
+
+        """
+        Verify mutex, condition-variable, and read-write lock handles.
+
+        Raises:
+            AssertionError: When a synchronization handle behaves unexpectedly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 mutex = uraniteMutexCreate()
+        assertTrue( mutex != 0, "mutex create returns handle" )
+        uraniteMutexLock( mutex )
+        assertTrue( uraniteMutexTryLock( mutex ) == 0, "tryLock fails while mutex is locked" )
+        uraniteMutexUnlock( mutex )
+        assertTrue( uraniteMutexTryLock( mutex ) != 0, "tryLock succeeds after unlock" )
+        uraniteMutexUnlock( mutex )
+
+        I64 conditionVariable = uraniteCondVarCreate()
+        assertTrue( conditionVariable != 0, "condition variable create returns handle" )
+        assertTrue( uraniteCondVarTimedWait( conditionVariable, mutex, 1 ) == 0, "timed wait expires without signal" )
+        uraniteCondVarSignal( conditionVariable )
+        uraniteCondVarBroadcast( conditionVariable )
+        uraniteCondVarDestroy( conditionVariable )
+        uraniteMutexDestroy( mutex )
+
+        I64 readWriteLock = uraniteRWLockCreate()
+        assertTrue( readWriteLock != 0, "rwlock create returns handle" )
+        uraniteRWLockReadLock( readWriteLock )
+        uraniteRWLockUnlock( readWriteLock )
+        uraniteRWLockWriteLock( readWriteLock )
+        uraniteRWLockUnlock( readWriteLock )
+        uraniteRWLockDestroy( readWriteLock )
+
+    public function testSemaphorePipeAndSleep( self ) -> Void:
+
+        """
+        Verify semaphore, pipe, and sleep runtime operations.
+
+        Raises:
+            AssertionError: When a runtime primitive behaves unexpectedly.
+
+        Complexity:
+            Time: O(n) for the pipe payload length
+            Space: O(1)
+        """
+
+        I64 semaphore = uraniteSemaphoreCreate( 1 )
+        assertTrue( semaphore != 0, "semaphore create returns handle" )
+        assertTrue( uraniteSemaphoreTryAcquire( semaphore ) != 0, "tryAcquire succeeds when permit exists" )
+        assertTrue( uraniteSemaphoreTryAcquire( semaphore ) == 0, "tryAcquire fails when empty" )
+        uraniteSemaphoreRelease( semaphore )
+        uraniteSemaphoreAcquire( semaphore )
+        uraniteSemaphoreRelease( semaphore )
+        uraniteSemaphoreDestroy( semaphore )
+
+        I64 pipeHandle = uranitePipeCreate()
+        assertTrue( pipeHandle != 0, "pipe create returns handle" )
+        assertTrue( uranitePipeReadFd( pipeHandle ) >= 0, "pipe read descriptor is valid" )
+        assertTrue( uranitePipeWriteFd( pipeHandle ) >= 0, "pipe write descriptor is valid" )
+
+        String payload = "ping"
+        I64 bytesWritten = uranitePipeWrite( pipeHandle, payload, 4 )
+        assertEqI64( 4, bytesWritten, "pipe write reports byte count" )
+
+        self.pipeBufferPointer = alloc( 8 )
+        I64 bytesRead = uranitePipeRead( pipeHandle, ptrToString( self.pipeBufferPointer ), 4 )
+        assertEqI64( 4, bytesRead, "pipe read reports byte count" )
+        assertEqI64( 112, readByteAt( self.pipeBufferPointer, 0 ), "pipe read preserves first payload byte" )
+        assertEqI64( 103, readByteAt( self.pipeBufferPointer, 3 ), "pipe read preserves last payload byte" )
+
+        uranitePipeCloseRead( pipeHandle )
+        uranitePipeCloseWrite( pipeHandle )
+        uranitePipeDestroy( pipeHandle )
+        dealloc( self.pipeBufferPointer )
+        self.pipeBufferPointer = 0
+
+        uraniteThreadSleep( 1 )
+
+    public function testProcessAndSharedMemory( self ) -> Void:
+
+        """
+        Verify process and shared-memory runtime operations.
+
+        Raises:
+            AssertionError: When a process or shared-memory primitive behaves
+            unexpectedly.
+
+        Complexity:
+            Time: O(duration of the spawned shell command)
+            Space: O(1)
+        """
+
+        assertEqI64( 0, uraniteProcessExec( "true" ), "process exec returns success status" )
+
+        I64 runHandle = uraniteProcessRun( "true" )
+        assertTrue( runHandle != 0, "process run returns result handle" )
+        uraniteProcessResultFree( runHandle )
+
+        I64 processHandle = uraniteProcessSpawn( "/bin/sh -c 'exit 0'" )
+        assertTrue( processHandle != 0, "process spawn returns handle" )
+        assertTrue( uraniteProcessPid( processHandle ) > 0, "spawned process has a pid" )
+        assertEqI64( 0, uraniteProcessWait( processHandle ), "spawned process exits successfully" )
+        assertTrue( uraniteProcessIsRunning( processHandle ) == 0, "waited process is not running" )
+        uraniteProcessFree( processHandle )
+
+        String sharedMemoryName = "/uranite_functions_runtime_test"
+        uraniteSharedMemoryUnlink( sharedMemoryName )
+
+        I64 sharedMemoryHandle = uraniteSharedMemoryCreate( sharedMemoryName, 64 )
+        assertTrue( sharedMemoryHandle != 0, "shared memory create returns handle" )
+        assertEqI64( 64, uraniteSharedMemorySize( sharedMemoryHandle ), "shared memory reports requested size" )
+        I64 sharedPointer = uraniteSharedMemoryPtr( sharedMemoryHandle )
+        assertTrue( sharedPointer != 0, "shared memory pointer is valid" )
+        writeByteAt( sharedPointer, 0, 77 )
+        assertEqI64( 77, readByteAt( sharedPointer, 0 ), "shared memory is writable" )
+        uraniteSharedMemoryClose( sharedMemoryHandle )
+
+        I64 reopenedHandle = uraniteSharedMemoryOpen( sharedMemoryName, 64 )
+        assertTrue( reopenedHandle != 0, "shared memory open returns handle" )
+        I64 reopenedPointer = uraniteSharedMemoryPtr( reopenedHandle )
+        assertEqI64( 77, readByteAt( reopenedPointer, 0 ), "reopened shared memory preserves content" )
+        uraniteSharedMemoryClose( reopenedHandle )
+        uraniteSharedMemoryUnlink( sharedMemoryName )
+
+public function main() -> I32:
+
+    """
+    Execute the runtime extern test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    FunctionsRuntimeTest test = new FunctionsRuntimeTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "atomics", test, test.testAtomics )
+    suite.runCase( "mutex condvar and rwlock", test, test.testMutexCondVarAndRwLock )
+    suite.runCase( "semaphore pipe and sleep", test, test.testSemaphorePipeAndSleep )
+    suite.runCase( "process and shared memory", test, test.testProcessAndSharedMemory )
+    return suite.exitCode()
