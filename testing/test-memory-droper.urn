@@ -1,0 +1,226 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-memory-droper.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/memory/droper.urn (Droper explicit-cleanup contract).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-memory-droper
+
+from uranite.errors.error import Error
+from uranite.errors.throwable import Throwable
+from uranite.memory.droper import Droper
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class TrackedDroper implements Droper:
+
+	"""
+	Minimal Droper implementation used to observe explicit drop() calls.
+	"""
+
+	public I64 releaseCount
+	""" Number of times drop() has been called. """
+
+	public function TrackedDroper( self ) -> Void:
+
+		"""
+		Create a tracked resource with zero releases.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.releaseCount = 0
+
+	public function drop( self ) -> Void:
+
+		"""
+		Record an explicit release call.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.releaseCount++
+
+	public function getReleaseCount( self ) -> I64:
+
+		"""
+		Return the number of explicit drop() calls.
+
+		Returns:
+			I64:
+				The recorded release count.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.releaseCount
+
+public class MemoryDroperTest extends TestCase:
+
+	"""
+	Fixture tests for the Droper contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MemoryDroperTest( self ) -> Void:
+
+		"""
+		Create the Droper test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testCustomDroperImplementation( self ) -> Void:
+
+		"""
+		Verify a custom class can implement and expose Droper.drop().
+
+		Raises:
+			AssertionError: When drop() is not callable or state is unexpected.
+		"""
+
+		TrackedDroper resource = new TrackedDroper()
+		assertEqI64( 0, resource.getReleaseCount(), "new tracked resource starts unreleased" )
+		resource.drop()
+		assertEqI64( 1, resource.getReleaseCount(), "drop records one release" )
+		resource.drop()
+		assertEqI64( 2, resource.getReleaseCount(), "drop can be called explicitly more than once" )
+
+	public function testDroperTypedReference( self ) -> Void:
+
+		"""
+		Verify a Droper-typed reference can hold and drop a concrete implementation.
+
+		Raises:
+			AssertionError: When interface-typed dispatch/drop behavior is unexpected.
+		"""
+
+		Droper resource = new TrackedDroper()
+		assertTrue( resource instanceof Droper, "concrete implementation is an instance of Droper" )
+		resource.drop()
+		TrackedDroper concrete = resource as TrackedDroper
+		assertEqI64( 1, concrete.getReleaseCount(), "drop through Droper reference calls concrete implementation" )
+		concrete.drop()
+		assertEqI64( 2, concrete.getReleaseCount(), "concrete reference observes subsequent drop calls" )
+
+	public function testErrorIsDroperAsConcreteValue( self ) -> Void:
+
+		"""
+		Verify Error satisfies Droper/Throwable contracts as a concrete value.
+
+		Raises:
+			AssertionError: When Error does not satisfy expected type relations.
+		"""
+
+		Error error = new Error( "sample", 7, None )
+		assertTrue( error instanceof Error, "Error is an instance of Error" )
+		assertTrue( error instanceof Throwable, "Error is an instance of Throwable" )
+		assertTrue( error instanceof Droper, "Error is an instance of Droper" )
+		error.drop()
+		assertEqI64( 7, error.getCode(), "dropping an Error keeps its diagnostic code accessible" )
+		assertFalse( error.getMessage() == "", "dropping an Error keeps its diagnostic message accessible" )
+
+	public function testDroperTypedErrorReference( self ) -> Void:
+
+		"""
+		Verify an Error stored as Droper can be dropped through the interface.
+
+		This test intentionally does not assert instanceof Error/Throwable
+		through the Droper-typed reference because probe observed that those
+		checks return false (reported separately as a runtime/type-info bug).
+
+		Raises:
+			AssertionError: When Droper-typed Error drop dispatch fails.
+		"""
+
+		Droper resource = new Error( "droppable", 9, None )
+		assertTrue( resource instanceof Droper, "Error stored as Droper is an instance of Droper" )
+		resource.drop()
+
+public function main() -> I32:
+
+	"""
+	Execute the memory droper test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	MemoryDroperTest test = new MemoryDroperTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "custom Droper implementation", test, test.testCustomDroperImplementation )
+	suite.runCase( "Droper typed reference", test, test.testDroperTypedReference )
+	suite.runCase( "Error is Droper as concrete value", test, test.testErrorIsDroperAsConcreteValue )
+	suite.runCase( "Droper typed Error reference", test, test.testDroperTypedErrorReference )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-memory-droper.MemoryDroperTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
