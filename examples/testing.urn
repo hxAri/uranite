@@ -22,6 +22,6 @@
 package uranite.examples.testing
 
 from uranite.collection import ArrayList
+from uranite.io import puts
 
-public function main( I64 argc, ArrayList<String> argv ) -> Void:
-    pass
+public function main( I64 argc, ArrayList<String> argv ) -> Void;
