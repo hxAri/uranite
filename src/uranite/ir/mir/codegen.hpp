@@ -60,6 +60,18 @@ namespace uranite::ir::mir {
 		
 		/** @brief Writes generated IR to an object file. */
 		bool writeObject( const std::string& filename );
+		
+		/**
+		 * @brief Classifies a C struct into SysV AMD64 eightbyte types.
+		 *
+		 * Recursively flattens true nested LLVM struct types (for example
+		 * `{ { float, float }, double }`) so each eightbyte is classified
+		 * from its innermost scalar fields.
+		 *
+		 * @param structType LLVM struct type with the exact C layout.
+		 * @return One LLVM type per eightbyte, or empty when the struct must be passed indirectly (>16 bytes).
+		 */
+		std::vector<llvm::Type*> classifyCAbiStruct( llvm::StructType* structType );
 	
 	private:
 		
@@ -100,12 +112,19 @@ namespace uranite::ir::mir {
 		 */
 		void appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments );
 		/**
-		 * @brief Classifies a C struct into SysV AMD64 eightbyte types.
+		 * @brief Allocates distinct heap storage for one dynamic C-ABI struct value.
 		 *
-		 * @param structType LLVM struct type with the exact C layout.
-		 * @return One LLVM type per eightbyte, or empty when the struct must be passed indirectly (>16 bytes).
+		 * Mirrors ConstructObject, which heap-allocates every newly constructed
+		 * Uranite struct, so a struct value produced inside a loop keeps its own
+		 * storage on every execution instead of aliasing a shared entry-block
+		 * alloca. The allocation is exactly the type's allocation size, in
+		 * either the current basic block (never an unbounded loop-body alloca).
+		 *
+		 * @param structType LLVM struct type to allocate.
+		 * @param name Base name for the malloc result.
+		 * @return Heap pointer written by, or holding, this dynamic struct value.
 		 */
-		std::vector<llvm::Type*> classifyCAbiStruct( llvm::StructType* structType );
+		llvm::Value* allocateHeapStructStorage( llvm::Type* structType, const std::string& name );
 		/** @brief SysV AMD64 lowering plan for one C ABI parameter. */
 		struct CAbiParameterPlan {
 			/** @brief LLVM parameter types contributed by this argument. */
