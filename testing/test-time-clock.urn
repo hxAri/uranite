@@ -1,0 +1,267 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-time-clock.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/time/clock and its shared clock identifiers.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-time-clock
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertGte,
+    assertLt,
+    assertLte,
+    assertTrue
+}
+from uranite.time.clock import {
+    CLOCK_MONOTONIC,
+    CLOCK_REALTIME,
+    ClockError,
+    clockGettime,
+    nowMillis,
+    nowNanos,
+    nowSeconds,
+    realtimeMillis,
+    realtimeNanos
+}
+from uranite.time.clocks import {
+    CLOCK_PROCESS_CPUTIME_ID,
+    CLOCK_THREAD_CPUTIME_ID
+}
+
+public class ClockTest extends TestCase:
+
+    """
+    Fixture tests for POSIX clock reads and ClockError reporting.
+
+    Each test method gets a fresh counter snapshot from setUp and is cleaned
+    up by tearDown through the TestCase virtual hooks.
+    """
+
+    public I64 setUpCount
+    """ Number of setUp invocations observed by this fixture. """
+
+    public I64 tearDownCount
+    """ Number of tearDown invocations observed by this fixture. """
+
+    public I64 fixtureSeconds
+    """ Wall-clock seconds sampled by setUp. """
+
+    public function ClockTest( self ) -> Void:
+
+        """
+        Create the clock test fixture with zeroed counters.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.setUpCount = 0
+        self.tearDownCount = 0
+        self.fixtureSeconds = 0
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Sample a wall-clock timestamp before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.setUpCount++
+        self.fixtureSeconds = nowSeconds( CLOCK_REALTIME )
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear the fixture timestamp after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.tearDownCount++
+        self.fixtureSeconds = 0
+
+    public function testClockIdentifiers( self ) -> Void:
+
+        """
+        Verify the shared POSIX clock identifier constants.
+
+        Raises:
+            AssertionError: When any clock identifier differs from its ABI value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        assertEqI64( 0, CLOCK_REALTIME, "CLOCK_REALTIME matches the Linux ABI" )
+        assertEqI64( 1, CLOCK_MONOTONIC, "CLOCK_MONOTONIC matches the Linux ABI" )
+        assertEqI64( 2, CLOCK_PROCESS_CPUTIME_ID, "CLOCK_PROCESS_CPUTIME_ID matches the Linux ABI" )
+        assertEqI64( 3, CLOCK_THREAD_CPUTIME_ID, "CLOCK_THREAD_CPUTIME_ID matches the Linux ABI" )
+
+    public function testMonotonicClockConsistency( self ) -> Void:
+
+        """
+        Verify that monotonic nanosecond, millisecond, and second reads agree.
+
+        Raises:
+            AssertionError: When clock units disagree or time moves backwards.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 beforeNanos = nowNanos( CLOCK_MONOTONIC )
+        I64 millis = nowMillis( CLOCK_MONOTONIC )
+        I64 seconds = nowSeconds( CLOCK_MONOTONIC )
+        I64 afterNanos = nowNanos( CLOCK_MONOTONIC )
+
+        assertLte<I64>( millis * 1000000, afterNanos, "truncated monotonic millis do not exceed the later nanos read" )
+        assertLte<I64>( beforeNanos, millis * 1000000 + 1000000, "monotonic millis are within one millisecond of the earlier nanos read" )
+        assertLte<I64>( seconds * 1000000000, afterNanos, "truncated monotonic seconds do not exceed the later nanos read" )
+        assertLt<I64>( beforeNanos, ( seconds + 1 ) * 1000000000, "monotonic seconds bound the earlier nanos read" )
+        assertGte<I64>( afterNanos, beforeNanos, "monotonic nanoseconds never decrease" )
+        assertTrue( beforeNanos > 0, "monotonic clock reports positive uptime" )
+
+    public function testRealtimeClockReads( self ) -> Void:
+
+        """
+        Verify wall-clock helpers and their relation to CLOCK_REALTIME.
+
+        Raises:
+            AssertionError: When the wall-clock readings are inconsistent.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 millis = realtimeMillis()
+        I64 nanos = realtimeNanos()
+        I64 seconds = nowSeconds( CLOCK_REALTIME )
+
+        assertGte<I64>( millis, 1700000000000, "wall-clock millis are past the 2023 epoch threshold" )
+        assertGte<I64>( nanos, millis * 1000000, "wall-clock nanos are at least the earlier millis reading" )
+        assertLt<I64>( nanos, ( millis + 1000 ) * 1000000, "wall-clock nanos are within a second of the earlier millis reading" )
+        assertGte<I64>( seconds, self.fixtureSeconds, "wall-clock seconds do not move backwards during a test" )
+        assertLte<I64>( seconds, millis / 1000 + 1, "wall-clock seconds agree with realtimeMillis" )
+        assertEqI64( nowSeconds( CLOCK_REALTIME ), nowMillis( CLOCK_REALTIME ) / 1000, "nowMillis and nowSeconds share the realtime epoch" )
+
+    public function testClockGettimeTimespec( self ) -> Void:
+
+        """
+        Verify the two-element [seconds, nanoseconds] timespec buffer.
+
+        Raises:
+            AssertionError: When the timespec layout or ranges are wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Memory<I64> real = clockGettime( CLOCK_REALTIME )
+        assertGte<I64>( real.get( 0 ), 1700000000, "realtime seconds are past the 2023 threshold" )
+        assertGte<I64>( real.get( 1 ), 0, "timespec nanoseconds are non-negative" )
+        assertLt<I64>( real.get( 1 ), 1000000000, "timespec nanoseconds are below one second" )
+
+        Memory<I64> mono = clockGettime( CLOCK_MONOTONIC )
+        assertGte<I64>( mono.get( 0 ), 0, "monotonic seconds are non-negative" )
+        assertGte<I64>( mono.get( 1 ), 0, "monotonic timespec nanoseconds are non-negative" )
+        assertLt<I64>( mono.get( 1 ), 1000000000, "monotonic timespec nanoseconds are below one second" )
+
+    public function testClockErrorOnInvalidClock( self ) -> Void:
+
+        """
+        Verify that an invalid clock identifier raises ClockError.
+
+        Raises:
+            AssertionError: When the syscall does not fail with ClockError.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Boolean caught = False
+        try:
+            Memory<I64> invalid = clockGettime( 99999 )
+            assertFalse( True, "an invalid clock identifier must raise ClockError" )
+        except ClockError as error:
+            caught = True
+            assertEqStr( "clock_gettime failed", error.getMessage(), "ClockError carries the syscall message" )
+            assertEqI64( 22, error.getCode(), "EINVAL is reported as the error code" )
+        assertTrue( caught, "clockGettime rejects an unknown clock identifier" )
+
+    public function testClockErrorConstructor( self ) -> Void:
+
+        """
+        Verify direct ClockError construction and inherited accessors.
+
+        Raises:
+            AssertionError: When message or code are not preserved.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ClockError error = new ClockError( "custom clock failure", 77, None )
+        assertEqStr( "custom clock failure", error.getMessage(), "ClockError preserves its message" )
+        assertEqI64( 77, error.getCode(), "ClockError preserves its numeric code" )
+
+public function main() -> I32:
+
+    """
+    Execute the clock test suite.
+
+    Returns:
+        I32:
+            Zero when all test cases pass, otherwise one.
+
+    Raises:
+        AssertionError: When post-run fixture invariants do not hold.
+    """
+
+    ClockTest test = new ClockTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "clock identifiers", test, test.testClockIdentifiers )
+    suite.runCase( "monotonic consistency", test, test.testMonotonicClockConsistency )
+    suite.runCase( "realtime reads", test, test.testRealtimeClockReads )
+    suite.runCase( "timespec buffer", test, test.testClockGettimeTimespec )
+    suite.runCase( "invalid clock error", test, test.testClockErrorOnInvalidClock )
+    suite.runCase( "clock error constructor", test, test.testClockErrorConstructor )
+
+    assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+    assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+    assertEqI64( 0, test.fixtureSeconds, "tearDown clears the fixture timestamp" )
+    assertEqStr( "uranite.testing.test-time-clock.ClockTest", test.name, "test case name is preserved" )
+
+    return suite.exitCode()
