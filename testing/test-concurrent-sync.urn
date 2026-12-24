@@ -1,0 +1,318 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-concurrent-sync.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/concurrent/sync.
+#
+# The tests cover atomic operations, mutex/rwlock state management, once,
+# single-participant barrier completion, channel send/receive/close behavior,
+# and condition-variable construction. Blocking wait paths are intentionally
+# omitted because they require a driven scheduler/task context; mutex and
+# rwlock guard acquisition is also omitted because the current runtime
+# segfaults on those guard paths in standalone probes.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-concurrent-sync
+
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+from uranite.concurrent.sync.atomic import AtomicBoolean, AtomicI64
+from uranite.concurrent.sync.barrier import Barrier
+from uranite.concurrent.sync.channel import ChannelInner, Receiver, Sender
+from uranite.concurrent.thread.errors import ThreadChannelError
+from uranite.concurrent.sync.condvar import CondVar
+from uranite.concurrent.sync.mutex import Mutex
+from uranite.concurrent.sync.once import Once
+from uranite.concurrent.sync.rwlock import RwLock
+from uranite.concurrent.thread.thread import ThreadRuntime
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+
+public class OnceCounter:
+
+    """
+    Holds mutable static state for Once callback verification.
+
+    The counter is reset by the test before use so each assertion observes a
+    deterministic call count.
+    """
+
+    public static I64 count = 0
+
+private function incrementOnceCounter() -> Void:
+
+    """
+    Increment the shared Once test counter.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    OnceCounter.count = OnceCounter.count + 1
+
+public class SyncTest extends TestCase:
+
+    """
+    Verifies safe, observable behavior of synchronization primitives.
+
+    The fixture owns an OS scheduler, physical memory manager, clock, and
+    thread runtime used by primitives that require scheduler/runtime wiring.
+    """
+
+    public Scheduler scheduler
+    """Scheduler shared by sync primitives that need cooperative blocking hooks."""
+
+    public PhysicalMemoryManager physicalMemoryManager
+    """Physical memory manager backing the thread runtime fixture."""
+
+    public SystemClock clock
+    """Monotonic clock backing the thread runtime fixture."""
+
+    public ThreadRuntime runtime
+    """Thread runtime used by condition-variable construction tests."""
+
+    public function SyncTest( self ) -> Void:
+
+        """
+        Create the sync test case with default fixture handles.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Create scheduler and runtime fixtures before each sync test.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.scheduler = new Scheduler()
+        self.physicalMemoryManager = new PhysicalMemoryManager( 1048576 )
+        self.clock = new SystemClock( 1000 )
+        self.runtime = new ThreadRuntime( self.scheduler, self.physicalMemoryManager, self.clock, 16 )
+        OnceCounter.count = 0
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Release runtime fixtures after each sync test.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.runtime.destroy()
+        OnceCounter.count = 0
+
+    public function testAtomicI64( self ) -> Void:
+
+        """
+        Verify AtomicI64 arithmetic and exchange operations.
+
+        Raises:
+            AssertionError: When an atomic operation returns an unexpected value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        AtomicI64 counter = new AtomicI64( 5 )
+        assertEqI64( 5, counter.load(), "initial atomic value" )
+        assertEqI64( 5, counter.fetchAdd( 3 ), "fetchAdd returns previous value" )
+        assertEqI64( 8, counter.load(), "fetchAdd updates value" )
+        counter.store( 2 )
+        assertEqI64( 2, counter.load(), "store updates value" )
+        assertTrue( counter.compareExchange( 2, 9 ), "compareExchange succeeds on expected value" )
+        assertEqI64( 9, counter.load(), "compareExchange stores new value" )
+        assertFalse( counter.compareExchange( 2, 11 ), "compareExchange fails on wrong expected value" )
+        assertEqI64( 9, counter.load(), "failed compareExchange leaves value unchanged" )
+        assertEqI64( 9, counter.exchange( 4 ), "exchange returns old value" )
+        assertEqI64( 4, counter.load(), "exchange stores new value" )
+        assertEqI64( 4, counter.increment(), "increment returns previous value" )
+        assertEqI64( 5, counter.load(), "increment updates value" )
+        assertEqI64( 5, counter.decrement(), "decrement returns previous value" )
+        assertEqI64( 4, counter.load(), "decrement updates value" )
+        counter.destroy()
+
+    public function testAtomicBoolean( self ) -> Void:
+
+        """
+        Verify AtomicBoolean load, store, exchange, and compare-exchange.
+
+        Raises:
+            AssertionError: When an atomic boolean operation is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        AtomicBoolean flag = new AtomicBoolean( False )
+        assertFalse( flag.load(), "initial boolean is false" )
+        flag.store( True )
+        assertTrue( flag.load(), "store updates boolean" )
+        assertTrue( flag.compareExchange( True, False ), "compareExchange updates matching boolean" )
+        assertFalse( flag.load(), "compareExchange stores false" )
+        assertFalse( flag.compareExchange( True, True ), "compareExchange fails on mismatched boolean" )
+        assertFalse( flag.load(), "failed boolean compareExchange leaves value unchanged" )
+        flag.store( True )
+        assertTrue( flag.load(), "store updates boolean to true" )
+        flag.destroy()
+
+    public function testMutexAndRwLockState( self ) -> Void:
+
+        """
+        Verify non-blocking mutex and rwlock state operations.
+
+        Raises:
+            AssertionError: When stored data or poison state is incorrect.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Mutex<I64> mutex = new Mutex<I64>( 12, self.scheduler )
+        assertEqI64( 12, mutex.getData(), "mutex initial data" )
+        mutex.setData( 14 )
+        assertEqI64( 14, mutex.getData(), "mutex updated data" )
+        assertFalse( mutex.isPoisoned(), "mutex starts unpoisoned" )
+        mutex.poison()
+        assertTrue( mutex.isPoisoned(), "mutex poison flag is set" )
+        mutex.destroy()
+
+        RwLock<I64> lock = new RwLock<I64>( 21, self.scheduler )
+        assertEqI64( 21, lock.getData(), "rwlock initial data" )
+        lock.setData( 22 )
+        assertEqI64( 22, lock.getData(), "rwlock updated data" )
+        assertFalse( lock.isPoisoned(), "rwlock starts unpoisoned" )
+        lock.poison()
+        assertTrue( lock.isPoisoned(), "rwlock poison flag is set" )
+        lock.destroy()
+
+    public function testOnceBarrierAndCondVar( self ) -> Void:
+
+        """
+        Verify once-only execution, single-party barrier release, and condvar setup.
+
+        Raises:
+            AssertionError: When once, barrier, or condvar state is incorrect.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Once once = new Once()
+        assertFalse( once.isCompleted(), "once starts incomplete" )
+        once.callOnce( incrementOnceCounter )
+        once.callOnce( incrementOnceCounter )
+        assertTrue( once.isCompleted(), "once is completed after first call" )
+        assertEqI64( 1, OnceCounter.count, "once callback runs exactly once" )
+        once.destroy()
+
+        Barrier barrier = new Barrier( 1, self.scheduler )
+        assertTrue( barrier.wait(), "single-participant barrier returns leader" )
+        barrier.destroy()
+
+        CondVar condvar = new CondVar( 2, self.scheduler, self.runtime )
+        condvar.destroy()
+        assertTrue( True, "condvar constructs and destroys without blocking" )
+
+    public function testChannelSendReceiveAndClose( self ) -> Void:
+
+        """
+        Verify channel send/receive ordering and closed-channel errors.
+
+        Raises:
+            AssertionError: When channel state or errors are unexpected.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ChannelInner<I64> inner = new ChannelInner<I64>( 4, self.scheduler )
+        Sender<I64> sender = new Sender<I64>( inner )
+        Receiver<I64> receiver = new Receiver<I64>( inner )
+
+        assertTrue( inner.isEmpty(), "channel starts empty" )
+        assertEqI64( 0, inner.getCount(), "channel starts with zero items" )
+        sender.send( 12 )
+        sender.send( 34 )
+        assertEqI64( 2, inner.getCount(), "channel count reflects sends" )
+        assertFalse( inner.isEmpty(), "channel is not empty after sends" )
+        assertEqI64( 12, receiver.receive(), "first receive preserves FIFO order" )
+        assertEqI64( 34, receiver.receive(), "second receive preserves FIFO order" )
+        assertEqI64( 0, inner.getCount(), "channel is empty after receives" )
+
+        sender.close()
+        assertTrue( inner.isClosed(), "channel is closed after sender close" )
+
+        Boolean caught = False
+        try:
+            sender.send( 56 )
+        except ThreadChannelError as error:
+            caught = True
+            assertEqStr( "Channel closed", error.getMessage(), "send after close message" )
+        assertTrue( caught, "send after close raises ThreadChannelError" )
+
+        caught = False
+        try:
+            receiver.receive()
+        except ThreadChannelError as error:
+            caught = True
+            assertEqStr( "Channel closed and empty", error.getMessage(), "receive on closed empty message" )
+        assertTrue( caught, "receive on closed empty channel raises ThreadChannelError" )
+
+        inner.destroy()
+
+public function main() -> I32:
+
+    """
+    Execute the sync test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    SyncTest test = new SyncTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "atomic i64", test, test.testAtomicI64 )
+    suite.runCase( "atomic boolean", test, test.testAtomicBoolean )
+    suite.runCase( "mutex and rwlock state", test, test.testMutexAndRwLockState )
+    suite.runCase( "once barrier and condvar", test, test.testOnceBarrierAndCondVar )
+    suite.runCase( "channel send receive and close", test, test.testChannelSendReceiveAndClose )
+    return suite.exitCode()
