@@ -1,10 +1,293 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-memory-object.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/memory/object.urn (ObjectType enum, ObjectOps
+# interface, and KernelObject reference counting).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-memory-object
+
+from uranite.memory.memory import Memory
+from uranite.os.memory.object import KernelObject, ObjectOps, ObjectType
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class StubObjectOps implements ObjectOps:
+
+	"""
+	Minimal ObjectOps implementation used to exercise interface dispatch.
+	"""
+
+	public function read( self, Memory<I8> buffer, I64 offset, I64 size ) -> I64:
+
+		"""
+		Stub read that reports the requested size.
+
+		Parameters:
+			buffer (Memory<I8>):
+				Buffer supplied by the caller (unused by the stub).
+			offset (I64):
+				Starting buffer offset (unused by the stub).
+			size (I64):
+				Requested byte count.
+
+		Returns:
+			I64:
+				The requested size.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return size
+
+	public function write( self, Memory<I8> buffer, I64 offset, I64 size ) -> I64:
+
+		"""
+		Stub write that reports the requested size.
+
+		Parameters:
+			buffer (Memory<I8>):
+				Buffer supplied by the caller (unused by the stub).
+			offset (I64):
+				Starting buffer offset (unused by the stub).
+			size (I64):
+				Requested byte count.
+
+		Returns:
+			I64:
+				The requested size.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return size
+
+	public function close( self ) -> I32:
+
+		"""
+		Stub close that reports success.
+
+		Returns:
+			I32:
+				The success code zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return 0
+
+	public function ioctl( self, I64 command, I64 argument ) -> I64:
+
+		"""
+		Stub ioctl that reports success.
+
+		Parameters:
+			command (I64):
+				Command value (unused by the stub).
+			argument (I64):
+				Argument value (unused by the stub).
+
+		Returns:
+			I64:
+				Success code zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return 0
+
+public class OsMemoryObjectTest extends TestCase:
+
+	"""
+	Fixture tests for the kernel object model.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsMemoryObjectTest( self ) -> Void:
+
+		"""
+		Create the object test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEnumValues( self ) -> Void:
+
+		"""
+		Verify ObjectType enum values are zero-based and sequential.
+
+		Raises:
+			AssertionError: When an enum value is wrong.
+		"""
+
+		assertEqI64( 0, ObjectType.Device as I64, "Device enum value is zero" )
+		assertEqI64( 1, ObjectType.Event as I64, "Event enum value is one" )
+		assertEqI64( 2, ObjectType.File as I64, "File enum value is two" )
+		assertEqI64( 3, ObjectType.Pipe as I64, "Pipe enum value is three" )
+		assertEqI64( 4, ObjectType.Port as I64, "Port enum value is four" )
+		assertEqI64( 5, ObjectType.Process as I64, "Process enum value is five" )
+		assertEqI64( 6, ObjectType.SharedMemory as I64, "SharedMemory enum value is six" )
+		assertEqI64( 7, ObjectType.Socket as I64, "Socket enum value is seven" )
+		assertEqI64( 8, ObjectType.Thread as I64, "Thread enum value is eight" )
+		assertEqI64( 9, ObjectType.Timer as I64, "Timer enum value is nine" )
+
+	public function testKernelObjectBasics( self ) -> Void:
+
+		"""
+		Verify KernelObject constructor state and accessors.
+
+		Raises:
+			AssertionError: When constructor state or accessors are wrong.
+		"""
+
+		KernelObject object = new KernelObject( 5, ObjectType.Device, new StubObjectOps() )
+		assertEqI64( 5, object.getId(), "getId returns the constructor id" )
+		assertEqI64( 1, object.getRefCount(), "new KernelObject starts with one reference" )
+		assertTrue( object.getType() == ObjectType.Device, "getType returns the constructed enum value" )
+
+	public function testRefCountLifecycle( self ) -> Void:
+
+		"""
+		Verify retain and release semantics around the zero reference state.
+
+		Raises:
+			AssertionError: When reference counting is wrong.
+		"""
+
+		KernelObject object = new KernelObject( 1, ObjectType.Event, new StubObjectOps() )
+		object.retain()
+		object.retain()
+		assertEqI64( 3, object.getRefCount(), "two retains raise the count from one to three" )
+
+		Boolean firstRelease = object.release()
+		assertFalse( firstRelease, "release with positive refCount returns false" )
+		assertEqI64( 2, object.getRefCount(), "one release reduces the count to two" )
+
+		Boolean secondRelease = object.release()
+		assertFalse( secondRelease, "release with positive refCount returns false" )
+		assertEqI64( 1, object.getRefCount(), "one release reduces the count to one" )
+
+		Boolean thirdRelease = object.release()
+		assertTrue( thirdRelease, "release when refCount reaches zero returns true" )
+		assertEqI64( 0, object.getRefCount(), "refCount reaches zero after the final release" )
+
+		Boolean freshRelease = object.release()
+		assertTrue( freshRelease, "release on a zero-count object still returns true" )
+
+	public function testObjectOpsInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify KernelObject exposes its ops through the ObjectOps interface
+		and that the stub methods return their documented values.
+
+		Raises:
+			AssertionError: When interface dispatch or stub results are wrong.
+		"""
+
+		StubObjectOps ops = new StubObjectOps()
+		KernelObject object = new KernelObject( 7, ObjectType.File, ops )
+
+		ObjectOps exposedOps = object.getOps()
+		assertTrue( exposedOps instanceof ObjectOps, "getOps returns an ObjectOps instance" )
+
+		I32 closeResult = exposedOps.close()
+		assertEqI64( 0, closeResult, "close returns zero" )
+
+		I64 ioctlResult = exposedOps.ioctl( 1, 2 )
+		assertEqI64( 0, ioctlResult, "ioctl returns zero" )
+
+		Memory<I8> buffer = new Memory<I8>( 8 )
+		I64 readResult = exposedOps.read( buffer, 0, 4 )
+		assertEqI64( 4, readResult, "stub read returns the requested size" )
+		I64 writeResult = exposedOps.write( buffer, 0, 4 )
+		assertEqI64( 4, writeResult, "stub write returns the requested size" )
 
 public function main() -> I32:
-    putsln( "OS Memory Object Tests" )
-    assertEqualI64( 1, 1, "compile verification" )
-    putsln( "All memory object tests passed" )
-    return 0
+
+	"""
+	Execute the os/memory object test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsMemoryObjectTest test = new OsMemoryObjectTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "enum values", test, test.testEnumValues )
+	suite.runCase( "KernelObject basics", test, test.testKernelObjectBasics )
+	suite.runCase( "refCount lifecycle", test, test.testRefCountLifecycle )
+	suite.runCase( "ObjectOps interface dispatch", test, test.testObjectOpsInterfaceDispatch )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-memory-object.OsMemoryObjectTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
