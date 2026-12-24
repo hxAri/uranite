@@ -25,11 +25,14 @@ extern function uranite_dlopen( String libraryPath, I64 flags ) -> I64;
 extern function uranite_dlsym( I64 libraryHandle, String symbolName ) -> I64;
 extern function uranite_dlclose( I64 libraryHandle ) -> I64;
 extern function uranite_dlerror() -> String;
+extern function uranite_ffi_get_errno() -> I64;
+extern function uranite_ffi_set_errno( I64 errorNumber ) -> Void;
+extern function uranite_ffi_is_valid_handle( I64 libraryHandle ) -> I64;
 
-const I64 RTLD_LAZY = 1
-const I64 RTLD_NOW = 2
-const I64 RTLD_GLOBAL = 256
-const I64 RTLD_LOCAL = 0
+public const I64 RTLD_LAZY = 1
+public const I64 RTLD_NOW = 2
+public const I64 RTLD_GLOBAL = 256
+public const I64 RTLD_LOCAL = 0
 
 public class DynamicLibrary:
     """
@@ -78,7 +81,27 @@ public class DynamicLibrary:
             Time: O(n) where n is the number of symbols in the library
             Space: O(1)
         """
-        I64 handle = uranite_dlopen( self.libraryPath, RTLD_NOW )
+        self.openWithFlags( RTLD_NOW )
+
+    public function openWithFlags( self, I64 flags ) -> Void:
+        """
+        Load the shared library using explicit dynamic-loader flags.
+
+        An empty library path performs a self-process symbol lookup
+        (the equivalent of dlopen(NULL, flags)).
+
+        Parameters:
+            flags (I64):
+                RTLD_* flag combination, for example RTLD_NOW | RTLD_LOCAL.
+
+        Raises:
+            LibraryLoadError: When the dynamic linker cannot load the library.
+
+        Complexity:
+            Time: O(n) where n is the number of symbols in the library
+            Space: O(1)
+        """
+        I64 handle = uranite_dlopen( self.libraryPath, flags )
         if handle == 0:
             String errorMessage = uranite_dlerror()
             raise new LibraryLoadError( self.libraryPath, errorMessage )
@@ -138,3 +161,63 @@ public class DynamicLibrary:
             Space: O(1)
         """
         return self.isLoaded
+
+public function ffiLastError() -> String:
+    """
+    Return the last dynamic-loader error captured on this thread.
+
+    Returns:
+        String:
+            Error message, or an empty string when no error is pending.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+    return uranite_dlerror()
+
+public function ffiGetErrno() -> I64:
+    """
+    Read the calling thread's errno value.
+
+    Returns:
+        I64:
+            Current errno value, useful after a failing C call.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+    return uranite_ffi_get_errno()
+
+public function ffiSetErrno( I64 errorNumber ) -> Void:
+    """
+    Set the calling thread's errno value.
+
+    Parameters:
+        errorNumber (I64):
+            Value to store in errno before a C call that only reports failure through it.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+    uranite_ffi_set_errno( errorNumber )
+
+public function ffiIsValidHandle( I64 libraryHandle ) -> Boolean:
+    """
+    Check whether a dynamic-library handle is currently open.
+
+    Parameters:
+        libraryHandle (I64):
+            Handle previously returned by DynamicLibrary.
+
+    Returns:
+        Boolean:
+            True when the runtime still tracks the handle as open.
+
+    Complexity:
+        Time: O(h) where h is the number of tracked handles
+        Space: O(1)
+    """
+    return uranite_ffi_is_valid_handle( libraryHandle ) != 0
