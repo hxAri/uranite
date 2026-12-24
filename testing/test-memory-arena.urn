@@ -1,33 +1,205 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-memory-arena.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/memory/arena.urn (compiler-intrinsic bump-pointer Arena<T>).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-memory-arena
+
 from uranite.memory.arena import Arena
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class MemoryArenaTest extends TestCase:
+
+	"""
+	Fixture tests for the compiler-intrinsic bump-pointer Arena.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MemoryArenaTest( self ) -> Void:
+
+		"""
+		Create the arena test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testInitialState( self ) -> Void:
+
+		"""
+		Verify a new arena starts empty with the requested capacity.
+
+		Raises:
+			AssertionError: When initial capacity or count is unexpected.
+		"""
+
+		Arena<I64> arena = new Arena<I64>( 4 )
+		assertEqI64( 4, arena.capacity(), "arena reports requested capacity" )
+		assertEqI64( 0, arena.count(), "new arena starts with zero allocations" )
+		arena.destroy()
+
+	public function testAllocIncrementsCount( self ) -> Void:
+
+		"""
+		Verify alloc advances the allocation count until capacity is reached.
+
+		Raises:
+			AssertionError: When count does not advance as expected.
+		"""
+
+		Arena<I64> arena = new Arena<I64>( 4 )
+		I64 firstSlot = arena.alloc()
+		assertEqI64( 1, arena.count(), "first alloc increments count to one" )
+		I64 secondSlot = arena.alloc()
+		assertEqI64( 2, arena.count(), "second alloc increments count to two" )
+		I64 thirdSlot = arena.alloc()
+		assertEqI64( 3, arena.count(), "third alloc increments count to three" )
+		I64 fourthSlot = arena.alloc()
+		assertEqI64( 4, arena.count(), "fourth alloc increments count to capacity" )
+		assertFalse( firstSlot == secondSlot, "allocated slots have distinct addresses" )
+		assertFalse( thirdSlot == fourthSlot, "later allocated slots have distinct addresses" )
+		arena.destroy()
+
+	public function testAllocSlotSpacing( self ) -> Void:
+
+		"""
+		Verify successive I64 arena slots are spaced by 8 bytes.
+
+		The returned value is treated as an observable slot address (probe-observed
+		behavior of the intrinsic), not as a stored payload.
+
+		Raises:
+			AssertionError: When slot spacing is unexpected.
+		"""
+
+		Arena<I64> arena = new Arena<I64>( 3 )
+		I64 firstSlot = arena.alloc()
+		I64 secondSlot = arena.alloc()
+		I64 thirdSlot = arena.alloc()
+		assertEqI64( 8, secondSlot - firstSlot, "I64 arena slots are 8 bytes apart (first to second)" )
+		assertEqI64( 8, thirdSlot - secondSlot, "I64 arena slots are 8 bytes apart (second to third)" )
+		assertEqI64( 3, arena.count(), "count reflects three allocations" )
+		arena.destroy()
+
+	public function testFreeAllResetsAndReusesFirstSlot( self ) -> Void:
+
+		"""
+		Verify freeAll resets count and the next alloc reuses the first slot.
+
+		Raises:
+			AssertionError: When freeAll does not reset arena state as expected.
+		"""
+
+		Arena<I64> arena = new Arena<I64>( 2 )
+		I64 firstSlot = arena.alloc()
+		I64 secondSlot = arena.alloc()
+		assertEqI64( 2, arena.count(), "arena is full before freeAll" )
+		assertTrue( secondSlot - firstSlot == 8, "slots were allocated before reset" )
+
+		arena.freeAll()
+		assertEqI64( 0, arena.count(), "freeAll resets count to zero" )
+		assertEqI64( 2, arena.capacity(), "freeAll preserves capacity" )
+
+		I64 reusedSlot = arena.alloc()
+		assertEqI64( 1, arena.count(), "alloc after freeAll increments count from zero" )
+		assertTrue( reusedSlot == firstSlot, "alloc after freeAll reuses the first slot address" )
+		arena.destroy()
+
+	public function testDestroyAfterUse( self ) -> Void:
+
+		"""
+		Verify destroy completes after normal arena use.
+
+		Raises:
+			AssertionError: When pre-destroy state is unexpected.
+		"""
+
+		Arena<I64> arena = new Arena<I64>( 1 )
+		arena.alloc()
+		assertEqI64( 1, arena.count(), "arena has one allocation before destroy" )
+		assertEqI64( 1, arena.capacity(), "arena capacity remains one before destroy" )
+		arena.destroy()
 
 public function main() -> I32:
-    putsln( "Arena Tests" )
-    Arena<Int> arena = new Arena<Int>( 100 )
-    assertEqualI64( 100, arena.capacity(), "capacity" )
-    assertEqualI64( 0, arena.count(), "initial count" )
-    Int slot1 = arena.alloc()
-    Int slot2 = arena.alloc()
-    Int slot3 = arena.alloc()
-    assertEqualI64( 3, arena.count(), "count after 3 allocs" )
-    putsln( "alloc OK" )
-    arena.freeAll()
-    assertEqualI64( 0, arena.count(), "count after freeAll" )
-    putsln( "freeAll OK" )
-    Int slot4 = arena.alloc()
-    assertEqualI64( 1, arena.count(), "count after re-alloc" )
-    putsln( "re-alloc OK" )
-    arena.destroy()
-    putsln( "destroy OK" )
-    Arena<F64> farena = new Arena<F64>( 50 )
-    assertEqualI64( 50, farena.capacity(), "F64 capacity" )
-    I64 fslot = farena.alloc() as I64
-    assertEqualI64( 1, farena.count(), "F64 count" )
-    farena.freeAll()
-    farena.destroy()
-    putsln( "F64 arena OK" )
-    putsln( "All arena tests passed" )
-    return 0
+
+	"""
+	Execute the memory arena test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	MemoryArenaTest test = new MemoryArenaTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "initial state", test, test.testInitialState )
+	suite.runCase( "alloc increments count", test, test.testAllocIncrementsCount )
+	suite.runCase( "alloc slot spacing", test, test.testAllocSlotSpacing )
+	suite.runCase( "freeAll resets and reuses first slot", test, test.testFreeAllResetsAndReusesFirstSlot )
+	suite.runCase( "destroy after use", test, test.testDestroyAfterUse )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-memory-arena.MemoryArenaTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
