@@ -1,0 +1,332 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-21 00:00
+# @update 2026-12-24 14:59
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-functions.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/functions core modules:
+# builtin, conversions, formatting, strings, traits, and transforms.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-functions
+
+from uranite.collection.array-list import ArrayList
+from uranite.collection.pair import Pair
+from uranite.functions.builtin import {
+    charAt,
+    charToString,
+    concat,
+    contains,
+    endsWith,
+    enumerate,
+    equals,
+    indexOf,
+    isAlpha,
+    isAlphaNumeric,
+    isDigit,
+    isWhitespace,
+    join,
+    lastIndexOf,
+    length,
+    padEnd,
+    padStart,
+    repeat,
+    replace,
+    replaceFirst,
+    reverse,
+    split,
+    startsWith,
+    substring,
+    toLower,
+    toUpper,
+    trim
+}
+from uranite.functions.conversions import {
+    fromFloat,
+    fromInt,
+    toFloat,
+    toInt
+}
+from uranite.functions.formatting import formatI64, parenthesize, quote
+from uranite.functions.strings import joinStrings
+from uranite.functions.traits import {
+    alwaysFalse,
+    alwaysTrue,
+    identityI64,
+    identityString,
+    isEven,
+    isOdd
+}
+from uranite.functions.transforms import absI64, clampI64, maxI64, minI64
+from uranite.iterators.generator import Generator
+from uranite.testing import {
+    Test,
+    TestCase,
+    assertEqBool,
+    assertEqF64,
+    assertEqI64,
+    assertEqStr,
+    assertFalse,
+    assertTrue
+}
+
+public class FunctionsTest extends TestCase:
+
+    """
+    Verifies pure-Uranite helpers in stdlibs/functions.
+
+    The fixture owns a small list used by builtin, strings, and enumeration
+    tests. Each test method covers one module surface and uses explicit
+    assertions so failures identify the broken contract.
+    """
+
+    public ArrayList<String> words
+    """ Fixture list seeded before each test method. """
+
+    public function FunctionsTest( self ) -> Void:
+
+        """
+        Create the functions test case with an empty fixture list.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( self.__qualified__ )
+        self.words = new ArrayList<String>()
+
+    public override function setUp( self ) -> Void:
+
+        """
+        Seed the fixture list before each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.words = new ArrayList<String>()
+        self.words.add( "uranite" )
+        self.words.add( "functions" )
+        self.words.add( "test" )
+
+    public override function tearDown( self ) -> Void:
+
+        """
+        Clear fixture state after each test method.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.words.clear()
+
+    public function testBuiltinStringInspection( self ) -> Void:
+
+        """
+        Verify builtin string inspection helpers.
+
+        Raises:
+            AssertionError: When an inspection helper returns an unexpected value.
+        """
+
+        assertEqI64( 7, length( "uranite" ), "length returns byte count" )
+        assertEqI64( 117, charAt( "uranite", 0 ), "charAt returns byte at index" )
+        assertTrue( equals( "abc", "abc" ), "equals accepts identical strings" )
+        assertFalse( equals( "abc", "abd" ), "equals rejects different strings" )
+        assertFalse( equals( "abc", "ab" ), "equals rejects different lengths" )
+        assertTrue( contains( "hello world", "world" ), "contains finds present substring" )
+        assertFalse( contains( "hello world", "missing" ), "contains rejects absent substring" )
+        assertEqI64( 6, indexOf( "hello world", "world" ), "indexOf returns first match offset" )
+        assertEqI64( -1, indexOf( "hello world", "missing" ), "indexOf returns -1 when missing" )
+        assertEqI64( 0, indexOf( "abc", "" ), "indexOf treats empty needle as zero" )
+        assertEqI64( 6, lastIndexOf( "ab-ab-ab", "ab" ), "lastIndexOf returns last match offset" )
+        assertEqI64( -1, lastIndexOf( "ab-ab-ab", "zz" ), "lastIndexOf returns -1 when missing" )
+        assertEqI64( 8, lastIndexOf( "ab-ab-ab", "" ), "lastIndexOf treats empty needle as length" )
+        assertTrue( startsWith( "uranite", "ura" ), "startsWith accepts matching prefix" )
+        assertFalse( startsWith( "uranite", "nite" ), "startsWith rejects non-prefix" )
+        assertTrue( endsWith( "uranite", "nite" ), "endsWith accepts matching suffix" )
+        assertFalse( endsWith( "uranite", "ura" ), "endsWith rejects non-suffix" )
+
+    public function testBuiltinStringTransformations( self ) -> Void:
+
+        """
+        Verify builtin string transformation helpers.
+
+        Raises:
+            AssertionError: When a transformation returns an unexpected value.
+        """
+
+        assertEqStr( "ran", substring( "uranite", 1, 4 ), "substring extracts the requested range" )
+        assertEqStr( "", substring( "uranite", 4, 1 ), "substring returns empty for invalid range" )
+        assertEqStr( "uranite", trim( "  uranite  " ), "trim removes surrounding whitespace" )
+        assertEqStr( "", trim( " \t\n\r " ), "trim returns empty for whitespace-only input" )
+        assertEqStr( "URANITE", toUpper( "UraNite" ), "toUpper converts ASCII lowercase letters" )
+        assertEqStr( "uranite", toLower( "UraNite" ), "toLower converts ASCII uppercase letters" )
+        assertEqStr( "ababab", repeat( "ab", 3 ), "repeat repeats content" )
+        assertEqStr( "", repeat( "ab", 0 ), "repeat returns empty for non-positive count" )
+        assertEqStr( "etinaru", reverse( "uranite" ), "reverse reverses bytes" )
+        assertEqStr( "ab", concat( "a", "b" ), "concat joins two strings" )
+        assertEqStr( "A", charToString( 65 ), "charToString creates a one-character string" )
+        assertEqStr( "hello-uranite", replaceFirst( "hello-world", "world", "uranite" ), "replaceFirst replaces first match" )
+        assertEqStr( "hello-world", replaceFirst( "hello-world", "missing", "uranite" ), "replaceFirst keeps source when missing" )
+        assertEqStr( "a--b--c", replace( "a-b-c", "-", "--" ), "replace replaces all matches" )
+        assertEqStr( "abc", replace( "abc", "", "x" ), "replace keeps source for empty target" )
+        assertEqStr( "0012", padStart( "12", 4, "0" ), "padStart pads on the left" )
+        assertEqStr( "1200", padEnd( "12", 4, "0" ), "padEnd pads on the right" )
+        assertEqStr( "12", padStart( "12", 2, "0" ), "padStart keeps strings at target length" )
+        assertEqStr( "12", padEnd( "12", 2, "0" ), "padEnd keeps strings at target length" )
+
+    public function testBuiltinClassificationAndCollections( self ) -> Void:
+
+        """
+        Verify builtin classification, split/join, and enumerate helpers.
+
+        Raises:
+            AssertionError: When a helper returns an unexpected value.
+        """
+
+        assertTrue( isDigit( 57 ), "isDigit accepts ASCII digit" )
+        assertFalse( isDigit( 65 ), "isDigit rejects non-digit" )
+        assertTrue( isAlpha( 65 ), "isAlpha accepts ASCII letter" )
+        assertFalse( isAlpha( 57 ), "isAlpha rejects digit" )
+        assertTrue( isAlphaNumeric( 90 ), "isAlphaNumeric accepts letter" )
+        assertTrue( isAlphaNumeric( 48 ), "isAlphaNumeric accepts digit" )
+        assertFalse( isAlphaNumeric( 45 ), "isAlphaNumeric rejects punctuation" )
+        assertTrue( isWhitespace( 32 ), "isWhitespace accepts space" )
+        assertTrue( isWhitespace( 10 ), "isWhitespace accepts newline" )
+        assertFalse( isWhitespace( 65 ), "isWhitespace rejects letter" )
+
+        ArrayList<String> parts = split( "a,b,c", "," )
+        assertEqI64( 3, parts.size, "split returns expected part count" )
+        assertEqStr( "a", parts.get( 0 ), "split preserves first part" )
+        assertEqStr( "c", parts.get( 2 ), "split preserves last part" )
+        assertEqStr( "a|b|c", join( "|", parts ), "join inserts delimiters" )
+
+        ArrayList<String> whole = split( "abc", "" )
+        assertEqI64( 1, whole.size, "split with empty delimiter returns original string" )
+        assertEqStr( "abc", whole.get( 0 ), "split with empty delimiter preserves content" )
+
+        ArrayList<String> emptyParts = new ArrayList<String>()
+        assertEqStr( "", join( ",", emptyParts ), "join returns empty string for empty input" )
+
+        I64 enumeratedCount = 0
+        Generator<Pair<Int,String>> exhausted = enumerate<String>( self.words, 1, 0 )
+        for Pair<Int,String> entry in exhausted:
+            enumeratedCount = enumeratedCount + 1
+        assertEqI64( 0, enumeratedCount, "enumerate yields nothing when stop precedes start" )
+
+    public function testConversions( self ) -> Void:
+
+        """
+        Verify conversion helpers in stdlibs/functions/conversions.
+
+        Raises:
+            AssertionError: When a conversion returns an unexpected value.
+        """
+
+        assertEqI64( 42, toInt( "42" ), "toInt parses decimal string" )
+        assertEqI64( -7, toInt( "-7" ), "toInt parses negative decimal string" )
+        assertEqF64( 3.5, toFloat( "3.5" ), 0.000001, "toFloat parses decimal string" )
+        assertEqStr( "42", fromInt( 42 ), "fromInt formats integer" )
+        assertEqStr( "-7", fromInt( -7 ), "fromInt formats negative integer" )
+
+        String formattedFloat = fromFloat( 3.14159, 2 )
+        assertEqStr( "3.14", formattedFloat, "fromFloat formats fixed precision" )
+
+    public function testFormatting( self ) -> Void:
+
+        """
+        Verify formatting helpers in stdlibs/functions/formatting.
+
+        Raises:
+            AssertionError: When formatting output differs from the contract.
+        """
+
+        assertEqStr( "count: 12", formatI64( "count", 12 ), "formatI64 formats label and integer" )
+        assertEqStr( "\"hello\"", quote( "hello" ), "quote wraps value in double quotes" )
+        assertEqStr( "(value)", parenthesize( "value" ), "parenthesize wraps value in parentheses" )
+
+    public function testStringsModule( self ) -> Void:
+
+        """
+        Verify wrappers exported by stdlibs/functions/strings.
+
+        Raises:
+            AssertionError: When a strings helper returns an unexpected value.
+        """
+
+        assertEqStr( "uranite,functions,test", joinStrings( self.words, "," ), "joinStrings joins list with separator" )
+        ArrayList<String> parts = split( "one:two:three", ":" )
+        assertEqI64( 3, parts.size, "split wrapper returns parts" )
+        assertEqStr( "one-two-three", replace( "one:two:three", ":", "-" ), "replace wrapper replaces all matches" )
+
+    public function testTraits( self ) -> Void:
+
+        """
+        Verify predicate and identity helpers in stdlibs/functions/traits.
+
+        Raises:
+            AssertionError: When a trait helper returns an unexpected value.
+        """
+
+        assertEqI64( 99, identityI64( 99 ), "identityI64 returns its input" )
+        assertEqStr( "uranite", identityString( "uranite" ), "identityString returns its input" )
+        assertEqBool( True, alwaysTrue(), "alwaysTrue returns true" )
+        assertEqBool( False, alwaysFalse(), "alwaysFalse returns false" )
+        assertTrue( isEven( 42 ), "isEven accepts even value" )
+        assertFalse( isEven( 41 ), "isEven rejects odd value" )
+        assertTrue( isOdd( 41 ), "isOdd accepts odd value" )
+        assertFalse( isOdd( 42 ), "isOdd rejects even value" )
+
+    public function testTransforms( self ) -> Void:
+
+        """
+        Verify numeric transform helpers in stdlibs/functions/transforms.
+
+        Raises:
+            AssertionError: When a transform returns an unexpected value.
+        """
+
+        assertEqI64( 7, absI64( -7 ), "absI64 returns absolute value" )
+        assertEqI64( 7, absI64( 7 ), "absI64 keeps positive value" )
+        assertEqI64( 10, clampI64( 99, 0, 10 ), "clampI64 enforces upper bound" )
+        assertEqI64( 0, clampI64( -5, 0, 10 ), "clampI64 enforces lower bound" )
+        assertEqI64( 3, minI64( 3, 8 ), "minI64 returns smaller value" )
+        assertEqI64( 8, maxI64( 3, 8 ), "maxI64 returns larger value" )
+
+public function main() -> I32:
+
+    """
+    Execute the functions test suite.
+
+    Returns:
+        I32:
+            Zero when all tests pass, otherwise one.
+    """
+
+    FunctionsTest test = new FunctionsTest()
+    Test suite = new Test( test.__qualified__ )
+    suite.runCase( "builtin string inspection", test, test.testBuiltinStringInspection )
+    suite.runCase( "builtin string transformations", test, test.testBuiltinStringTransformations )
+    suite.runCase( "builtin classification and collections", test, test.testBuiltinClassificationAndCollections )
+    suite.runCase( "conversions", test, test.testConversions )
+    suite.runCase( "formatting", test, test.testFormatting )
+    suite.runCase( "strings module", test, test.testStringsModule )
+    suite.runCase( "traits", test, test.testTraits )
+    suite.runCase( "transforms", test, test.testTransforms )
+    return suite.exitCode()
