@@ -1,0 +1,207 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-24 00:00
+# @update 2026-12-24 17:52
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-memory-buffer.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/memory/buffer.urn (owned contiguous byte buffer).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-memory-buffer
+
+from uranite.memory.buffer import Buffer
+from uranite.os.arch.native.memory import readByteAt, writeByteAt
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class MemoryBufferTest extends TestCase:
+
+	"""
+	Fixture tests for the owned contiguous byte Buffer.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MemoryBufferTest( self ) -> Void:
+
+		"""
+		Create the buffer test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorAndAccessors( self ) -> Void:
+
+		"""
+		Verify a newly constructed buffer exposes capacity, length, and data.
+
+		Raises:
+			AssertionError: When initial buffer state is unexpected.
+		"""
+
+		Buffer buffer = new Buffer( 16 )
+		assertEqI64( 16, buffer.capacity(), "constructor stores requested capacity" )
+		assertEqI64( 0, buffer.length(), "new buffer starts with zero length" )
+		assertTrue( buffer.isEmpty(), "new buffer reports empty" )
+		assertTrue( buffer.data() != 0, "new buffer owns a non-zero data pointer" )
+		buffer.drop()
+
+	public function testCapacityNormalization( self ) -> Void:
+
+		"""
+		Verify negative and zero capacities normalize to one byte.
+
+		Raises:
+			AssertionError: When normalized capacity is unexpected.
+		"""
+
+		Buffer negative = new Buffer( -8 )
+		assertEqI64( 1, negative.capacity(), "negative capacity normalizes to one" )
+		assertEqI64( 0, negative.length(), "normalized negative-capacity buffer starts empty" )
+		negative.drop()
+
+		Buffer zero = new Buffer( 0 )
+		assertEqI64( 1, zero.capacity(), "zero capacity normalizes to one" )
+		assertTrue( zero.isEmpty(), "normalized zero-capacity buffer starts empty" )
+		zero.drop()
+
+	public function testRawByteAccessAndClear( self ) -> Void:
+
+		"""
+		Verify raw data access works and clear resets only logical length.
+
+		Raises:
+			AssertionError: When byte access or clear behavior is unexpected.
+		"""
+
+		Buffer buffer = new Buffer( 32 )
+		I64 dataPointer = buffer.data()
+		writeByteAt( dataPointer, 0, 77 )
+		writeByteAt( dataPointer, 31, 88 )
+		assertEqI64( 77, readByteAt( dataPointer, 0 ), "first raw byte is readable" )
+		assertEqI64( 88, readByteAt( dataPointer, 31 ), "last in-capacity raw byte is readable" )
+
+		buffer.clear()
+		assertEqI64( 0, buffer.length(), "clear resets logical length" )
+		assertTrue( buffer.isEmpty(), "clear makes buffer report empty" )
+		assertEqI64( 32, buffer.capacity(), "clear keeps allocated capacity" )
+		assertTrue( buffer.data() == dataPointer, "clear keeps the same data pointer" )
+		assertEqI64( 77, readByteAt( buffer.data(), 0 ), "clear does not zero stored bytes" )
+
+		buffer.drop()
+
+	public function testDropAndDoubleDrop( self ) -> Void:
+
+		"""
+		Verify drop releases owned storage and is safe to call twice.
+
+		Raises:
+			AssertionError: When dropped buffer state is unexpected.
+		"""
+
+		Buffer buffer = new Buffer( 64 )
+		assertTrue( buffer.data() != 0, "buffer has storage before drop" )
+		buffer.drop()
+		assertEqI64( 0, buffer.data(), "drop resets data pointer to zero" )
+		assertEqI64( 0, buffer.capacity(), "drop resets capacity to zero" )
+		assertEqI64( 0, buffer.length(), "drop resets length to zero" )
+		assertTrue( buffer.isEmpty(), "dropped buffer reports empty" )
+
+		buffer.drop()
+		assertEqI64( 0, buffer.data(), "second drop keeps data pointer at zero" )
+		assertEqI64( 0, buffer.capacity(), "second drop keeps capacity at zero" )
+		assertFalse( buffer.data() != 0, "second drop does not resurrect storage" )
+
+	public function testLargeBufferBoundaryByte( self ) -> Void:
+
+		"""
+		Verify a larger buffer can address its last in-capacity byte.
+
+		Raises:
+			AssertionError: When the boundary byte cannot be written/read.
+		"""
+
+		Buffer buffer = new Buffer( 8192 )
+		assertEqI64( 8192, buffer.capacity(), "large buffer keeps requested capacity" )
+		writeByteAt( buffer.data(), 8191, 211 )
+		assertEqI64( 211, readByteAt( buffer.data(), 8191 ), "last byte in a large buffer is readable" )
+		buffer.drop()
+
+public function main() -> I32:
+
+	"""
+	Execute the memory buffer test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	MemoryBufferTest test = new MemoryBufferTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor and accessors", test, test.testConstructorAndAccessors )
+	suite.runCase( "capacity normalization", test, test.testCapacityNormalization )
+	suite.runCase( "raw byte access and clear", test, test.testRawByteAccessAndClear )
+	suite.runCase( "drop and double drop", test, test.testDropAndDoubleDrop )
+	suite.runCase( "large buffer boundary byte", test, test.testLargeBufferBoundaryByte )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-memory-buffer.MemoryBufferTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
