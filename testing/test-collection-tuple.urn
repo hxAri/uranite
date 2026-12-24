@@ -141,6 +141,21 @@ public function testTupleDestroy() -> Void:
     assertEqI64( 7, values.get( 0 ), "value exists before destroy" )
     values.destroy()
 
+public function testTupleLiterals() -> Void:
+
+    """
+    Verify tuple literals construct Tuple values with expected elements.
+
+    Raises:
+        AssertionError: When literal construction or element access is wrong.
+    """
+
+    Tuple<I64> values = ( 10, 20, 30 )
+    assertEqI64( 3, values.length, "tuple literal preserves element count" )
+    assertEqI64( 10, values.get( 0 ), "tuple literal first element" )
+    assertEqI64( 20, values.get( 1 ), "tuple literal second element" )
+    assertEqI64( 30, values.get( 2 ), "tuple literal third element" )
+
 public function main() -> I32:
 
     """
@@ -159,4 +174,5 @@ public function main() -> I32:
     suite.run( "equals and hashCode", testTupleEqualsAndHashCode )
     suite.run( "toString", testTupleToString )
     suite.run( "destroy", testTupleDestroy )
+    suite.run( "tuple literals", testTupleLiterals )
     return suite.exitCode()
