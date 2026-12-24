@@ -49,6 +49,29 @@ public class LibraryLoadError extends FFIError:
         
         parent( systemError, 0, None )
 
+public class CStringError extends FFIError:
+    
+    """
+    Raised when a Uranite String cannot be marshalled to or from a C string,
+    such as when the source contains an embedded NUL byte.
+    """
+    
+    public function CStringError( self, String message ) -> Void:
+        
+        """
+        Construct a CStringError from a diagnostic message.
+
+        Parameters:
+            message (String):
+                Description of the marshalling failure.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+        
+        parent( message, 0, None )
+
 public class SymbolNotFoundError extends FFIError:
     
     """ Raised when a named symbol cannot be resolved within a loaded dynamic library """
