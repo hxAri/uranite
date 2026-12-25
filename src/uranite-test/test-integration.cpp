@@ -28,6 +28,8 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/Support/raw_ostream.h>
 
 #include "uranite/diagnostic/diagnostic.hpp"
 #include "uranite/ir/mir.hpp"
@@ -205,6 +207,29 @@ class IntegrationTest : public ::testing::Test {
 			std::string out( fmt::format( "{}/test-integration.ll", this->temporary ) );
 			CompileResult cr = this->runCmd(
 				fmt::format( "{} {} --emit-llvm -o {} 2>&1", this->compiler, src, out )
+			);
+			if( cr.status != 0 ) {
+				return std::string();
+			}
+			std::ifstream file( out );
+			std::stringstream buffer;
+			buffer << file.rdbuf();
+			return buffer.str();
+		}
+		
+		/**
+		 * @brief Emits textual LLVM IR for a source program targeting a triple.
+		 * @param code The source code text to compile.
+		 * @param targetTriple Cross-compilation triple passed via --target.
+		 * @return std::string The textual LLVM IR, or an empty string when emission failed.
+		 */
+		std::string emitLLVMForTarget( const std::string& code, const std::string& targetTriple ) {
+			std::string filename( "test-integration.urn" );
+			this->writeSource( filename, code );
+			std::string src( fmt::format( "{}/{}", this->temporary, filename ) );
+			std::string out( fmt::format( "{}/test-integration.ll", this->temporary ) );
+			CompileResult cr = this->runCmd(
+				fmt::format( "{} --target {} {} --emit-llvm -o {} 2>&1", this->compiler, targetTriple, src, out )
 			);
 			if( cr.status != 0 ) {
 				return std::string();
@@ -1108,6 +1133,415 @@ TEST_F( IntegrationTest, CAbiClassifyTrueNestedStructTypes ) {
 	ASSERT_EQ( classifiedI32Outer.size(), 2u );
 	EXPECT_TRUE( classifiedI32Outer[0]->isIntegerTy( 64 ) );
 	EXPECT_TRUE( classifiedI32Outer[1]->isIntegerTy( 32 ) );
+}
+
+namespace {
+
+std::string printModuleToString( llvm::Module* module ) {
+	std::string printed;
+	llvm::raw_string_ostream stream( printed );
+	module->print( stream, nullptr );
+	stream.flush();
+	return printed;
+}
+
+bool moduleVerifiesCleanly( llvm::Module* module ) {
+	std::string errors;
+	llvm::raw_string_ostream stream( errors );
+	return llvm::verifyModule( *module, &stream ) == false && errors.empty();
+}
+
+uranite::semantic::TypeSharedPointer makeAapcsStructSemanticType( const std::string& shortName, const std::string& qualifiedName ) {
+	return std::make_shared<uranite::semantic::Type>(
+		uranite::semantic::Type::Kind::Struct, shortName, "aapcs", qualifiedName
+	);
+}
+
+void addAapcsTypeLayout(
+	uranite::ir::mir::MIRModuleDefinition& moduleDefinition,
+	const std::string& qualifiedName,
+	const std::vector<uranite::semantic::TypeSharedPointer>& fieldTypes
+) {
+	uranite::ir::mir::TypeLayoutDescriptor layout;
+	layout.typeQualifiedName = qualifiedName;
+	layout.fieldTypes = fieldTypes;
+	moduleDefinition.typeLayoutTable[qualifiedName] = layout;
+}
+
+} // namespace
+
+TEST_F( IntegrationTest, AAPCS64TargetTripleSelection ) {
+	EXPECT_EQ(
+		uranite::ir::mir::MIRCodegen::targetAbiKindForTriple( "x86_64-unknown-linux-gnu" ),
+		uranite::ir::mir::TargetAbiKind::SysVAMD64
+	);
+	EXPECT_EQ(
+		uranite::ir::mir::MIRCodegen::targetAbiKindForTriple( "aarch64-linux-gnu" ),
+		uranite::ir::mir::TargetAbiKind::AAPCS64
+	);
+	EXPECT_EQ(
+		uranite::ir::mir::MIRCodegen::targetAbiKindForTriple( "arm64-apple-darwin" ),
+		uranite::ir::mir::TargetAbiKind::AAPCS64
+	);
+	EXPECT_EQ(
+		uranite::ir::mir::MIRCodegen::targetAbiKindForTriple( "riscv64-unknown-linux-gnu" ),
+		uranite::ir::mir::TargetAbiKind::Unsupported
+	);
+	EXPECT_EQ(
+		uranite::ir::mir::MIRCodegen::targetAbiKindForTriple( "i686-unknown-linux-gnu" ),
+		uranite::ir::mir::TargetAbiKind::Unsupported
+	);
+	EXPECT_EQ(
+		uranite::ir::mir::MIRCodegen::targetAbiKindForTriple( "wasm32-unknown-unknown" ),
+		uranite::ir::mir::TargetAbiKind::Unsupported
+	);
+}
+
+TEST_F( IntegrationTest, AAPCS64HfaFloat4AndFloat3IR ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "aarch64-linux-gnu" );
+	uranite::semantic::TypeSharedPointer float32Type = std::make_shared<uranite::semantic::FloatType>( 32 );
+	uranite::semantic::TypeSharedPointer floats4Type = makeAapcsStructSemanticType( "Floats4", "aapcs.Floats4" );
+	uranite::semantic::TypeSharedPointer floats3Type = makeAapcsStructSemanticType( "Floats3", "aapcs.Floats3" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "aapcs-hfa-test";
+	addAapcsTypeLayout( moduleDefinition, "aapcs.Floats4", { float32Type, float32Type, float32Type, float32Type } );
+	addAapcsTypeLayout( moduleDefinition, "aapcs.Floats3", { float32Type, float32Type, float32Type } );
+	uranite::ir::mir::MIRExternFunction makeFloats4;
+	makeFloats4.functionName = "aapcs_make_floats4";
+	makeFloats4.linkageName = "aapcs_make_floats4";
+	makeFloats4.returnType = floats4Type;
+	makeFloats4.parameterTypes = { float32Type, float32Type, float32Type, float32Type };
+	uranite::ir::mir::MIRExternFunction checkFloats4;
+	checkFloats4.functionName = "aapcs_check_floats4";
+	checkFloats4.linkageName = "aapcs_check_floats4";
+	checkFloats4.returnType = float32Type;
+	checkFloats4.parameterTypes = { floats4Type };
+	uranite::ir::mir::MIRExternFunction makeFloats3;
+	makeFloats3.functionName = "aapcs_make_floats3";
+	makeFloats3.linkageName = "aapcs_make_floats3";
+	makeFloats3.returnType = floats3Type;
+	makeFloats3.parameterTypes = { float32Type, float32Type, float32Type };
+	uranite::ir::mir::MIRExternFunction checkFloats3;
+	checkFloats3.functionName = "aapcs_check_floats3";
+	checkFloats3.linkageName = "aapcs_check_floats3";
+	checkFloats3.returnType = float32Type;
+	checkFloats3.parameterTypes = { floats3Type };
+	moduleDefinition.externFunctions = { makeFloats4, checkFloats4, makeFloats3, checkFloats3 };
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	llvm::Module* generatedModule = codegen.getModule();
+	ASSERT_NE( generatedModule, nullptr );
+	EXPECT_EQ( generatedModule->getTargetTriple(), "aarch64-linux-gnu" );
+	EXPECT_EQ( codegen.getTargetAbiKind(), uranite::ir::mir::TargetAbiKind::AAPCS64 );
+	EXPECT_NE(
+		generatedModule->getDataLayout().getStringRepresentation().find( "i128:128" ), std::string::npos
+	);
+	EXPECT_TRUE( moduleVerifiesCleanly( generatedModule ) );
+	std::string ir = printModuleToString( generatedModule );
+	EXPECT_NE( ir.find( "declare [4 x float] @aapcs_make_floats4(float, float, float, float)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare float @aapcs_check_floats4([4 x float])" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare [3 x float] @aapcs_make_floats3(float, float, float)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare float @aapcs_check_floats3([3 x float])" ), std::string::npos );
+	EXPECT_EQ( ir.find( "<2 x float>" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, AAPCS64NonHfaMixedAndLargeStructIR ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "aarch64-linux-gnu" );
+	uranite::semantic::TypeSharedPointer int32Type = std::make_shared<uranite::semantic::IntegerType>( 32, true );
+	uranite::semantic::TypeSharedPointer int64Type = std::make_shared<uranite::semantic::IntegerType>( 64, true );
+	uranite::semantic::TypeSharedPointer float64Type = std::make_shared<uranite::semantic::FloatType>( 64 );
+	uranite::semantic::TypeSharedPointer pointerType = std::make_shared<uranite::semantic::Type>( uranite::semantic::Type::Kind::Pointer, "" );
+	uranite::semantic::TypeSharedPointer mixedType = makeAapcsStructSemanticType( "Mixed", "aapcs.Mixed" );
+	uranite::semantic::TypeSharedPointer largeType = makeAapcsStructSemanticType( "Large", "aapcs.Large" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "aapcs-nonhfa-test";
+	addAapcsTypeLayout( moduleDefinition, "aapcs.Mixed", { int32Type, float64Type } );
+	addAapcsTypeLayout( moduleDefinition, "aapcs.Large", { int32Type, int64Type, float64Type, pointerType, int32Type } );
+	uranite::ir::mir::MIRExternFunction makeMixed;
+	makeMixed.functionName = "aapcs_make_mixed";
+	makeMixed.linkageName = "aapcs_make_mixed";
+	makeMixed.returnType = mixedType;
+	makeMixed.parameterTypes = { int32Type, float64Type };
+	uranite::ir::mir::MIRExternFunction checkMixed;
+	checkMixed.functionName = "aapcs_check_mixed";
+	checkMixed.linkageName = "aapcs_check_mixed";
+	checkMixed.returnType = float64Type;
+	checkMixed.parameterTypes = { mixedType };
+	uranite::ir::mir::MIRExternFunction makeLarge;
+	makeLarge.functionName = "aapcs_make_large8";
+	makeLarge.linkageName = "aapcs_make_large8";
+	makeLarge.returnType = largeType;
+	makeLarge.parameterTypes = { int64Type, int64Type, int64Type, int64Type, int64Type, int64Type, int64Type, int64Type };
+	uranite::ir::mir::MIRExternFunction mutateLarge;
+	mutateLarge.functionName = "aapcs_mutate_large";
+	mutateLarge.linkageName = "aapcs_mutate_large";
+	mutateLarge.returnType = int32Type;
+	mutateLarge.parameterTypes = { largeType };
+	moduleDefinition.externFunctions = { makeMixed, checkMixed, makeLarge, mutateLarge };
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	llvm::Module* generatedModule = codegen.getModule();
+	ASSERT_NE( generatedModule, nullptr );
+	EXPECT_TRUE( moduleVerifiesCleanly( generatedModule ) );
+	std::string ir = printModuleToString( generatedModule );
+	EXPECT_NE( ir.find( "declare [2 x i64] @aapcs_make_mixed(i32, double)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare double @aapcs_check_mixed([2 x i64])" ), std::string::npos );
+	EXPECT_NE(
+		ir.find( "declare void @aapcs_make_large8(ptr sret(%aapcs.Large) align 8, i64, i64, i64, i64, i64, i64, i64, i64)" ),
+		std::string::npos
+	);
+	EXPECT_NE( ir.find( "declare i32 @aapcs_mutate_large(ptr)" ), std::string::npos );
+	EXPECT_EQ( ir.find( "byval" ), std::string::npos );
+	EXPECT_EQ( ir.find( "{ i64, double }" ), std::string::npos );
+}
+
+TEST_F( IntegrationTest, AAPCS64ClassifyHfaAndNestedStructs ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "aarch64-linux-gnu" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "aapcs-classify-test";
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	llvm::Module* generatedModule = codegen.getModule();
+	ASSERT_NE( generatedModule, nullptr );
+	llvm::LLVMContext& llvmContext = generatedModule->getContext();
+	llvm::Type* floatType = llvm::Type::getFloatTy( llvmContext );
+	llvm::Type* doubleType = llvm::Type::getDoubleTy( llvmContext );
+	llvm::Type* int32Type = llvm::Type::getInt32Ty( llvmContext );
+	llvm::Type* int64Type = llvm::Type::getInt64Ty( llvmContext );
+	llvm::StructType* floats4Type = llvm::StructType::create( llvmContext, { floatType, floatType, floatType, floatType }, "AapcsFloats4" );
+	std::vector<llvm::Type*> classifiedFloats4 = codegen.classifyCAbiStruct( floats4Type );
+	ASSERT_EQ( classifiedFloats4.size(), 1u );
+	ASSERT_TRUE( classifiedFloats4[0]->isArrayTy() );
+	llvm::ArrayType* floats4Array = static_cast<llvm::ArrayType*>( classifiedFloats4[0] );
+	EXPECT_EQ( floats4Array->getNumElements(), 4u );
+	EXPECT_TRUE( floats4Array->getElementType()->isFloatTy() );
+	llvm::StructType* floatPairType = llvm::StructType::create( llvmContext, { floatType, floatType }, "AapcsFloatPair" );
+	llvm::StructType* nestedFloatsType = llvm::StructType::create(
+		llvmContext, { floatPairType, floatType, floatType }, "AapcsNestedFloats"
+	);
+	std::vector<llvm::Type*> classifiedNested = codegen.classifyCAbiStruct( nestedFloatsType );
+	ASSERT_EQ( classifiedNested.size(), 1u );
+	ASSERT_TRUE( classifiedNested[0]->isArrayTy() );
+	EXPECT_EQ( static_cast<llvm::ArrayType*>( classifiedNested[0] )->getNumElements(), 4u );
+	llvm::StructType* mixedFloatDoubleType = llvm::StructType::create(
+		llvmContext, { floatType, floatType, doubleType }, "AapcsMixedFloatDouble"
+	);
+	std::vector<llvm::Type*> classifiedMixed = codegen.classifyCAbiStruct( mixedFloatDoubleType );
+	ASSERT_EQ( classifiedMixed.size(), 1u );
+	ASSERT_TRUE( classifiedMixed[0]->isArrayTy() );
+	EXPECT_EQ( static_cast<llvm::ArrayType*>( classifiedMixed[0] )->getNumElements(), 2u );
+	EXPECT_TRUE( static_cast<llvm::ArrayType*>( classifiedMixed[0] )->getElementType()->isIntegerTy( 64 ) );
+	llvm::StructType* mixedType = llvm::StructType::create( llvmContext, { int32Type, doubleType }, "AapcsMixed" );
+	std::vector<llvm::Type*> classifiedI32Double = codegen.classifyCAbiStruct( mixedType );
+	ASSERT_EQ( classifiedI32Double.size(), 1u );
+	ASSERT_TRUE( classifiedI32Double[0]->isArrayTy() );
+	EXPECT_EQ( static_cast<llvm::ArrayType*>( classifiedI32Double[0] )->getNumElements(), 2u );
+	EXPECT_TRUE( static_cast<llvm::ArrayType*>( classifiedI32Double[0] )->getElementType()->isIntegerTy( 64 ) );
+	llvm::StructType* largeType = llvm::StructType::create(
+		llvmContext, { int64Type, int64Type, int64Type }, "AapcsLarge"
+	);
+	EXPECT_TRUE( codegen.classifyCAbiStruct( largeType ).empty() );
+	uranite::semantic::TypeSharedPointer floats4Semantic = makeAapcsStructSemanticType( "AapcsFloats4", "AapcsFloats4" );
+	uranite::ir::mir::MIRCodegen::CAbiReturnPlan returnPlan = codegen.planCAbiReturn( floats4Semantic );
+	EXPECT_TRUE( returnPlan.isHomogeneousFloatingAggregate );
+	EXPECT_EQ( returnPlan.homogeneousElementCount, 4u );
+	ASSERT_NE( returnPlan.returnType, nullptr );
+	EXPECT_TRUE( returnPlan.returnType->isArrayTy() );
+	EXPECT_EQ( returnPlan.sretType, nullptr );
+}
+
+TEST_F( IntegrationTest, AAPCS64HfaSpillConsumesRemainingFpRegisters ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "aarch64-linux-gnu" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "aapcs-spill-test";
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	llvm::Module* generatedModule = codegen.getModule();
+	ASSERT_NE( generatedModule, nullptr );
+	llvm::LLVMContext& llvmContext = generatedModule->getContext();
+	llvm::Type* doubleType = llvm::Type::getDoubleTy( llvmContext );
+	llvm::StructType* doubles3Type = llvm::StructType::create(
+		llvmContext, { doubleType, doubleType, doubleType }, "AapcsDoubles3"
+	);
+	uranite::semantic::TypeSharedPointer doubles3Semantic = makeAapcsStructSemanticType( "AapcsDoubles3", "AapcsDoubles3" );
+	uranite::semantic::TypeSharedPointer float64Type = std::make_shared<uranite::semantic::FloatType>( 64 );
+	codegen.resetCAbiRegisterState( false );
+	EXPECT_EQ( codegen.getRemainingGpRegisters(), 8 );
+	EXPECT_EQ( codegen.getRemainingSseRegisters(), 8 );
+	for( int scalarIndex = 0; scalarIndex < 6; scalarIndex++ ) {
+		uranite::ir::mir::MIRCodegen::CAbiParameterPlan scalarPlan = codegen.planCAbiParameter( float64Type );
+		EXPECT_FALSE( scalarPlan.spilledToStack );
+	}
+	EXPECT_EQ( codegen.getRemainingSseRegisters(), 2 );
+	uranite::ir::mir::MIRCodegen::CAbiParameterPlan hfaPlan = codegen.planCAbiParameter( doubles3Semantic );
+	EXPECT_TRUE( hfaPlan.isHomogeneousFloatingAggregate );
+	EXPECT_TRUE( hfaPlan.spilledToStack );
+	EXPECT_EQ( codegen.getRemainingSseRegisters(), 0 );
+	ASSERT_EQ( hfaPlan.abiTypes.size(), 1u );
+	ASSERT_TRUE( hfaPlan.abiTypes[0]->isArrayTy() );
+	EXPECT_EQ( static_cast<llvm::ArrayType*>( hfaPlan.abiTypes[0] )->getNumElements(), 3u );
+	EXPECT_TRUE( static_cast<llvm::ArrayType*>( hfaPlan.abiTypes[0] )->getElementType()->isDoubleTy() );
+	uranite::ir::mir::MIRCodegen::CAbiParameterPlan trailingPlan = codegen.planCAbiParameter( float64Type );
+	EXPECT_TRUE( trailingPlan.spilledToStack );
+	EXPECT_EQ( codegen.getRemainingSseRegisters(), 0 );
+}
+
+TEST_F( IntegrationTest, AAPCS64AlignedCompositeEvenRegisterRounding ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "aarch64-linux-gnu" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "aapcs-align-test";
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	llvm::Module* generatedModule = codegen.getModule();
+	ASSERT_NE( generatedModule, nullptr );
+	llvm::LLVMContext& llvmContext = generatedModule->getContext();
+	llvm::Type* int128Type = llvm::Type::getIntNTy( llvmContext, 128 );
+	llvm::Type* doubleType = llvm::Type::getDoubleTy( llvmContext );
+	llvm::Type* int32Type = llvm::Type::getInt32Ty( llvmContext );
+	llvm::StructType* alignedType = llvm::StructType::create( llvmContext, { int128Type }, "AapcsAligned16" );
+	llvm::StructType* mixedType = llvm::StructType::create( llvmContext, { int32Type, doubleType }, "AapcsMixedAlign" );
+	const llvm::DataLayout& dataLayout = generatedModule->getDataLayout();
+	EXPECT_EQ( dataLayout.getABITypeAlign( alignedType ).value(), 16u );
+	EXPECT_EQ( dataLayout.getTypeAllocSize( alignedType ), 16u );
+	EXPECT_EQ( dataLayout.getABITypeAlign( mixedType ).value(), 8u );
+	uranite::semantic::TypeSharedPointer alignedSemantic = makeAapcsStructSemanticType( "AapcsAligned16", "AapcsAligned16" );
+	uranite::semantic::TypeSharedPointer mixedSemantic = makeAapcsStructSemanticType( "AapcsMixedAlign", "AapcsMixedAlign" );
+	uranite::semantic::TypeSharedPointer int64Type = std::make_shared<uranite::semantic::IntegerType>( 64, true );
+	codegen.resetCAbiRegisterState( false );
+	uranite::ir::mir::MIRCodegen::CAbiParameterPlan firstScalar = codegen.planCAbiParameter( int64Type );
+	EXPECT_FALSE( firstScalar.spilledToStack );
+	EXPECT_EQ( codegen.getRemainingGpRegisters(), 7 );
+	uranite::ir::mir::MIRCodegen::CAbiParameterPlan alignedPlan = codegen.planCAbiParameter( alignedSemantic );
+	EXPECT_FALSE( alignedPlan.spilledToStack );
+	ASSERT_EQ( alignedPlan.abiTypes.size(), 1u );
+	ASSERT_TRUE( alignedPlan.abiTypes[0]->isArrayTy() );
+	EXPECT_EQ( codegen.getRemainingGpRegisters(), 4 );
+	codegen.resetCAbiRegisterState( false );
+	codegen.planCAbiParameter( int64Type );
+	uranite::ir::mir::MIRCodegen::CAbiParameterPlan mixedPlan = codegen.planCAbiParameter( mixedSemantic );
+	EXPECT_FALSE( mixedPlan.spilledToStack );
+	EXPECT_EQ( codegen.getRemainingGpRegisters(), 5 );
+}
+
+TEST_F( IntegrationTest, AAPCS64SretDoesNotConsumeGpRegisters ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "aarch64-linux-gnu" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "aapcs-sret-test";
+	ASSERT_TRUE( codegen.generate( moduleDefinition ) );
+	uranite::semantic::TypeSharedPointer int64Type = std::make_shared<uranite::semantic::IntegerType>( 64, true );
+	codegen.resetCAbiRegisterState( true );
+	EXPECT_EQ( codegen.getRemainingGpRegisters(), 8 );
+	EXPECT_EQ( codegen.getRemainingSseRegisters(), 8 );
+	for( int scalarIndex = 0; scalarIndex < 8; scalarIndex++ ) {
+		uranite::ir::mir::MIRCodegen::CAbiParameterPlan scalarPlan = codegen.planCAbiParameter( int64Type );
+		EXPECT_FALSE( scalarPlan.spilledToStack );
+	}
+	EXPECT_EQ( codegen.getRemainingGpRegisters(), 0 );
+	uranite::ir::mir::MIRCodegen::CAbiParameterPlan ninthPlan = codegen.planCAbiParameter( int64Type );
+	EXPECT_TRUE( ninthPlan.spilledToStack );
+}
+
+TEST_F( IntegrationTest, AAPCS64UnsupportedTargetEmitsDiagnostic ) {
+	uranite::diagnostic::Engine diagnosticEngine( 100, 100 );
+	diagnosticEngine.setConsolPrintable( false );
+	uranite::semantic::Analyzer semanticAnalyzer( diagnosticEngine );
+	uranite::ir::mir::MIRCodegen codegen( semanticAnalyzer, diagnosticEngine );
+	codegen.setTargetTriple( "riscv64-linux-gnu" );
+	EXPECT_EQ( codegen.getTargetAbiKind(), uranite::ir::mir::TargetAbiKind::Unsupported );
+	uranite::semantic::TypeSharedPointer float32Type = std::make_shared<uranite::semantic::FloatType>( 32 );
+	uranite::semantic::TypeSharedPointer floats4Type = makeAapcsStructSemanticType( "Floats4", "aapcs.Floats4" );
+	uranite::ir::mir::MIRModuleDefinition moduleDefinition;
+	moduleDefinition.moduleName = "unsupported-target-test";
+	addAapcsTypeLayout( moduleDefinition, "aapcs.Floats4", { float32Type, float32Type, float32Type, float32Type } );
+	uranite::ir::mir::MIRExternFunction checkFloats4;
+	checkFloats4.functionName = "unsupported_check_floats4";
+	checkFloats4.linkageName = "unsupported_check_floats4";
+	checkFloats4.returnType = float32Type;
+	checkFloats4.parameterTypes = { floats4Type };
+	moduleDefinition.externFunctions = { checkFloats4 };
+	EXPECT_FALSE( codegen.generate( moduleDefinition ) );
+	EXPECT_GT( diagnosticEngine.errorCount(), 0u );
+	bool foundUnsupportedMessage = false;
+	for( const uranite::diagnostic::Diagnostic& entry : diagnosticEngine.diagnostics() ) {
+		if( entry.messages.find( "unsupported target triple" ) != std::string::npos ) {
+			foundUnsupportedMessage = true;
+		}
+	}
+	EXPECT_TRUE( foundUnsupportedMessage );
+}
+
+TEST_F( IntegrationTest, AAPCS64IndirectExternSharesCallPlan ) {
+	std::string ir = this->emitLLVMForTarget(
+		"package main\n"
+		"public struct Floats4:\n"
+		"    public F32 a\n"
+		"    public F32 b\n"
+		"    public F32 c\n"
+		"    public F32 d\n"
+		"public struct Large:\n"
+		"    public I32 code\n"
+		"    public I64 count\n"
+		"    public F64 weight\n"
+		"    public *U8 label\n"
+		"    public I32 tail\n"
+		"public struct Doubles3:\n"
+		"    public F64 a\n"
+		"    public F64 b\n"
+		"    public F64 c\n"
+		"extern function ffi_test_make_floats4( F32 a, F32 b, F32 c, F32 d ) -> Floats4\n"
+		"extern function ffi_test_check_floats4( Floats4 value ) -> F32\n"
+		"extern function ffi_test_make_large( I32 code, I64 count, F64 weight, *U8 label, I32 tail ) -> Large\n"
+		"extern function ffi_test_mutate_large( Large value ) -> I32\n"
+		"extern function ffi_test_make_doubles3( F64 a, F64 b, F64 c ) -> Doubles3\n"
+		"extern function ffi_test_spill_hfa( F64 a, F64 b, F64 c, F64 d, F64 e, F64 f, Doubles3 value, F64 tail ) -> F64\n"
+		"public function main() -> I32:\n"
+		"    Floats4 floats = ffi_test_make_floats4( 1.0 as F32, 2.0 as F32, 3.0 as F32, 4.0 as F32 )\n"
+		"    extern function( Floats4 ) -> F32 checkPointer = ffi_test_check_floats4 as extern function( Floats4 ) -> F32\n"
+		"    F32 sum = checkPointer( floats )\n"
+		"    Large large = ffi_test_make_large( 3 as I32, 7, 1.5, 0 as *U8, 9 as I32 )\n"
+		"    extern function( Large ) -> I32 mutatePointer = ffi_test_mutate_large as extern function( Large ) -> I32\n"
+		"    I32 mutated = mutatePointer( large )\n"
+		"    Doubles3 doubles = ffi_test_make_doubles3( 1.0, 2.0, 3.0 )\n"
+		"    F64 spillSum = ffi_test_spill_hfa( 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, doubles, 7.0 )\n"
+		"    return mutated + sum as I32 + spillSum as I32\n",
+		"aarch64-linux-gnu"
+	);
+	ASSERT_FALSE( ir.empty() );
+	EXPECT_NE( ir.find( "target triple = \"aarch64-linux-gnu\"" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare [4 x float] @ffi_test_make_floats4(float, float, float, float)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare float @ffi_test_check_floats4([4 x float])" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare i32 @ffi_test_mutate_large(ptr)" ), std::string::npos );
+	EXPECT_NE( ir.find( "declare [3 x double] @ffi_test_make_doubles3(double, double, double)" ), std::string::npos );
+	EXPECT_NE(
+		ir.find( "declare double @ffi_test_spill_hfa(double, double, double, double, double, double, [3 x double], double)" ),
+		std::string::npos
+	);
+	EXPECT_NE( ir.find( "abi.byref.copy" ), std::string::npos );
+	EXPECT_NE( ir.find( "(ptr %abi.byref.copy)" ), std::string::npos );
+	EXPECT_NE( ir.find( "llvm.memcpy.p0.p0.i64(ptr %abi.byref.copy" ), std::string::npos );
+	EXPECT_NE( ir.find( "load [4 x float]" ), std::string::npos );
+	EXPECT_NE( ir.find( "load [3 x double]" ), std::string::npos );
+	EXPECT_EQ( ir.find( "byval" ), std::string::npos );
+	EXPECT_EQ( ir.find( "<2 x float>" ), std::string::npos );
 }
 
 TEST_F( IntegrationTest, CAbiLoopStructReturnsDoNotAlias ) {
