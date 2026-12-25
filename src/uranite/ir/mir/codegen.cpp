@@ -20,6 +20,7 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Triple.h>
 
 #include "uranite/common/enum-value.hpp"
 #include "uranite/ir/mir/codegen.hpp"
@@ -37,12 +38,43 @@ namespace uranite::ir::mir {
 	
 	void MIRCodegen::setTargetTriple( const std::string& triple ) {
 		this->targetTriple_ = triple;
+		if( triple.empty() == false ) {
+			this->currentTargetAbiKind = MIRCodegen::targetAbiKindForTriple( triple );
+		}
+	}
+	
+	TargetAbiKind MIRCodegen::targetAbiKindForTriple( const std::string& triple ) {
+		llvm::Triple llvmTriple( triple );
+		switch( llvmTriple.getArch() ) {
+			case llvm::Triple::ArchType::x86_64:
+				return TargetAbiKind::SysVAMD64;
+			case llvm::Triple::ArchType::aarch64:
+			case llvm::Triple::ArchType::aarch64_be:
+				return TargetAbiKind::AAPCS64;
+			default:
+				return TargetAbiKind::Unsupported;
+		}
+	}
+	
+	TargetAbiKind MIRCodegen::getTargetAbiKind() const {
+		return this->currentTargetAbiKind;
+	}
+	
+	int MIRCodegen::getRemainingGpRegisters() const {
+		return this->remainingGpRegisters;
+	}
+	
+	int MIRCodegen::getRemainingSseRegisters() const {
+		return this->remainingSseRegisters;
 	}
 	
 	bool MIRCodegen::generate( MIRModuleDefinition& mirModule ) {
 		this->llvmModule = std::make_unique<llvm::Module>( mirModule.moduleName, this->llvmContext );
 		std::string resolvedTriple = this->targetTriple_.empty() ? llvm::sys::getDefaultTargetTriple() : this->targetTriple_;
 		this->llvmModule->setTargetTriple( resolvedTriple );
+		this->currentTargetAbiKind = MIRCodegen::targetAbiKindForTriple( resolvedTriple );
+		this->unsupportedCAbiBoundaryReported = false;
+		this->unsupportedCAbiBoundarySeen = false;
 		llvm::InitializeAllTargetInfos();
 		llvm::InitializeAllTargets();
 		llvm::InitializeAllTargetMCs();
@@ -55,6 +87,9 @@ namespace uranite::ir::mir {
 			);
 			this->llvmModule->setDataLayout( targetMachine->createDataLayout() );
 			delete targetMachine;
+		}
+		else {
+			this->llvmModule->setDataLayout( resolvedTriple );
 		}
 		this->functionResolutionMap.clear();
 		this->structTypeCache.clear();
@@ -1123,6 +1158,9 @@ namespace uranite::ir::mir {
 				fmt::print( stderr, "mir codegen: llvm module verification failed: {}\n", verifyStream.str() );
 				return false;
 			}
+		}
+		if( this->unsupportedCAbiBoundarySeen == true ) {
+			return false;
 		}
 		return true;
 	}
@@ -4351,7 +4389,119 @@ namespace uranite::ir::mir {
 		}
 	}
 	
+	void MIRCodegen::reportUnsupportedCAbiStructBoundary( llvm::StructType* structType ) {
+		this->unsupportedCAbiBoundarySeen = true;
+		if( this->unsupportedCAbiBoundaryReported == true ) {
+			return;
+		}
+		this->unsupportedCAbiBoundaryReported = true;
+		std::string boundaryName = structType != nullptr ? structType->getName().str() : std::string( "<unknown>" );
+		this->diagnosticEngine.error(
+			nullptr,
+			fmt::format(
+				"unsupported target triple \"{}\": no C-ABI struct classification is available for struct {}; "
+				"refusing to silently apply x86-64 SysV AMD64 rules to this target",
+				this->llvmModule != nullptr ? this->llvmModule->getTargetTriple() : this->targetTriple_, boundaryName
+			),
+			"restrict --target to an x86_64 (SysV AMD64) or aarch64/arm64 (AAPCS64) triple for extern struct boundaries"
+		);
+	}
+	
+	MIRCodegen::HomogeneousFloatingAggregateInfo MIRCodegen::classifyHomogeneousFloatingAggregate( llvm::StructType* structType ) {
+		HomogeneousFloatingAggregateInfo info;
+		if( structType == nullptr || structType->isOpaque() || structType->getNumElements() == 0 ) {
+			return info;
+		}
+		const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+		std::vector<std::pair<llvm::Type*, uint64_t>> leaves;
+		std::function<void( llvm::Type*, uint64_t )> flattenType =
+			[&]( llvm::Type* fieldType, uint64_t fieldOffset ) {
+				if( fieldType->isStructTy() && fieldType->isSized() ) {
+					llvm::StructType* nestedStruct = static_cast<llvm::StructType*>( fieldType );
+					const llvm::StructLayout* nestedLayout = dataLayout.getStructLayout( nestedStruct );
+					for( unsigned nestedIndex = 0; nestedIndex < nestedStruct->getNumElements(); nestedIndex++ ) {
+						flattenType( nestedStruct->getElementType( nestedIndex ), fieldOffset + nestedLayout->getElementOffset( nestedIndex ) );
+					}
+					return;
+				}
+				if( fieldType->isArrayTy() ) {
+					llvm::ArrayType* arrayType = static_cast<llvm::ArrayType*>( fieldType );
+					uint64_t elementSize = dataLayout.getTypeAllocSize( arrayType->getElementType() );
+					for( uint64_t elementIndex = 0; elementIndex < arrayType->getNumElements(); elementIndex++ ) {
+						flattenType( arrayType->getElementType(), fieldOffset + elementIndex * elementSize );
+					}
+					return;
+				}
+				leaves.push_back( std::make_pair( fieldType, fieldOffset ) );
+			};
+		const llvm::StructLayout* structLayout = dataLayout.getStructLayout( structType );
+		for( unsigned fieldIndex = 0; fieldIndex < structType->getNumElements(); fieldIndex++ ) {
+			flattenType( structType->getElementType( fieldIndex ), structLayout->getElementOffset( fieldIndex ) );
+		}
+		if( leaves.empty() || leaves.size() > 4 ) {
+			return info;
+		}
+		llvm::Type* elementType = leaves[0].first;
+		if( elementType->isFloatTy() == false && elementType->isDoubleTy() == false ) {
+			return info;
+		}
+		uint64_t elementSize = dataLayout.getTypeAllocSize( elementType );
+		if( elementSize == 0 ) {
+			return info;
+		}
+		for( size_t leafIndex = 0; leafIndex < leaves.size(); leafIndex++ ) {
+			if( leaves[leafIndex].first != elementType ) {
+				return info;
+			}
+			if( leaves[leafIndex].second != leafIndex * elementSize ) {
+				return info;
+			}
+		}
+		if( dataLayout.getTypeAllocSize( structType ) != leaves.size() * elementSize ) {
+			return info;
+		}
+		info.isHfa = true;
+		info.elementType = elementType;
+		info.elementCount = leaves.size();
+		return info;
+	}
+	
+	std::vector<llvm::Type*> MIRCodegen::classifyCAbiStructAAPCS64( llvm::StructType* structType ) {
+		std::vector<llvm::Type*> abiTypes;
+		if( structType == nullptr || structType->isOpaque() ) {
+			return abiTypes;
+		}
+		HomogeneousFloatingAggregateInfo hfaInfo = this->classifyHomogeneousFloatingAggregate( structType );
+		if( hfaInfo.isHfa ) {
+			abiTypes.push_back( llvm::ArrayType::get( hfaInfo.elementType, hfaInfo.elementCount ) );
+			return abiTypes;
+		}
+		const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+		uint64_t structSize = dataLayout.getTypeAllocSize( structType );
+		if( structSize == 0 || structSize > 16 ) {
+			return abiTypes;
+		}
+		if( structSize <= 8 ) {
+			abiTypes.push_back( llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( structSize * 8 ) ) );
+		}
+		else if( structSize == 16 ) {
+			abiTypes.push_back( llvm::ArrayType::get( llvm::Type::getInt64Ty( this->llvmContext ), 2 ) );
+		}
+		else {
+			abiTypes.push_back( llvm::Type::getInt64Ty( this->llvmContext ) );
+			abiTypes.push_back( llvm::Type::getIntNTy( this->llvmContext, static_cast<unsigned>( ( structSize - 8 ) * 8 ) ) );
+		}
+		return abiTypes;
+	}
+	
 	std::vector<llvm::Type*> MIRCodegen::classifyCAbiStruct( llvm::StructType* structType ) {
+		if( this->currentTargetAbiKind == TargetAbiKind::AAPCS64 ) {
+			return this->classifyCAbiStructAAPCS64( structType );
+		}
+		if( this->currentTargetAbiKind == TargetAbiKind::Unsupported ) {
+			this->reportUnsupportedCAbiStructBoundary( structType );
+			return std::vector<llvm::Type*>();
+		}
 		std::vector<llvm::Type*> abiTypes;
 		if( structType == nullptr || structType->isOpaque() ) {
 			return abiTypes;
@@ -4433,6 +4583,12 @@ namespace uranite::ir::mir {
 	void MIRCodegen::resetCAbiRegisterState( bool hasSret ) {
 		this->pendingByvalIndexes.clear();
 		this->pendingByvalTypes.clear();
+		if( this->currentTargetAbiKind == TargetAbiKind::AAPCS64 ) {
+			// x0-x7 and v0-v7; the sret pointer lives in dedicated x8.
+			this->remainingGpRegisters = 8;
+			this->remainingSseRegisters = 8;
+			return;
+		}
 		this->remainingGpRegisters = hasSret ? 5 : 6;
 		this->remainingSseRegisters = 8;
 	}
@@ -4453,6 +4609,46 @@ namespace uranite::ir::mir {
 			originalStructType = llvm::StructType::getTypeByName( this->llvmContext, returnType->name );
 		}
 		plan.originalStructType = originalStructType;
+		if( this->currentTargetAbiKind == TargetAbiKind::Unsupported ) {
+			this->reportUnsupportedCAbiStructBoundary( originalStructType );
+			if( originalStructType != nullptr ) {
+				plan.sretType = originalStructType;
+				plan.returnType = llvm::Type::getVoidTy( this->llvmContext );
+			}
+			return plan;
+		}
+		if( this->currentTargetAbiKind == TargetAbiKind::AAPCS64 ) {
+			if( originalStructType == nullptr || originalStructType->isOpaque() ) {
+				return plan;
+			}
+			HomogeneousFloatingAggregateInfo hfaInfo = this->classifyHomogeneousFloatingAggregate( originalStructType );
+			if( hfaInfo.isHfa ) {
+				llvm::Type* hfaArrayType = llvm::ArrayType::get( hfaInfo.elementType, hfaInfo.elementCount );
+				plan.isHomogeneousFloatingAggregate = true;
+				plan.homogeneousElementCount = hfaInfo.elementCount;
+				plan.homogeneousElementType = hfaInfo.elementType;
+				plan.eightbytes.push_back( hfaArrayType );
+				plan.returnType = hfaArrayType;
+				return plan;
+			}
+			const llvm::DataLayout& aapcsDataLayout = this->llvmModule->getDataLayout();
+			if( aapcsDataLayout.getTypeAllocSize( originalStructType ) > 16 ) {
+				plan.sretType = originalStructType;
+				plan.returnType = llvm::Type::getVoidTy( this->llvmContext );
+				return plan;
+			}
+			plan.eightbytes = this->classifyCAbiStructAAPCS64( originalStructType );
+			if( plan.eightbytes.size() == 1 ) {
+				plan.returnType = plan.eightbytes[0];
+			}
+			else if( plan.eightbytes.size() > 1 ) {
+				plan.returnType = llvm::StructType::get( this->llvmContext, plan.eightbytes );
+			}
+			else {
+				plan.returnType = originalStructType;
+			}
+			return plan;
+		}
 		plan.eightbytes = this->classifyCAbiStruct( originalStructType );
 		if( plan.eightbytes.size() == 1 ) {
 			plan.returnType = plan.eightbytes[0];
@@ -4473,8 +4669,104 @@ namespace uranite::ir::mir {
 		return plan;
 	}
 	
-	MIRCodegen::CAbiParameterPlan MIRCodegen::planCAbiParameter( semantic::TypeSharedPointer parameterType ) {
+	MIRCodegen::CAbiParameterPlan MIRCodegen::planCAbiParameterAAPCS64( semantic::TypeSharedPointer parameterType ) {
 		CAbiParameterPlan plan;
+		if( parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct ) {
+			std::string structTypeName = parameterType->qualified.empty() ? parameterType->name : parameterType->qualified;
+			llvm::StructType* cStructType = llvm::StructType::getTypeByName( this->llvmContext, structTypeName );
+			if( cStructType == nullptr ) {
+				cStructType = llvm::StructType::getTypeByName( this->llvmContext, parameterType->name );
+			}
+			if( cStructType != nullptr && cStructType->isOpaque() == false ) {
+				plan.originalStructType = cStructType;
+				const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+				uint64_t structSize = dataLayout.getTypeAllocSize( cStructType );
+				HomogeneousFloatingAggregateInfo hfaInfo = this->classifyHomogeneousFloatingAggregate( cStructType );
+				if( hfaInfo.isHfa ) {
+					llvm::Type* hfaArrayType = llvm::ArrayType::get( hfaInfo.elementType, hfaInfo.elementCount );
+					plan.isHomogeneousFloatingAggregate = true;
+					plan.homogeneousElementCount = hfaInfo.elementCount;
+					plan.homogeneousElementType = hfaInfo.elementType;
+					plan.eightbytes.push_back( hfaArrayType );
+					plan.abiTypes.push_back( hfaArrayType );
+					int requiredRegisters = static_cast<int>( hfaInfo.elementCount );
+					if( requiredRegisters > this->remainingSseRegisters ) {
+						// Whole-aggregate spill: remaining FP registers are consumed, no backfill.
+						plan.spilledToStack = true;
+						this->remainingSseRegisters = 0;
+					}
+					else {
+						this->remainingSseRegisters -= requiredRegisters;
+					}
+					return plan;
+				}
+				if( structSize > 16 ) {
+					plan.abiTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+					plan.passedByReferenceCopy = true;
+					return plan;
+				}
+				if( structSize > 0 ) {
+					std::vector<llvm::Type*> abiTypes = this->classifyCAbiStructAAPCS64( cStructType );
+					int requiredGpRegisters = structSize > 8 ? 2 : 1;
+					uint64_t abiAlignment = dataLayout.getABITypeAlign( cStructType ).value();
+					if( abiAlignment >= 16 && requiredGpRegisters == 2 ) {
+						int usedGpRegisters = 8 - this->remainingGpRegisters;
+						if( usedGpRegisters % 2 == 1 && this->remainingGpRegisters > 0 ) {
+							this->remainingGpRegisters--;
+						}
+					}
+					if( requiredGpRegisters > this->remainingGpRegisters ) {
+						plan.spilledToStack = true;
+						this->remainingGpRegisters = 0;
+					}
+					else {
+						this->remainingGpRegisters -= requiredGpRegisters;
+					}
+					plan.eightbytes = abiTypes;
+					plan.abiTypes = abiTypes;
+					return plan;
+				}
+			}
+		}
+		llvm::Type* expectedType = this->toLLVMType( parameterType );
+		plan.abiTypes.push_back( expectedType );
+		if( expectedType->isIntegerTy() || expectedType->isPointerTy() ) {
+			if( this->remainingGpRegisters <= 0 ) {
+				plan.spilledToStack = true;
+			}
+			else {
+				this->remainingGpRegisters--;
+			}
+		}
+		else if( expectedType->isFloatingPointTy() || expectedType->isVectorTy() ) {
+			if( this->remainingSseRegisters <= 0 ) {
+				plan.spilledToStack = true;
+			}
+			else {
+				this->remainingSseRegisters--;
+			}
+		}
+		return plan;
+	}
+	
+	MIRCodegen::CAbiParameterPlan MIRCodegen::planCAbiParameter( semantic::TypeSharedPointer parameterType ) {
+		if( this->currentTargetAbiKind == TargetAbiKind::AAPCS64 ) {
+			return this->planCAbiParameterAAPCS64( parameterType );
+		}
+		CAbiParameterPlan plan;
+		if( this->currentTargetAbiKind == TargetAbiKind::Unsupported &&
+			parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct ) {
+			std::string structTypeName = parameterType->qualified.empty() ? parameterType->name : parameterType->qualified;
+			llvm::StructType* cStructType = llvm::StructType::getTypeByName( this->llvmContext, structTypeName );
+			if( cStructType == nullptr ) {
+				cStructType = llvm::StructType::getTypeByName( this->llvmContext, parameterType->name );
+			}
+			this->reportUnsupportedCAbiStructBoundary( cStructType );
+			plan.originalStructType = cStructType;
+			plan.abiTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+			plan.byvalType = cStructType;
+			return plan;
+		}
 		if( parameterType != nullptr && parameterType->kind == semantic::Type::Kind::Struct ) {
 			std::string structTypeName = parameterType->qualified.empty() ? parameterType->name : parameterType->qualified;
 			llvm::StructType* cStructType = llvm::StructType::getTypeByName( this->llvmContext, structTypeName );
@@ -4530,6 +4822,30 @@ namespace uranite::ir::mir {
 	
 	void MIRCodegen::appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments ) {
 		CAbiParameterPlan plan = this->planCAbiParameter( parameterType );
+		if( plan.passedByReferenceCopy == true ) {
+			// AAPCS64 >16B composite: pass a pointer to a private copy so
+			// callee mutations cannot affect caller storage.
+			llvm::Value* copyValue = argumentValue;
+			if( plan.originalStructType != nullptr ) {
+				llvm::Value* copyStorage = this->allocateHeapStructStorage( plan.originalStructType, "abi.byref.copy" );
+				if( argumentValue != nullptr && argumentValue->getType()->isPointerTy() ) {
+					const llvm::DataLayout& dataLayout = this->llvmModule->getDataLayout();
+					uint64_t copySize = dataLayout.getTypeAllocSize( plan.originalStructType );
+					this->irBuilder.CreateCall( this->getOrCreateMemcpy(), {
+						copyStorage, argumentValue,
+						llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), copySize ),
+						this->irBuilder.getFalse()
+					} );
+				}
+				else if( argumentValue != nullptr && argumentValue->getType() == plan.originalStructType ) {
+					this->irBuilder.CreateStore( argumentValue, copyStorage );
+				}
+				copyValue = copyStorage;
+			}
+			paramTypes.push_back( llvm::PointerType::getUnqual( this->llvmContext ) );
+			arguments.push_back( copyValue );
+			return;
+		}
 		if( plan.byvalType != nullptr ) {
 			paramTypes.push_back( plan.abiTypes[0] );
 			arguments.push_back( argumentValue );
