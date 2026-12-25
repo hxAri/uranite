@@ -40,6 +40,20 @@
 
 namespace uranite::ir::mir {
 	
+	/**
+	 * @brief Calling convention kind selected from the LLVM target triple.
+	 *
+	 * `SysVAMD64` is the x86-64 System V AMD64 ABI. `AAPCS64` is the ARM64
+	 * Procedure Call Standard (AArch64 PCS). `Unsupported` covers every other
+	 * architecture: C-ABI struct boundaries there must produce a compiler
+	 * diagnostic instead of silently reusing SysV AMD64 eightbyte rules.
+	 */
+	enum class TargetAbiKind {
+		SysVAMD64,
+		AAPCS64,
+		Unsupported
+	};
+	
 	/** @brief Generates LLVM IR from the MIR control-flow graph representation. */
 	class MIRCodegen {
 	public:
@@ -62,16 +76,86 @@ namespace uranite::ir::mir {
 		bool writeObject( const std::string& filename );
 		
 		/**
-		 * @brief Classifies a C struct into SysV AMD64 eightbyte types.
+		 * @brief Selects the C-ABI kind for a target triple string.
 		 *
-		 * Recursively flattens true nested LLVM struct types (for example
-		 * `{ { float, float }, double }`) so each eightbyte is classified
-		 * from its innermost scalar fields.
+		 * `x86_64` triples map to `SysVAMD64`; `aarch64`/`arm64` triples map
+		 * to `AAPCS64`; every other architecture maps to `Unsupported`.
+		 *
+		 * @param triple LLVM target triple (for example `aarch64-linux-gnu`).
+		 * @return The ABI kind governing C struct boundaries for that triple.
+		 */
+		static TargetAbiKind targetAbiKindForTriple( const std::string& triple );
+		
+		/** @brief Returns the ABI kind selected by the current target triple. */
+		TargetAbiKind getTargetAbiKind() const;
+		
+		/** @brief Remaining general-purpose registers in the current call plan. */
+		int getRemainingGpRegisters() const;
+		
+		/** @brief Remaining SSE / SIMD-FP registers in the current call plan. */
+		int getRemainingSseRegisters() const;
+		
+		/**
+		 * @brief Classifies a C struct for the selected target ABI.
+		 *
+		 * On `SysVAMD64` this recursively flattens true nested LLVM struct
+		 * types (for example `{ { float, float }, double }`) so each
+		 * eightbyte is classified from its innermost scalar fields. On
+		 * `AAPCS64` homogeneous floating-point aggregates classify to a
+		 * single `[N x float]`/`[N x double]` array type and other small
+		 * composites classify to `i64`/`[2 x i64]` register chunks. On
+		 * `Unsupported` targets this reports a compiler diagnostic and
+		 * returns no register classification.
 		 *
 		 * @param structType LLVM struct type with the exact C layout.
-		 * @return One LLVM type per eightbyte, or empty when the struct must be passed indirectly (>16 bytes).
+		 * @return Register types for the struct, or empty when the struct must be passed indirectly.
 		 */
 		std::vector<llvm::Type*> classifyCAbiStruct( llvm::StructType* structType );
+		
+		/** @brief SysV AMD64 lowering plan for one C ABI parameter. */
+		struct CAbiParameterPlan {
+			/** @brief LLVM parameter types contributed by this argument. */
+			std::vector<llvm::Type*> abiTypes;
+			/** @brief Flattened eightbytes / register chunks when passed in registers. */
+			std::vector<llvm::Type*> eightbytes;
+			/** @brief Struct type passed indirectly byval (SysV AMD64 only), or nullptr. */
+			llvm::StructType* byvalType = nullptr;
+			/** @brief Original struct type when this argument is a C struct. */
+			llvm::StructType* originalStructType = nullptr;
+			/** @brief True for an AAPCS64 homogeneous floating-point aggregate. */
+			bool isHomogeneousFloatingAggregate = false;
+			/** @brief Homogeneous element count for an HFA argument. */
+			size_t homogeneousElementCount = 0;
+			/** @brief Homogeneous element type (`float` or `double`) for an HFA argument. */
+			llvm::Type* homogeneousElementType = nullptr;
+			/** @brief True when AAPCS64 passes a private copy by reference (>16B non-HFA). */
+			bool passedByReferenceCopy = false;
+			/** @brief True when the whole argument spills to the stack (AAPCS64). */
+			bool spilledToStack = false;
+		};
+		/** @brief SysV AMD64 / AAPCS64 lowering plan for a C ABI return value. */
+		struct CAbiReturnPlan {
+			/** @brief LLVM return type (coerced eightbyte, struct, void for sret, or native). */
+			llvm::Type* returnType = nullptr;
+			/** @brief Hidden sret struct type, or nullptr when returned in registers. */
+			llvm::StructType* sretType = nullptr;
+			/** @brief Original struct type when the return value is a struct. */
+			llvm::StructType* originalStructType = nullptr;
+			/** @brief Flattened eightbytes / register chunks for a register return. */
+			std::vector<llvm::Type*> eightbytes;
+			/** @brief True for an AAPCS64 homogeneous floating-point aggregate. */
+			bool isHomogeneousFloatingAggregate = false;
+			/** @brief Homogeneous element count for an HFA return. */
+			size_t homogeneousElementCount = 0;
+			/** @brief Homogeneous element type (`float` or `double`) for an HFA return. */
+			llvm::Type* homogeneousElementType = nullptr;
+		};
+		/** @brief Resets per-call ABI register accounting and deferred attributes. */
+		void resetCAbiRegisterState( bool hasSret );
+		/** @brief Plans one C ABI parameter, consuming its ABI registers. */
+		CAbiParameterPlan planCAbiParameter( semantic::TypeSharedPointer parameterType );
+		/** @brief Plans a C ABI return value (register chunks or sret). */
+		CAbiReturnPlan planCAbiReturn( semantic::TypeSharedPointer returnType );
 	
 	private:
 		
@@ -125,40 +209,44 @@ namespace uranite::ir::mir {
 		 * @return Heap pointer written by, or holding, this dynamic struct value.
 		 */
 		llvm::Value* allocateHeapStructStorage( llvm::Type* structType, const std::string& name );
-		/** @brief SysV AMD64 lowering plan for one C ABI parameter. */
-		struct CAbiParameterPlan {
-			/** @brief LLVM parameter types contributed by this argument. */
-			std::vector<llvm::Type*> abiTypes;
-			/** @brief Flattened eightbytes when the value is passed in registers. */
-			std::vector<llvm::Type*> eightbytes;
-			/** @brief Struct type passed indirectly byval, or nullptr. */
-			llvm::StructType* byvalType = nullptr;
+		/** @brief AAPCS64 homogeneous floating-point aggregate classification. */
+		struct HomogeneousFloatingAggregateInfo {
+			/** @brief True when the struct is a single-element-kind float/double HFA. */
+			bool isHfa = false;
+			/** @brief Shared leaf element type (`float` or `double`). */
+			llvm::Type* elementType = nullptr;
+			/** @brief Number of homogeneous leaf elements (1..4 for an HFA). */
+			size_t elementCount = 0;
 		};
-		/** @brief SysV AMD64 lowering plan for a C ABI return value. */
-		struct CAbiReturnPlan {
-			/** @brief LLVM return type (coerced eightbyte, struct, void for sret, or native). */
-			llvm::Type* returnType = nullptr;
-			/** @brief Hidden sret struct type, or nullptr when returned in registers. */
-			llvm::StructType* sretType = nullptr;
-			/** @brief Original struct type when the return value is a struct. */
-			llvm::StructType* originalStructType = nullptr;
-			/** @brief Flattened eightbytes for a register return. */
-			std::vector<llvm::Type*> eightbytes;
-		};
-		/** @brief Resets per-call SysV register accounting and deferred attributes. */
-		void resetCAbiRegisterState( bool hasSret );
-		/** @brief Plans one C ABI parameter, consuming its SysV registers. */
-		CAbiParameterPlan planCAbiParameter( semantic::TypeSharedPointer parameterType );
-		/** @brief Plans a C ABI return value (coerced eightbytes or sret). */
-		CAbiReturnPlan planCAbiReturn( semantic::TypeSharedPointer returnType );
+		/** @brief Detects an AAPCS64 HFA by recursively flattening nested structs. */
+		HomogeneousFloatingAggregateInfo classifyHomogeneousFloatingAggregate( llvm::StructType* structType );
+		/** @brief Classifies a C struct into AAPCS64 register types (empty when passed indirectly). */
+		std::vector<llvm::Type*> classifyCAbiStructAAPCS64( llvm::StructType* structType );
+		/** @brief Plans one C ABI parameter under AAPCS64, consuming x0-x7 / v0-v7 registers. */
+		CAbiParameterPlan planCAbiParameterAAPCS64( semantic::TypeSharedPointer parameterType );
+		/**
+		 * @brief Reports that a C-ABI struct boundary has no supported ABI.
+		 *
+		 * Emitted at most once per codegen instance; generation then fails
+		 * instead of silently applying SysV AMD64 rules to the target.
+		 *
+		 * @param structType Struct crossing the boundary, or nullptr when unknown.
+		 */
+		void reportUnsupportedCAbiStructBoundary( llvm::StructType* structType );
 		/** @brief Argument indexes that need byval attributes on the next C call. */
 		std::vector<size_t> pendingByvalIndexes;
 		/** @brief Struct types matching pendingByvalIndexes. */
 		std::vector<llvm::StructType*> pendingByvalTypes;
 		/** @brief Remaining SysV AMD64 general-purpose registers for the current call. */
 		int remainingGpRegisters = 6;
-		/** @brief Remaining SysV AMD64 SSE registers for the current call. */
+		/** @brief Remaining SysV AMD64 SSE / AAPCS64 SIMD-FP registers for the current call. */
 		int remainingSseRegisters = 8;
+		/** @brief ABI kind selected from the current target triple (SysV AMD64 until generate()). */
+		TargetAbiKind currentTargetAbiKind = TargetAbiKind::SysVAMD64;
+		/** @brief True once an unsupported-target struct boundary diagnostic was emitted. */
+		bool unsupportedCAbiBoundaryReported = false;
+		/** @brief True when any struct boundary was seen on an unsupported target. */
+		bool unsupportedCAbiBoundarySeen = false;
 		/** @brief Semantic C signatures of declared extern functions keyed by their LLVM function. */
 		std::unordered_map<llvm::Function*, MIRExternFunction> externFunctionSignatures;
 		llvm::Value* emitCallOrInvoke( const MIRInstruction& instruction, llvm::Function* callee, std::vector<llvm::Value*>& arguments );
