@@ -141,6 +141,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::ComputeIndexAddress:
 			case MIRInstructionKind::BoxUnion:
 			case MIRInstructionKind::CastType:
+			case MIRInstructionKind::MakeClosure:
 			case MIRInstructionKind::AddressOf:
 			case MIRInstructionKind::HeapAllocate: {
 				if( instruction.destinationVariable != INVALID_VARIABLE_IDENTIFIER ) {
