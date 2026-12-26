@@ -98,6 +98,14 @@ namespace uranite::ir::mir {
 		HeapAllocate,
 		HeapFree,
 		AddressOf,
+		/**
+		 * @brief Builds a Callable closure cell (dormant in Batch 1; no producer emits it yet).
+		 * Operands use existing MIRInstruction fields: sourceOperands[0] (when present and not
+		 * INVALID_VARIABLE_IDENTIFIER) is the optional captured environment variable,
+		 * calledFunctionQualifiedName names the thunk/target symbol, and destinationVariable
+		 * receives the closure cell pointer ({ ptr fnPtr, ptr envPtr }).
+		 */
+		MakeClosure,
 		
 		// Control flow (terminators)
 		CallFunction,
