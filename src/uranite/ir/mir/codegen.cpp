@@ -2111,6 +2111,10 @@ namespace uranite::ir::mir {
 				}
 				break;
 			}
+			case MIRInstructionKind::MakeClosure: {
+				this->generateMakeClosure( instruction );
+				break;
+			}
 			case MIRInstructionKind::InstanceOfCheck: {
 				if( instruction.destinationVariable != 0 ) {
 					bool isMatch = false;
@@ -7316,11 +7320,8 @@ namespace uranite::ir::mir {
 					if( argVal != nullptr && pi < callee->getFunctionType()->getNumParams() ) {
 						llvm::Type* paramType = callee->getFunctionType()->getParamType( pi );
 						if( argVal->getType() != paramType ) {
-							bool coercibleBoxing = ( paramType->isPointerTy() && argVal->getType()->isIntegerTy() );
-							if( coercibleBoxing == false ) {
-								typesMatch = false;
-								break;
-							}
+							typesMatch = false;
+							break;
 						}
 					}
 				}
@@ -7385,11 +7386,8 @@ namespace uranite::ir::mir {
 					if( argVal != nullptr && pi < callee->getFunctionType()->getNumParams() ) {
 						llvm::Type* paramType = callee->getFunctionType()->getParamType( pi );
 						if( argVal->getType() != paramType ) {
-							bool coercibleBoxing = ( paramType->isPointerTy() && argVal->getType()->isIntegerTy() );
-							if( coercibleBoxing == false ) {
-								typesMatch = false;
-								break;
-							}
+							typesMatch = false;
+							break;
 						}
 					}
 				}
@@ -11722,6 +11720,147 @@ namespace uranite::ir::mir {
 		return this->irBuilder.CreateCall( mallocFunction, { sizeValue }, name );
 	}
 	
+	void MIRCodegen::generateMakeClosure( const MIRInstruction& instruction ) {
+		if( instruction.destinationVariable == INVALID_VARIABLE_IDENTIFIER ) {
+			return;
+		}
+		llvm::PointerType* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
+		llvm::Function* targetFunction = nullptr;
+		if( instruction.calledFunctionQualifiedName.empty() == false ) {
+			if( this->functionResolutionMap.count( instruction.calledFunctionQualifiedName ) > 0 ) {
+				targetFunction = this->functionResolutionMap[instruction.calledFunctionQualifiedName];
+			}
+			if( targetFunction == nullptr ) {
+				targetFunction = this->llvmModule->getFunction( instruction.calledFunctionQualifiedName );
+			}
+		}
+		llvm::Value* functionPointerValue = targetFunction != nullptr
+			? static_cast<llvm::Value*>( targetFunction )
+			: static_cast<llvm::Value*>( llvm::ConstantPointerNull::get( pointerType ) );
+		bool hasEnvironmentOperand = instruction.sourceOperands.empty() == false &&
+			instruction.sourceOperands[0] != INVALID_VARIABLE_IDENTIFIER;
+		llvm::Value* environmentValue = nullptr;
+		if( hasEnvironmentOperand ) {
+			environmentValue = this->getVariableValue( instruction.sourceOperands[0] );
+			if( environmentValue == nullptr ) {
+				environmentValue = this->loadVariableValue( instruction.sourceOperands[0] );
+			}
+		}
+		if( ( hasEnvironmentOperand == false || environmentValue == nullptr ) &&
+			llvm::isa<llvm::Constant>( functionPointerValue ) ) {
+			llvm::StructType* closureCellType = llvm::StructType::get(
+				this->llvmContext, { pointerType, pointerType }
+			);
+			llvm::Constant* closureCellConstant = llvm::ConstantStruct::get(
+				closureCellType,
+				{ llvm::cast<llvm::Constant>( functionPointerValue ), llvm::ConstantPointerNull::get( pointerType ) }
+			);
+			std::string targetName = targetFunction != nullptr ? targetFunction->getName().str() : std::string( "null" );
+			std::string globalName = fmt::format( "_UR_closure.{}", targetName );
+			int globalSuffix = 0;
+			while( this->llvmModule->getGlobalVariable( globalName ) != nullptr ) {
+				globalSuffix = globalSuffix + 1;
+				globalName = fmt::format( "_UR_closure.{}.{}", targetName, globalSuffix );
+			}
+			llvm::GlobalVariable* closureConstant = new llvm::GlobalVariable(
+				*this->llvmModule, closureCellType, true, llvm::GlobalValue::InternalLinkage,
+				closureCellConstant, globalName
+			);
+			this->setVariableValue( instruction.destinationVariable, closureConstant );
+			return;
+		}
+		llvm::Value* environmentPointerValue = llvm::ConstantPointerNull::get( pointerType );
+		if( environmentValue != nullptr ) {
+			llvm::Type* environmentType = environmentValue->getType();
+			if( environmentType->isPointerTy() ) {
+				environmentPointerValue = environmentValue;
+			}
+			else if( environmentType->isFloatingPointTy() ) {
+				unsigned floatBitWidth = environmentType->getPrimitiveSizeInBits();
+				llvm::Type* floatBitsType = llvm::IntegerType::get( this->llvmContext, floatBitWidth );
+				llvm::Value* packedBits = this->irBuilder.CreateBitCast( environmentValue, floatBitsType, "closure.env.fbits" );
+				if( floatBitWidth < 64 ) {
+					packedBits = this->irBuilder.CreateZExt( packedBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.env.fbits.zext" );
+				}
+				environmentPointerValue = this->irBuilder.CreateIntToPtr( packedBits, pointerType, "closure.env.fptr" );
+			}
+			else if( environmentType->isIntegerTy() ) {
+				llvm::Value* packedBits = environmentValue;
+				if( environmentType->getIntegerBitWidth() < 64 ) {
+					packedBits = this->irBuilder.CreateZExt( packedBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.env.ibits.zext" );
+				}
+				else if( environmentType->getIntegerBitWidth() > 64 ) {
+					packedBits = this->irBuilder.CreateTrunc( packedBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.env.ibits.trunc" );
+				}
+				environmentPointerValue = this->irBuilder.CreateIntToPtr( packedBits, pointerType, "closure.env.iptr" );
+			}
+			else {
+				uint64_t boxSize = this->llvmModule->getDataLayout().getTypeAllocSize( environmentType );
+				llvm::Value* boxSizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), boxSize );
+				llvm::Value* environmentBox = this->irBuilder.CreateCall( this->getOrCreateMalloc(), { boxSizeValue }, "closure.env.box" );
+				this->irBuilder.CreateStore( environmentValue, environmentBox );
+				environmentPointerValue = environmentBox;
+			}
+		}
+		llvm::Value* cellSizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 16 );
+		llvm::Value* closureCell = this->irBuilder.CreateCall( this->getOrCreateMalloc(), { cellSizeValue }, "closure.cell" );
+		llvm::Type* byteType = llvm::Type::getInt8Ty( this->llvmContext );
+		llvm::Value* functionSlotPointer = this->irBuilder.CreateGEP(
+			byteType, closureCell, llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 0 ), "closure.fn.slot"
+		);
+		llvm::Value* environmentSlotPointer = this->irBuilder.CreateGEP(
+			byteType, closureCell, llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 8 ), "closure.env.slot"
+		);
+		this->irBuilder.CreateStore( functionPointerValue, functionSlotPointer );
+		this->irBuilder.CreateStore( environmentPointerValue, environmentSlotPointer );
+		this->setVariableValue( instruction.destinationVariable, closureCell );
+	}
+
+	void MIRCodegen::emitNullCallableTrap() {
+		llvm::Function* currentFunction = this->irBuilder.GetInsertBlock() != nullptr
+			? this->irBuilder.GetInsertBlock()->getParent() : nullptr;
+		if( currentFunction == nullptr ) {
+			return;
+		}
+		llvm::BasicBlock* trapBlock = llvm::BasicBlock::Create( this->llvmContext, "null.callable.trap", currentFunction );
+		this->irBuilder.CreateBr( trapBlock );
+		this->irBuilder.SetInsertPoint( trapBlock );
+		llvm::PointerType* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
+		llvm::FunctionType* writeFunctionType = llvm::FunctionType::get(
+			llvm::Type::getInt64Ty( this->llvmContext ),
+			{ llvm::Type::getInt32Ty( this->llvmContext ), pointerType, llvm::Type::getInt64Ty( this->llvmContext ) },
+			false
+		);
+		llvm::Function* writeFunction = this->llvmModule->getFunction( "write" );
+		if( writeFunction != nullptr && writeFunction->getFunctionType() != writeFunctionType ) {
+			writeFunction->eraseFromParent();
+			writeFunction = nullptr;
+		}
+		if( writeFunction == nullptr ) {
+			writeFunction = llvm::Function::Create( writeFunctionType, llvm::GlobalValue::ExternalLinkage, "write", this->llvmModule.get() );
+		}
+		std::string diagnosticMessage = "fatal: called null Callable\n";
+		llvm::Value* diagnosticPointer = this->irBuilder.CreateGlobalStringPtr( diagnosticMessage, "null.callable.msg" );
+		this->irBuilder.CreateCall(
+			writeFunction,
+			{ llvm::ConstantInt::get( llvm::Type::getInt32Ty( this->llvmContext ), 2 ), diagnosticPointer,
+				llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), diagnosticMessage.size() ) },
+			"null.callable.write"
+		);
+		llvm::FunctionType* abortFunctionType = llvm::FunctionType::get( llvm::Type::getVoidTy( this->llvmContext ), {}, false );
+		llvm::Function* abortFunction = this->llvmModule->getFunction( "abort" );
+		if( abortFunction != nullptr && abortFunction->getFunctionType() != abortFunctionType ) {
+			abortFunction->eraseFromParent();
+			abortFunction = nullptr;
+		}
+		if( abortFunction == nullptr ) {
+			abortFunction = llvm::Function::Create( abortFunctionType, llvm::GlobalValue::ExternalLinkage, "abort", this->llvmModule.get() );
+		}
+		abortFunction->addFnAttr( llvm::Attribute::NoReturn );
+		this->irBuilder.CreateCall( abortFunction, {}, "null.callable.abort" );
+		this->irBuilder.CreateUnreachable();
+	}
+
 	llvm::Function* MIRCodegen::getOrCreateMalloc() {
 		codegen::RuntimeFunctionSpec spec = this->runtimeInterface_->getMallocFunction( this->llvmContext );
 		llvm::Function* function = this->llvmModule->getFunction( spec.functionName );
