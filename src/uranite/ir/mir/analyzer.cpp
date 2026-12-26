@@ -103,6 +103,7 @@ namespace uranite::ir::mir {
 				case MIRInstructionKind::ResumeException:
 					addEdge( lastInstruction.landingPadTarget );
 					break;
+				case MIRInstructionKind::MakeClosure:
 				case MIRInstructionKind::ReturnValue:
 				case MIRInstructionKind::Unreachable:
 					break;
