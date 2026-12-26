@@ -200,6 +200,39 @@ TEST_F( MIRAnalysisTest, BorrowCheckerIfBranchNoViolation ) {
 	EXPECT_EQ( borrowChecker.violationCount(), 0 );
 }
 
+TEST_F( MIRAnalysisTest, BorrowCheckerMakeClosureCapturesSameVariableTwice ) {
+	std::shared_ptr<uranite::ir::mir::MIRModuleDefinition> mirModule = this->lowerToMIR(
+		"function capture( I64 receiver ) -> I64:\n"
+		"    return receiver\n"
+	);
+	ASSERT_NE( mirModule, nullptr );
+	ASSERT_GE( mirModule->functionDefinitions.size(), 1 );
+	uranite::ir::mir::MIRFunctionDefinition& functionDef = *mirModule->functionDefinitions[0];
+	ASSERT_EQ( functionDef.parameterVariableIdentifiers.size(), 1 );
+	uranite::ir::mir::MIRVariableIdentifier receiverVariable = functionDef.parameterVariableIdentifiers[0];
+	uranite::ir::mir::MIRVariableIdentifier firstClosureVariable = functionDef.allocateVariable( "firstClosure", nullptr, true );
+	uranite::ir::mir::MIRVariableIdentifier secondClosureVariable = functionDef.allocateVariable( "secondClosure", nullptr, true );
+	std::shared_ptr<uranite::ir::mir::MIRBasicBlock>& entryBlock =
+		functionDef.controlFlowBlocks[functionDef.entryBlockIdentifier];
+	ASSERT_NE( entryBlock, nullptr );
+	ASSERT_EQ( entryBlock->blockInstructions.empty(), false );
+	uranite::ir::mir::MIRInstruction firstMakeClosure( uranite::ir::mir::MIRInstructionKind::MakeClosure );
+	firstMakeClosure.destinationVariable = firstClosureVariable;
+	firstMakeClosure.sourceOperands = { receiverVariable };
+	firstMakeClosure.calledFunctionQualifiedName = "capture.thunk";
+	uranite::ir::mir::MIRInstruction secondMakeClosure( uranite::ir::mir::MIRInstructionKind::MakeClosure );
+	secondMakeClosure.destinationVariable = secondClosureVariable;
+	secondMakeClosure.sourceOperands = { receiverVariable };
+	secondMakeClosure.calledFunctionQualifiedName = "capture.thunk";
+	entryBlock->blockInstructions.insert( entryBlock->blockInstructions.end() - 1, firstMakeClosure );
+	entryBlock->blockInstructions.insert( entryBlock->blockInstructions.end() - 1, secondMakeClosure );
+	uranite::diagnostic::Engine diagnostic( 100, 100 );
+	diagnostic.setConsolPrintable( false );
+	uranite::ir::mir::MIRBorrowChecker borrowChecker( diagnostic );
+	borrowChecker.check( functionDef );
+	EXPECT_EQ( borrowChecker.violationCount(), 0 );
+}
+
 TEST_F( MIRAnalysisTest, OptimizerConstantFolding ) {
 	std::shared_ptr<uranite::ir::mir::MIRModuleDefinition> mirModule = this->lowerToMIR(
 		"function constFold() -> I64:\n"
