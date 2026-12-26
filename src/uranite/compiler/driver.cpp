@@ -1436,23 +1436,9 @@ namespace uranite::compiler {
 				if( this->collectModuleImportScope( *programRoot, this->options.output.source, rootImportScope ) ) {
 					moduleImportScopes[this->options.output.source] = rootImportScope;
 				}
-				std::string scopeModulesDirectory = this->findModulesDirectory();
-				std::string canonicalModulesDirectory;
-				if( scopeModulesDirectory.empty() == false ) {
-					try {
-						canonicalModulesDirectory = std::filesystem::weakly_canonical( scopeModulesDirectory ).string();
-					}
-					catch( ... ) {
-						canonicalModulesDirectory = scopeModulesDirectory;
-					}
-				}
 				for( const std::pair<const std::string, ModuleInfo>& moduleEntry : this->modules ) {
 					const ModuleInfo& moduleInfo = moduleEntry.second;
 					if( moduleInfo.program == nullptr || moduleInfo.sourceFile.empty() ) {
-						continue;
-					}
-					if( canonicalModulesDirectory.empty() == false &&
-						moduleInfo.canonicalPath.rfind( canonicalModulesDirectory, 0 ) == 0 ) {
 						continue;
 					}
 					semantic::ModuleImportScope moduleScope;
