@@ -92,6 +92,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::ConstantChar:
 				this->outputStream << " '" << instruction.charConstantValue << "'";
 				break;
+			case MIRInstructionKind::MakeClosure:
 			case MIRInstructionKind::CallFunction:
 			case MIRInstructionKind::LoadVariable:
 				if( instruction.calledFunctionQualifiedName.empty() == false ) {
@@ -166,6 +167,7 @@ namespace uranite::ir::mir {
 			case MIRInstructionKind::HeapAllocate:         return "heap.alloc";
 			case MIRInstructionKind::HeapFree:             return "heap.free";
 			case MIRInstructionKind::AddressOf:            return "addressof";
+			case MIRInstructionKind::MakeClosure:          return "makeclosure";
 			case MIRInstructionKind::CallFunction:         return "call";
 			case MIRInstructionKind::CallVirtual:          return "vcall";
 			case MIRInstructionKind::ReturnValue:          return "ret";
