@@ -470,7 +470,7 @@ namespace uranite::semantic {
 			 * @param name The name of the type.
 			 * @return The resolved TypeSharedPointer.
 			 */
-			TypeSharedPointer resolveTypeByName( const std::string& name );
+			TypeSharedPointer resolveTypeByName( const std::string& name ) const;
 			
 			TypeSharedPointer monomorphizeGenericType( const std::string& baseName, const std::vector<TypeSharedPointer>& typeArgs, const lookup::SourceSharedPointer& source );
 			std::string semanticTypeToRegistryName( const TypeSharedPointer& type );
