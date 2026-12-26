@@ -2431,6 +2431,19 @@ namespace uranite::semantic {
 		if( declaration == nullptr ) {
 			return;
 		}
+		std::unordered_map<std::string, std::unordered_set<std::string>> savedImportOrigins = this->currentImportOrigins_;
+		std::string savedSourceFile = this->currentSourceFile_;
+		if( declaration->source != nullptr ) {
+			this->currentSourceFile_ = declaration->source->filename;
+			std::unordered_map<std::string, ModuleImportScope>::iterator importScopeIterator =
+				this->moduleImportScopes_.find( this->currentSourceFile_ );
+			if( importScopeIterator != this->moduleImportScopes_.end() ) {
+				this->currentImportOrigins_ = importScopeIterator->second.origins;
+			}
+			else {
+				this->currentImportOrigins_.clear();
+			}
+		}
 		switch( declaration->kind ) {
 			case ast::Node::Kind::ClassDeclaration:
 				this->analyzeClassDeclaration( static_cast<ast::nodes::ClassDeclaration&>( *declaration ) );
@@ -2478,6 +2491,8 @@ namespace uranite::semantic {
 			default:
 				break;
 		}
+		this->currentImportOrigins_ = savedImportOrigins;
+		this->currentSourceFile_ = savedSourceFile;
 	}
 	
 	void Analyzer::analyzeEnumDeclaration( ast::nodes::EnumDeclaration& declaration ) {
@@ -6445,6 +6460,79 @@ namespace uranite::semantic {
 		return false;
 	}
 	
+	static std::string typeDeclarationSourceFile( const TypeSharedPointer& type ) {
+		if( type == nullptr ) {
+			return "";
+		}
+		if( type->kind == Type::Kind::Class ) {
+			ClassType* classType = static_cast<ClassType*>( type.get() );
+			if( classType->astDeclaration != nullptr && classType->astDeclaration->source != nullptr ) {
+				return classType->astDeclaration->source->filename;
+			}
+			return "";
+		}
+		if( type->kind == Type::Kind::Interface ) {
+			InterfaceType* interfaceType = static_cast<InterfaceType*>( type.get() );
+			if( interfaceType->astDeclaration != nullptr && interfaceType->astDeclaration->source != nullptr ) {
+				return interfaceType->astDeclaration->source->filename;
+			}
+			return "";
+		}
+		if( type->kind == Type::Kind::Struct ) {
+			StructType* structType = static_cast<StructType*>( type.get() );
+			if( structType->astDeclaration != nullptr && structType->astDeclaration->source != nullptr ) {
+				return structType->astDeclaration->source->filename;
+			}
+			return "";
+		}
+		if( type->kind == Type::Kind::Enum ) {
+			EnumType* enumType = static_cast<EnumType*>( type.get() );
+			if( enumType->astDeclaration != nullptr && enumType->astDeclaration->source != nullptr ) {
+				return enumType->astDeclaration->source->filename;
+			}
+			return "";
+		}
+		if( type->kind == Type::Kind::Trait ) {
+			TraitType* traitType = static_cast<TraitType*>( type.get() );
+			if( traitType->astDeclaration != nullptr && traitType->astDeclaration->source != nullptr ) {
+				return traitType->astDeclaration->source->filename;
+			}
+			return "";
+		}
+		return "";
+	}
+
+	TypeSharedPointer Analyzer::resolveTypeByName( const std::string& name ) const {
+		TypeSharedPointer resolvedType = this->typeRegistry.lookupType( name );
+		if( this->currentSourceFile_.empty() ) {
+			return resolvedType;
+		}
+		for( const std::pair<const std::string, TypeSharedPointer>& typeEntry : this->typeRegistry.getUserTypes() ) {
+			const TypeSharedPointer& candidate = typeEntry.second;
+			if( candidate == nullptr || candidate->name != name ) {
+				continue;
+			}
+			std::string candidateSourceFile = typeDeclarationSourceFile( candidate );
+			if( candidateSourceFile.empty() == false && candidateSourceFile == this->currentSourceFile_ ) {
+				return candidate;
+			}
+		}
+		std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = this->currentImportOrigins_.find( name );
+		if( originIterator != this->currentImportOrigins_.end() ) {
+			for( const std::pair<const std::string, TypeSharedPointer>& typeEntry : this->typeRegistry.getUserTypes() ) {
+				const TypeSharedPointer& candidate = typeEntry.second;
+				if( candidate == nullptr || candidate->name != name ) {
+					continue;
+				}
+				std::string candidateSourceFile = typeDeclarationSourceFile( candidate );
+				if( candidateSourceFile.empty() == false && originIterator->second.count( candidateSourceFile ) > 0 ) {
+					return candidate;
+				}
+			}
+		}
+		return resolvedType;
+	}
+
 	TypeSharedPointer Analyzer::resolveType( const ast::nodes::TypeNodeSharedPointer& typeNode ) {
 		if( typeNode == nullptr ) {
 			return nullptr;
@@ -6452,7 +6540,7 @@ namespace uranite::semantic {
 		switch( typeNode->kind ) {
 			case ast::Node::Kind::SimpleType: {
 				ast::nodes::SimpleTypeNode& simpleTypeNode = static_cast<ast::nodes::SimpleTypeNode&>( *typeNode );
-				TypeSharedPointer resolvedType = this->typeRegistry.lookupType( simpleTypeNode.name );
+				TypeSharedPointer resolvedType = this->resolveTypeByName( simpleTypeNode.name );
 				if( resolvedType == nullptr && simpleTypeNode.name == qualname::identifier::SelfType && this->currentScope->isInsideClass() ) {
 					return this->currentScope->classType;
 				}
