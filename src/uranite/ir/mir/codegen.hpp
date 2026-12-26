@@ -260,6 +260,21 @@ namespace uranite::ir::mir {
 		void generateComputeIndexAddress( const MIRInstruction& instruction );
 		void generateHeapAllocate( const MIRInstruction& instruction, MIRFunctionDefinition& functionDefinition );
 		void generateHeapFree( const MIRInstruction& instruction );
+		/**
+		 * @brief Dormant (Batch 1) MakeClosure codegen: builds a 16-byte { ptr fnPtr, ptr envPtr }
+		 *        closure cell. Null/absent env with a constant thunk emits a zero-allocation
+		 *        internal constant cell; otherwise allocates via getOrCreateMalloc() and stores
+		 *        fnPtr at offset 0 and envPtr at offset 8. No producer emits MakeClosure yet.
+		 */
+		void generateMakeClosure( const MIRInstruction& instruction );
+		/**
+		 * @brief Dormant (Batch 1) null-Callable trap helper for Batch 2 invocation.
+		 *        Branches from the current block to a new cold block that writes a private
+		 *        diagnostic to stderr (write(2, msg, len)), calls abort(), then unreachable.
+		 *        Declares write/abort lazily so modules that never invoke a Callable gain no
+		 *        extra external declarations. Caller must set a fresh insert block afterwards.
+		 */
+		void emitNullCallableTrap();
 		void emitDropCallForVariable( MIRVariableIdentifier variableId, llvm::Value* pointer );
 		void emitDroperScopeCleanup( MIRVariableIdentifier excludeVariable );
 		void registerDroperCleanupEntry( MIRVariableIdentifier variableId, const std::string& typeName );
