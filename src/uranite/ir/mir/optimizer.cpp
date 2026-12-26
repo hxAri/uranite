@@ -280,6 +280,7 @@ namespace uranite::ir::mir {
 									folded = true;
 								}
 								break;
+							case MIRInstructionKind::MakeClosure:
 							default:
 								break;
 						}
@@ -325,6 +326,7 @@ namespace uranite::ir::mir {
 								comparisonResult = ( leftValue >= rightValue );
 								folded = true;
 								break;
+							case MIRInstructionKind::MakeClosure:
 							default:
 								break;
 						}
@@ -372,6 +374,7 @@ namespace uranite::ir::mir {
 									folded = true;
 								}
 								break;
+							case MIRInstructionKind::MakeClosure:
 							default:
 								break;
 						}
