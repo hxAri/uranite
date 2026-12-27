@@ -83,6 +83,33 @@ class MethodReferenceTest : public ::testing::Test {
 			}
 			return this->run();
 		}
+
+		std::string emitIr( const std::string& code ) {
+			std::string filename( "test-method-references.urn" );
+			this->writeSource( filename, code );
+			std::string sourcePath( fmt::format( "{}/{}", this->temporary, filename ) );
+			std::string irPath( fmt::format( "{}/out.ll", this->temporary ) );
+			std::string command( fmt::format( "{} --emit-llvm {} -o {} 2>&1", this->compiler, sourcePath, irPath ) );
+			this->runCmd( command );
+			std::ifstream irFile( irPath );
+			std::string content;
+			content.assign( std::istreambuf_iterator<char>( irFile ), std::istreambuf_iterator<char>() );
+			return content;
+		}
+
+		int countMatches( const std::string& text, const std::string& needle ) {
+			int matchCount = 0;
+			size_t searchPosition = 0;
+			while( true ) {
+				size_t foundPosition = text.find( needle, searchPosition );
+				if( foundPosition == std::string::npos ) {
+					break;
+				}
+				matchCount = matchCount + 1;
+				searchPosition = foundPosition + needle.size();
+			}
+			return matchCount;
+		}
 };
 
 TEST_F( MethodReferenceTest, StaticMethodReferenceAsCallable ) {
@@ -475,4 +502,525 @@ TEST_F( MethodReferenceTest, VariadicMethodReferenceSignatureAccepted ) {
 		"    return 0\n"
 	);
 	EXPECT_EQ( result.status, 0 );
+}
+
+TEST_F( MethodReferenceTest, MultiInstanceInterleavedIncBoundRefs ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public class Counter:\n"
+		"    public I64 value\n"
+		"    public function Counter( self, I64 value ) -> Void:\n"
+		"        self.value = value\n"
+		"    public function inc( self ) -> I64:\n"
+		"        self.value = self.value + 1\n"
+		"        return self.value\n"
+		"public function main() -> I32:\n"
+		"    Counter a = new Counter( 10 )\n"
+		"    Counter b = new Counter( 100 )\n"
+		"    Callable<I64, <>> fa = a.inc\n"
+		"    Callable<I64, <>> fb = b.inc\n"
+		"    puts( fa().toString() )\n"
+		"    puts( fb().toString() )\n"
+		"    puts( fa().toString() )\n"
+		"    puts( fb().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "11\n101\n12\n102" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, CollectionOfBoundRefs ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.array-list import ArrayList\n"
+		"public class Counter:\n"
+		"    public I64 value\n"
+		"    public function Counter( self, I64 value ) -> Void:\n"
+		"        self.value = value\n"
+		"    public function getValue( self ) -> I64:\n"
+		"        return self.value\n"
+		"public function main() -> I32:\n"
+		"    Counter a = new Counter( 10 )\n"
+		"    Counter b = new Counter( 100 )\n"
+		"    ArrayList<Callable<I64, <>>> refs = new ArrayList<Callable<I64, <>>>()\n"
+		"    refs.add( a.getValue )\n"
+		"    refs.add( b.getValue )\n"
+		"    Callable<I64, <>> first = refs.get( 0 )\n"
+		"    Callable<I64, <>> second = refs.get( 1 )\n"
+		"    puts( second().toString() )\n"
+		"    puts( first().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "100\n10" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, EscapingBoundRefsFromLoop ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.array-list import ArrayList\n"
+		"public class Counter:\n"
+		"    public I64 value\n"
+		"    public function Counter( self, I64 value ) -> Void:\n"
+		"        self.value = value\n"
+		"    public function getValue( self ) -> I64:\n"
+		"        return self.value\n"
+		"public function collect( ArrayList<Callable<I64, <>>> refs ) -> Void:\n"
+		"    I64 index = 0\n"
+		"    while index < 3:\n"
+		"        Counter c = new Counter( index * 10 )\n"
+		"        refs.add( c.getValue )\n"
+		"        index = index + 1\n"
+		"public function main() -> I32:\n"
+		"    ArrayList<Callable<I64, <>>> refs = new ArrayList<Callable<I64, <>>>()\n"
+		"    collect( refs )\n"
+		"    Callable<I64, <>> r0 = refs.get( 0 )\n"
+		"    Callable<I64, <>> r2 = refs.get( 2 )\n"
+		"    puts( r2().toString() )\n"
+		"    puts( r0().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "20\n0" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, InterfaceMultiInstanceDispatch ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.language.string import String\n"
+		"public interface Describer:\n"
+		"    function describe( self ) -> String\n"
+		"public class Alpha implements Describer:\n"
+		"    public function Alpha( self ) -> Void:\n"
+		"        return\n"
+		"    public function describe( self ) -> String:\n"
+		"        return \"alpha\"\n"
+		"public class Beta implements Describer:\n"
+		"    public function Beta( self ) -> Void:\n"
+		"        return\n"
+		"    public function describe( self ) -> String:\n"
+		"        return \"beta\"\n"
+		"public function main() -> I32:\n"
+		"    Describer d1 = new Alpha()\n"
+		"    Describer d2 = new Beta()\n"
+		"    Callable<String, <>> f1 = d1.describe\n"
+		"    Callable<String, <>> f2 = d2.describe\n"
+		"    puts( f2() )\n"
+		"    puts( f1() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "beta\nalpha" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, MultiRefOnSameObject ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.language.string import String\n"
+		"public class Suite:\n"
+		"    public function Suite( self ) -> Void:\n"
+		"        return\n"
+		"    public function caseA( self ) -> String:\n"
+		"        return \"A\"\n"
+		"    public function caseB( self ) -> String:\n"
+		"        return \"B\"\n"
+		"    public function add( self, String name, Callable<String, <>> fn ) -> Void:\n"
+		"        puts( name )\n"
+		"        puts( fn() )\n"
+		"public function main() -> I32:\n"
+		"    Suite suite = new Suite()\n"
+		"    suite.add( \"a\", suite.caseA )\n"
+		"    suite.add( \"b\", suite.caseB )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "a\nA\nb\nB" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, CapturingLambdaIsolation ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    I64 first = 100\n"
+		"    Callable<I64, <I64>> lamFirst = lambda I64 x: x + first\n"
+		"    I64 second = 5\n"
+		"    Callable<I64, <I64>> lamSecond = lambda I64 x: x + second\n"
+		"    puts( lamFirst( 1 ).toString() )\n"
+		"    puts( lamSecond( 1 ).toString() )\n"
+		"    puts( lamFirst( 2 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "101\n6\n102" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, RecursiveCapturingLambdaViaHolder ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public class FnHolder:\n"
+		"    public Callable<I64, <I64>> fn\n"
+		"    public I64 base\n"
+		"    public function FnHolder( self, I64 base ) -> Void:\n"
+		"        self.base = base\n"
+		"public function descend( FnHolder holder, I64 n ) -> I64:\n"
+		"    if n <= 1:\n"
+		"        return holder.base\n"
+		"    return n * holder.fn( n - 1 )\n"
+		"public function main() -> I32:\n"
+		"    FnHolder first = new FnHolder( 1 )\n"
+		"    first.fn = lambda I64 n: descend( first, n )\n"
+		"    FnHolder second = new FnHolder( 2 )\n"
+		"    second.fn = lambda I64 n: descend( second, n )\n"
+		"    puts( first.fn( 5 ).toString() )\n"
+		"    puts( second.fn( 3 ).toString() )\n"
+		"    puts( first.fn( 4 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "120\n12\n24" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, PrimitiveReceiversAndFloatCaptures ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    F64 fv = 8.0\n"
+		"    Callable<F64, <>> halfRef = fv.half\n"
+		"    puts( halfRef().toString() )\n"
+		"    F32 f32v = 3.5\n"
+		"    Callable<F32, <>> f32Ref = f32v.toF32\n"
+		"    puts( f32Ref().toString() )\n"
+		"    Boolean flag = True\n"
+		"    Callable<I64, <>> flagRef = flag.toInt\n"
+		"    puts( flagRef().toString() )\n"
+		"    F64 fbase = 2.5\n"
+		"    Callable<F64, <F64>> flam = lambda F64 x: x + fbase\n"
+		"    puts( flam( 1.5 ).toString() )\n"
+		"    F32 f32base = 1.25\n"
+		"    Callable<F32, <F32>> f32lam = lambda F32 x: f32base\n"
+		"    puts( f32lam( 2.75 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "4\n3.5\n1\n4\n1.25" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, CallableStructRoundTrip ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public struct Point:\n"
+		"    public I64 x\n"
+		"    public function Point( self, I64 x ) -> Void:\n"
+		"        self.x = x\n"
+		"public function getX( Point p ) -> I64:\n"
+		"    return p.x\n"
+		"public function main() -> I32:\n"
+		"    Callable<Point, <Point>> identity = lambda Point p: p\n"
+		"    Callable<I64, <Point>> gx = getX\n"
+		"    Point pt = new Point( 42 )\n"
+		"    puts( identity( pt ).x.toString() )\n"
+		"    puts( gx( pt ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "42\n42" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, VariadicArgsKwargsRuntimeInvoke ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.args import Args\n"
+		"from uranite.collection.kwargs import Kwargs\n"
+		"from uranite.memory.memory import Memory\n"
+		"from uranite.language.string import String\n"
+		"public class Emitter:\n"
+		"    public function Emitter( self ) -> Void:\n"
+		"        return\n"
+		"    public function emit( self, String label, I64 values[], String options{} ) -> I64:\n"
+		"        I64 sum = 0\n"
+		"        for I64 v in values:\n"
+		"            sum = sum + v\n"
+		"        puts( label )\n"
+		"        return sum\n"
+		"public function main() -> I32:\n"
+		"    Emitter emitter = new Emitter()\n"
+		"    Callable<I64, <String, Args<I64>, Kwargs<String>>> cb = emitter.emit\n"
+		"    Memory<I64> buf = new Memory<I64>( 3 )\n"
+		"    buf.set( 0, 1 )\n"
+		"    buf.set( 1, 2 )\n"
+		"    buf.set( 2, 3 )\n"
+		"    Args<I64> av = new Args<I64>( buf, 3 )\n"
+		"    Memory<String> keys = new Memory<String>( 1 )\n"
+		"    Memory<String> vals = new Memory<String>( 1 )\n"
+		"    keys.set( 0, \"mode\" )\n"
+		"    vals.set( 0, \"fast\" )\n"
+		"    Kwargs<String> kv = new Kwargs<String>( keys, vals, 1 )\n"
+		"    puts( cb( \"lbl\", av, kv ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "lbl\n6" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, CallableThrowThroughTryCatchFinally ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.errors.error import Error\n"
+		"public class Boom:\n"
+		"    public function Boom( self ) -> Void:\n"
+		"        return\n"
+		"    public function explode( self ) -> I64:\n"
+		"        raise new Error( \"kaboom\" )\n"
+		"public function main() -> I32:\n"
+		"    Boom boom = new Boom()\n"
+		"    Callable<I64, <>> fn = boom.explode\n"
+		"    I64 finallyCount = 0\n"
+		"    try:\n"
+		"        fn()\n"
+		"    except as e:\n"
+		"        puts( \"caught\" )\n"
+		"    finally:\n"
+		"        finallyCount = finallyCount + 1\n"
+		"    puts( finallyCount.toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "caught\n1" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, SchedulerSpawnGuardsCoroutineAndFiber ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.concurrent.coroutine.scheduler import CoroutineScheduler, SchedulerError\n"
+		"from uranite.concurrent.fiber.scheduler import FiberScheduler\n"
+		"from uranite.concurrent.fiber.fiber import FiberError\n"
+		"public function worker() -> I64:\n"
+		"    return 7\n"
+		"public function main() -> I32:\n"
+		"    CoroutineScheduler cs = new CoroutineScheduler()\n"
+		"    puts( cs.spawn( worker ).toString() )\n"
+		"    I64 seed = 9\n"
+		"    Callable<I64, <>> cap = lambda: seed\n"
+		"    Boolean caught = False\n"
+		"    try:\n"
+		"        cs.spawn( cap )\n"
+		"    except SchedulerError as e:\n"
+		"        caught = True\n"
+		"        puts( e.getMessage() )\n"
+		"    puts( caught.toString() )\n"
+		"    Callable<I64, <>> nullFn = None as Callable<I64, <>>\n"
+		"    caught = False\n"
+		"    try:\n"
+		"        cs.spawn( nullFn )\n"
+		"    except SchedulerError as e:\n"
+		"        caught = True\n"
+		"        puts( e.getMessage() )\n"
+		"    puts( caught.toString() )\n"
+		"    cs.destroy()\n"
+		"    FiberScheduler fs = new FiberScheduler()\n"
+		"    puts( fs.spawn( worker ).toString() )\n"
+		"    Callable<I64, <>> cap2 = lambda: seed\n"
+		"    caught = False\n"
+		"    try:\n"
+		"        fs.spawn( cap2 )\n"
+		"    except FiberError as e:\n"
+		"        caught = True\n"
+		"        puts( e.getMessage() )\n"
+		"    puts( caught.toString() )\n"
+		"    Callable<I64, <>> nullFn2 = None as Callable<I64, <>>\n"
+		"    caught = False\n"
+		"    try:\n"
+		"        fs.spawn( nullFn2 )\n"
+		"    except FiberError as e:\n"
+		"        caught = True\n"
+		"        puts( e.getMessage() )\n"
+		"    puts( caught.toString() )\n"
+		"    fs.destroy()\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot spawn capturing callable" ), std::string::npos );
+	EXPECT_NE( result.output.find( "cannot spawn null callable" ), std::string::npos );
+	EXPECT_NE( result.output.find( "True" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NullCallableTrap ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    Callable<I64, <>> nullFn = None as Callable<I64, <>>\n"
+		"    puts( nullFn().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "fatal: called null Callable" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NullCallableTrapInsideTryFinally ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    Callable<I64, <>> nullFn = None as Callable<I64, <>>\n"
+		"    try:\n"
+		"        puts( nullFn().toString() )\n"
+		"    finally:\n"
+		"        puts( \"finally\" )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "fatal: called null Callable" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, ZeroAllocRodataCellIr ) {
+	std::string irText = this->emitIr(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public class MathHelper:\n"
+		"    public static function one() -> I64:\n"
+		"        return 1\n"
+		"public function main() -> I32:\n"
+		"    Callable<I64, <>> fn = MathHelper.one\n"
+		"    puts( fn().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( irText.size(), 0u );
+	EXPECT_NE( irText.find( "_UR_closure." ), std::string::npos );
+	EXPECT_NE( irText.find( "internal constant { ptr, ptr }" ), std::string::npos );
+	EXPECT_NE( irText.find( "ptr null }" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, EmittedIrHygiene ) {
+	std::string irText = this->emitIr(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public class Counter:\n"
+		"    public I64 value\n"
+		"    public function Counter( self, I64 value ) -> Void:\n"
+		"        self.value = value\n"
+		"    public function getValue( self ) -> I64:\n"
+		"        return self.value\n"
+		"public function main() -> I32:\n"
+		"    Counter c = new Counter( 3 )\n"
+		"    Callable<I64, <>> bound = c.getValue\n"
+		"    puts( bound().toString() )\n"
+		"    F64 fbase = 2.5\n"
+		"    Callable<F64, <F64>> flam = lambda F64 x: x + fbase\n"
+		"    puts( flam( 1.5 ).toString() )\n"
+		"    F32 f32base = 1.25\n"
+		"    Callable<F32, <F32>> f32lam = lambda F32 x: f32base\n"
+		"    puts( f32lam( 2.75 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( irText.size(), 0u );
+	EXPECT_EQ( this->countMatches( irText, ".wrap" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, ".cap.__recv" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "_UR_lambda_0.cap" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "_UR_lambda_1.cap" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast ptr to float" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast ptr to double" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast float to ptr" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast double to ptr" ), 0 );
+	EXPECT_NE( irText.find( "closure.capture.block" ), std::string::npos );
+	EXPECT_NE( irText.find( "bitcast double" ), std::string::npos );
+	EXPECT_NE( irText.find( "bitcast float" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeI64AsCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    I64 addr = 1234\n"
+		"    Callable<I64, <>> fn = addr as Callable<I64, <>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeRuntimeFunctionParamAsCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function convert( function() -> I64 f ) -> I32:\n"
+		"    Callable<I64, <>> fn = f\n"
+		"    return 0\n"
+		"public function main() -> I32:\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot assign" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeFunctionCastResultAsCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function worker() -> I64:\n"
+		"    return 1\n"
+		"public function main() -> I32:\n"
+		"    Callable<I64, <>> fn = worker as function() -> I64 as Callable<I64, <>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeExternDeclAssignedToCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"extern function puts2( String s ) -> Void\n"
+		"public function main() -> I32:\n"
+		"    Callable<Void, <String>> fn = puts2\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot assign" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeExternDeclCastToCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"extern function puts2( String s ) -> Void\n"
+		"public function main() -> I32:\n"
+		"    Callable<Void, <String>> fn = puts2 as Callable<Void, <String>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeCallableToFunctionCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Callable<I64, <>> fn = lambda: 1\n"
+		"    I64 raw = fn as function() -> I64\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast Callable" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeCallableToExternAssign ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Callable<I64, <>> fn = lambda: 1\n"
+		"    extern function() -> I64 raw = fn\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot assign" ), std::string::npos );
 }
