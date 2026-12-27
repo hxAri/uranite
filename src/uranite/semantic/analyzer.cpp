@@ -546,6 +546,7 @@ namespace uranite::semantic {
 				}
 				TypeSharedPointer returnType = externDeclaration.returnType ? this->resolveType( externDeclaration.returnType ) : this->typeRegistry.getVoid();
 				TypeSharedPointer functionType = this->typeRegistry.makeFunction( parameterTypes, returnType, externDeclaration.isVariadic );
+				std::static_pointer_cast<FunctionType>( functionType )->isExtern = true;
 				std::static_pointer_cast<FunctionType>( functionType )->parameterNames = std::move( parameterNames );
 				SymbolSharedPointer functionSymbol = std::make_shared<Symbol>( externDeclaration.name, Symbol::Kind::Function, externDeclaration.source, functionType );
 				functionSymbol->access = externDeclaration.access;
@@ -897,6 +898,7 @@ namespace uranite::semantic {
 					}
 					TypeSharedPointer returnType = externDeclaration.returnType ? this->resolveType( externDeclaration.returnType ) : this->typeRegistry.getVoid();
 					TypeSharedPointer functionType = this->typeRegistry.makeFunction( parameterTypes, returnType, externDeclaration.isVariadic );
+					std::static_pointer_cast<FunctionType>( functionType )->isExtern = true;
 					std::static_pointer_cast<FunctionType>( functionType )->parameterNames = std::move( parameterNames );
 					SymbolSharedPointer functionSymbol = std::make_shared<Symbol>( externDeclaration.name, Symbol::Kind::Function, externDeclaration.source, functionType );
 					functionSymbol->access = externDeclaration.access;
@@ -1185,7 +1187,10 @@ namespace uranite::semantic {
 		this->isAnalyzingAssignTarget_ = true;
 		TypeSharedPointer targetType = this->analyzeExpression( statement.target );
 		this->isAnalyzingAssignTarget_ = false;
+		TypeSharedPointer savedExpectedTypeHint = this->expectedTypeHint;
+		this->expectedTypeHint = targetType;
 		TypeSharedPointer valueType = this->analyzeExpression( statement.value );
+		this->expectedTypeHint = savedExpectedTypeHint;
 		if( statement.target->kind == ast::Node::Kind::IdentifierExpression ) {
 			ast::nodes::IdentifierExpression& identifierExpression = static_cast<ast::nodes::IdentifierExpression&>( *statement.target );
 			std::vector<SymbolSharedPointer> variableCandidates = this->preferLocalModuleSymbols( identifierExpression.name, this->currentScope->lookupAll( identifierExpression.name ) );
@@ -1232,7 +1237,12 @@ namespace uranite::semantic {
 				}
 			}
 		}
-		if( targetType && valueType && this->typeRegistry.isAssignable( targetType, valueType ) == false ) {
+		if( this->isRejectedCallableConversion( targetType, statement.value, valueType ) ) {
+			std::string callableConversionErrorMessage = fmt::format( "cannot assign runtime function value of type \"{}\" to Callable \"{}\": only compile-time function symbols, lambdas, and method references can convert to Callable", valueType->toString(), targetType->toString() );
+			this->diagnostic.error( statement.source, callableConversionErrorMessage );
+		}
+		else if( targetType && valueType && this->typeRegistry.isAssignable( targetType, valueType ) == false &&
+			this->isCallableSymbolAssignable( targetType, statement.value, valueType ) == false ) {
 			std::string assignErrorMessage = fmt::format( "cannot assign value of type \"{}\" to target of type \"{}\"", valueType->toString(), targetType->toString() );
 			this->diagnostic.error( statement.source, assignErrorMessage );
 		}
@@ -1472,7 +1482,8 @@ namespace uranite::semantic {
 				}
 				TypeSharedPointer argumentType = this->analyzeExpression( expression.arguments[index] );
 				this->expectedTypeHint = savedExpectedTypeHint;
-				if( index < callableType->parameterTypes.size() && argumentType && this->typeRegistry.isAssignable( callableType->parameterTypes[index], argumentType ) == false ) {
+				if( index < callableType->parameterTypes.size() && argumentType && this->typeRegistry.isAssignable( callableType->parameterTypes[index], argumentType ) == false &&
+					this->isCallableSymbolAssignable( callableType->parameterTypes[index], expression.arguments[index], argumentType ) == false ) {
 					std::string expectedTypeName = callableType->parameterTypes[index]->toString();
 					std::string foundTypeName = argumentType->toString();
 					std::string argumentMismatchErrorMessage = fmt::format( "argument type mismatch: expected \"{}\" but found \"{}\"", expectedTypeName, foundTypeName );
@@ -1589,7 +1600,8 @@ namespace uranite::semantic {
 						if( candidateFunction->parameterTypes[paramIndex]->toString() == argumentTypes[paramIndex]->toString() ) {
 							score += 2;
 						}
-						else if( this->typeRegistry.isAssignable( candidateFunction->parameterTypes[paramIndex], argumentTypes[paramIndex] ) ) {
+						else if( this->typeRegistry.isAssignable( candidateFunction->parameterTypes[paramIndex], argumentTypes[paramIndex] ) ||
+							this->isCallableSymbolAssignable( candidateFunction->parameterTypes[paramIndex], expression.arguments[paramIndex], argumentTypes[paramIndex] ) ) {
 							score += 1;
 						}
 						else {
@@ -1697,12 +1709,16 @@ namespace uranite::semantic {
 			}
 		}
 		for( size_t index = 0; index < fixedParamCount && index < positionalArgCount; index++ ) {
-			TypeSharedPointer argumentType = this->analyzeExpression( expression.arguments[index] );
 			TypeSharedPointer expectedType = functionType->parameterTypes[index];
 			if( genericSubstitutionMap.empty() == false ) {
 				expectedType = this->substituteGenericParameters( expectedType, genericSubstitutionMap );
 			}
-			if( argumentType && this->typeRegistry.isAssignable( expectedType, argumentType ) == false ) {
+			TypeSharedPointer savedExpectedTypeHint = this->expectedTypeHint;
+			this->expectedTypeHint = expectedType;
+			TypeSharedPointer argumentType = this->analyzeExpression( expression.arguments[index] );
+			this->expectedTypeHint = savedExpectedTypeHint;
+			if( argumentType && this->typeRegistry.isAssignable( expectedType, argumentType ) == false &&
+				this->isCallableSymbolAssignable( expectedType, expression.arguments[index], argumentType ) == false ) {
 				std::string expectedTypeName = expectedType->toString();
 				std::string foundTypeName = argumentType->toString();
 				std::string functionArgumentMismatchErrorMessage = fmt::format( "argument type mismatch: expected \"{}\" but found \"{}\"", expectedTypeName, foundTypeName );
@@ -2728,6 +2744,35 @@ namespace uranite::semantic {
 				ast::nodes::CastExpression& castExpression = static_cast<ast::nodes::CastExpression&>( *expression );
 				this->analyzeExpression( castExpression.expression );
 				expressionType = this->resolveType( castExpression.targetType );
+				TypeSharedPointer castSourceType = castExpression.expression != nullptr ? castExpression.expression->semanticType : nullptr;
+				if( expressionType != nullptr && castSourceType != nullptr &&
+					expressionType->isError() == false && castSourceType->isError() == false ) {
+					bool targetIsCallable = ( expressionType->kind == Type::Kind::Callable );
+					bool sourceIsCallable = ( castSourceType->kind == Type::Kind::Callable );
+					bool targetIsFunction = ( expressionType->kind == Type::Kind::Function );
+					bool sourceIsNone = ( castSourceType->kind == Type::Kind::None );
+					bool sourceIsLambda = ( castExpression.expression->kind == ast::Node::Kind::LambdaExpression );
+					bool sourceIsFunctionSymbol = false;
+					if( castExpression.expression->kind == ast::Node::Kind::IdentifierExpression ) {
+						ast::nodes::IdentifierExpression& castIdentifier = static_cast<ast::nodes::IdentifierExpression&>( *castExpression.expression );
+						if( castIdentifier.resolvedSymbol != nullptr &&
+							castIdentifier.resolvedSymbol->kind == Symbol::Kind::Function &&
+							castIdentifier.resolvedSymbol->typeref != nullptr &&
+							castIdentifier.resolvedSymbol->typeref->kind == Type::Kind::Function &&
+							std::static_pointer_cast<FunctionType>( castIdentifier.resolvedSymbol->typeref )->isExtern == false ) {
+							sourceIsFunctionSymbol = true;
+						}
+					}
+					if( targetIsCallable && sourceIsCallable == false && sourceIsNone == false &&
+						sourceIsLambda == false && sourceIsFunctionSymbol == false ) {
+						std::string callableCastErrorMessage = fmt::format( "cannot cast value of type \"{}\" to Callable \"{}\": only compile-time function symbols, lambdas, method references, and None can convert to Callable", castSourceType->toString(), expressionType->toString() );
+						this->diagnostic.error( castExpression.source, callableCastErrorMessage );
+					}
+					else if( sourceIsCallable && targetIsFunction ) {
+						std::string functionCastErrorMessage = fmt::format( "cannot cast Callable \"{}\" to function type \"{}\": a closure cell is not a raw function pointer", castSourceType->toString(), expressionType->toString() );
+						this->diagnostic.error( castExpression.source, functionCastErrorMessage );
+					}
+				}
 				break;
 			}
 			case ast::Node::Kind::CharLiteral: {
@@ -2831,9 +2876,20 @@ namespace uranite::semantic {
 				ast::nodes::MapLiteralExpression& mapLiteral = static_cast<ast::nodes::MapLiteralExpression&>( *expression );
 				TypeSharedPointer keyType;
 				TypeSharedPointer valueType;
+				TypeSharedPointer hintedValueType;
+				if( this->expectedTypeHint != nullptr && this->expectedTypeHint->kind == Type::Kind::Class ) {
+					ClassTypeSharedPointer hintedClassType = std::dynamic_pointer_cast<ClassType>( this->expectedTypeHint );
+					if( hintedClassType != nullptr && hintedClassType->typeSubstitutions.count( "V" ) > 0 ) {
+						hintedValueType = hintedClassType->typeSubstitutions.at( "V" );
+					}
+				}
 				for( std::pair<ast::nodes::ExpressionSharedPointer, ast::nodes::ExpressionSharedPointer>& entry : mapLiteral.entries ) {
 					TypeSharedPointer entryKeyType = this->analyzeExpression( entry.first );
 					TypeSharedPointer entryValueType = this->analyzeExpression( entry.second );
+					if( valueType == nullptr && hintedValueType != nullptr && entryValueType != nullptr &&
+						this->isCallableSymbolAssignable( hintedValueType, entry.second, entryValueType ) ) {
+						entryValueType = hintedValueType;
+					}
 					if( keyType == nullptr && entryKeyType != nullptr && entryKeyType->isError() == false ) {
 						keyType = entryKeyType;
 					}
@@ -3662,7 +3718,91 @@ namespace uranite::semantic {
 			this->diagnostic.error( expression.source, uninitializedErrorMessage );
 		}
 		this->validateAccessControl( variableSymbol, expression.source );
+		if( variableSymbol->kind == Symbol::Kind::Function && variableSymbol->typeref != nullptr &&
+			variableSymbol->typeref->kind == Type::Kind::Function &&
+			std::static_pointer_cast<FunctionType>( variableSymbol->typeref )->isExtern == false &&
+			this->expectedTypeHint != nullptr && this->expectedTypeHint->kind == Type::Kind::Callable &&
+			this->isCallableSymbolAssignable( this->expectedTypeHint, nullptr, variableSymbol->typeref ) ) {
+			return this->expectedTypeHint;
+		}
 		return variableSymbol->typeref;
+	}
+	
+	bool Analyzer::isRejectedCallableConversion( const TypeSharedPointer& targetType, const ast::nodes::ExpressionSharedPointer& valueExpression, const TypeSharedPointer& valueType ) {
+		if( targetType == nullptr || valueType == nullptr || valueExpression == nullptr ) {
+			return false;
+		}
+		if( targetType->kind != Type::Kind::Callable ) {
+			return false;
+		}
+		if( valueType->kind != Type::Kind::Function ) {
+			return false;
+		}
+		if( valueExpression->kind == ast::Node::Kind::LambdaExpression ) {
+			return false;
+		}
+		if( valueExpression->kind == ast::Node::Kind::IdentifierExpression ) {
+			ast::nodes::IdentifierExpression& identifierExpression = static_cast<ast::nodes::IdentifierExpression&>( *valueExpression );
+			if( identifierExpression.resolvedSymbol != nullptr &&
+				identifierExpression.resolvedSymbol->kind == Symbol::Kind::Function &&
+				identifierExpression.resolvedSymbol->typeref != nullptr &&
+				identifierExpression.resolvedSymbol->typeref->kind == Type::Kind::Function &&
+				std::static_pointer_cast<FunctionType>( identifierExpression.resolvedSymbol->typeref )->isExtern == false ) {
+				return false;
+			}
+		}
+		return true;
+	}
+	
+	bool Analyzer::isCallableSymbolAssignable( const TypeSharedPointer& targetType, const ast::nodes::ExpressionSharedPointer& valueExpression, const TypeSharedPointer& valueType ) {
+		if( targetType == nullptr || valueType == nullptr ) {
+			return false;
+		}
+		if( targetType->kind == Type::Kind::Union ) {
+			UnionTypeSharedPointer unionTargetType = std::dynamic_pointer_cast<UnionType>( targetType );
+			if( unionTargetType == nullptr ) {
+				return false;
+			}
+			for( TypeSharedPointer& memberType : unionTargetType->types ) {
+				if( this->isCallableSymbolAssignable( memberType, valueExpression, valueType ) ) {
+					return true;
+				}
+			}
+			return false;
+		}
+		if( targetType->kind == Type::Kind::Optional ) {
+			OptionalTypeSharedPointer optionalTargetType = std::dynamic_pointer_cast<OptionalType>( targetType );
+			if( optionalTargetType == nullptr ) {
+				return false;
+			}
+			return this->isCallableSymbolAssignable( optionalTargetType->inner, valueExpression, valueType );
+		}
+		if( targetType->kind != Type::Kind::Callable ) {
+			return false;
+		}
+		if( valueType->kind == Type::Kind::Callable ) {
+			return this->typeRegistry.isAssignable( targetType, valueType );
+		}
+		if( valueType->kind != Type::Kind::Function ) {
+			return false;
+		}
+		if( valueExpression != nullptr && this->isRejectedCallableConversion( targetType, valueExpression, valueType ) ) {
+			return false;
+		}
+		CallableTypeSharedPointer targetCallableType = std::dynamic_pointer_cast<CallableType>( targetType );
+		FunctionTypeSharedPointer sourceFunctionType = std::dynamic_pointer_cast<FunctionType>( valueType );
+		if( targetCallableType == nullptr || sourceFunctionType == nullptr || sourceFunctionType->isExtern ) {
+			return false;
+		}
+		if( targetCallableType->parameterTypes.size() != sourceFunctionType->parameterTypes.size() ) {
+			return false;
+		}
+		for( size_t parameterIndex = 0; parameterIndex < targetCallableType->parameterTypes.size(); parameterIndex++ ) {
+			if( this->typeRegistry.isAssignable( targetCallableType->parameterTypes[parameterIndex],sourceFunctionType->parameterTypes[parameterIndex] ) == false ) {
+				return false;
+			}
+		}
+		return this->typeRegistry.isAssignable( targetCallableType->returnType,sourceFunctionType->returnType );
 	}
 	
 	void Analyzer::analyzeIfStatement( ast::nodes::IfStatement& statement ) {
@@ -4618,7 +4758,8 @@ namespace uranite::semantic {
 						if( paramType->toString() == argumentType->toString() ) {
 							score += 2;
 						}
-						else if( this->typeRegistry.isAssignable( paramType, argumentType ) ) {
+						else if( this->typeRegistry.isAssignable( paramType, argumentType ) ||
+							this->isCallableSymbolAssignable( paramType, expression.arguments[paramIndex], argumentType ) ) {
 							score += 1;
 						}
 						else {
@@ -4719,7 +4860,14 @@ namespace uranite::semantic {
 					if( fullSubstitutionMap.empty() == false ) {
 						expectedType = this->substituteGenericParameters( expectedType, fullSubstitutionMap );
 					}
-					if( argumentType && expectedType && this->typeRegistry.isAssignable( expectedType, argumentType ) == false ) {
+					if( expectedType != nullptr && expectedType->kind == Type::Kind::Callable ) {
+						TypeSharedPointer savedExpectedTypeHint = this->expectedTypeHint;
+						this->expectedTypeHint = expectedType;
+						argumentType = this->analyzeExpression( expression.arguments[argIndex] );
+						this->expectedTypeHint = savedExpectedTypeHint;
+					}
+					if( argumentType && expectedType && this->typeRegistry.isAssignable( expectedType, argumentType ) == false &&
+						this->isCallableSymbolAssignable( expectedType, expression.arguments[argIndex], argumentType ) == false ) {
 						std::string argumentMismatchErrorMessage = fmt::format( "argument type mismatch: expected \"{}\" but found \"{}\"",
 							expectedType->toString(), argumentType->toString() );
 						this->diagnostic.error( expression.arguments[argIndex]->source, argumentMismatchErrorMessage );
@@ -4782,7 +4930,8 @@ namespace uranite::semantic {
 						if( candidateFunction->parameterTypes[paramIndex]->toString() == argumentType->toString() ) {
 							score += 2;
 						}
-						else if( this->typeRegistry.isAssignable( candidateFunction->parameterTypes[paramIndex], argumentType ) ) {
+						else if( this->typeRegistry.isAssignable( candidateFunction->parameterTypes[paramIndex], argumentType ) ||
+							this->isCallableSymbolAssignable( candidateFunction->parameterTypes[paramIndex], expression.arguments[paramIndex], argumentType ) ) {
 							score += 1;
 						}
 						else {
@@ -4919,11 +5068,19 @@ namespace uranite::semantic {
 			return;
 		}
 		if( statement.value ) {
+			TypeSharedPointer savedExpectedTypeHint = this->expectedTypeHint;
+			this->expectedTypeHint = this->currentReturnType;
 			TypeSharedPointer valueType = this->analyzeExpression( statement.value );
+			this->expectedTypeHint = savedExpectedTypeHint;
 			if( this->currentReturnType && this->currentReturnType->isVoid() ) {
 				this->diagnostic.error( statement.source, "cannot return a value from a function with return type \"Void\"" );
 			}
-			else if( this->currentReturnType && valueType && this->typeRegistry.isAssignable( this->currentReturnType, valueType ) == false ) {
+			else if( this->isRejectedCallableConversion( this->currentReturnType, statement.value, valueType ) ) {
+				std::string callableReturnErrorMessage = fmt::format( "cannot return runtime function value of type \"{}\" as Callable \"{}\": only compile-time function symbols, lambdas, and method references can convert to Callable", valueType->toString(), this->currentReturnType->toString() );
+				this->diagnostic.error( statement.source, callableReturnErrorMessage );
+			}
+			else if( this->currentReturnType && valueType && this->typeRegistry.isAssignable( this->currentReturnType, valueType ) == false &&
+				this->isCallableSymbolAssignable( this->currentReturnType, statement.value, valueType ) == false ) {
 				std::string returnTypeMismatchErrorMessage = fmt::format( "return type mismatch: expected \"{}\" but found \"{}\"", this->currentReturnType->toString(), valueType->toString() );
 				this->diagnostic.error( statement.source, returnTypeMismatchErrorMessage );
 			}
@@ -5476,7 +5633,8 @@ namespace uranite::semantic {
 			if( variableType == nullptr ) {
 				variableType = initializerType;
 			}
-			else if( initializerType && this->typeRegistry.isAssignable( variableType, initializerType ) == false ) {
+			else if( initializerType && this->typeRegistry.isAssignable( variableType, initializerType ) == false &&
+				this->isCallableSymbolAssignable( variableType, statement.initializer, initializerType ) == false ) {
 				bool autoWrapped = false;
 				if( variableType->kind == Type::Kind::Class &&
 					statement.initializer->kind != ast::Node::Kind::TupleExpression ) {
@@ -5497,6 +5655,10 @@ namespace uranite::semantic {
 					std::string typeMismatchErrorMessage = fmt::format( "cannot assign value of type \"{}\" to variable of type \"{}\"", initializerType->toString(), variableType->toString() );
 					this->diagnostic.error( statement.source, typeMismatchErrorMessage );
 				}
+			}
+			if( variableType != nullptr && this->isRejectedCallableConversion( variableType, statement.initializer, initializerType ) ) {
+				std::string callableInitErrorMessage = fmt::format( "cannot assign runtime function value of type \"{}\" to Callable \"{}\": only compile-time function symbols, lambdas, and method references can convert to Callable", initializerType->toString(), variableType->toString() );
+				this->diagnostic.error( statement.source, callableInitErrorMessage );
 			}
 		}
 		if( variableType == nullptr ) {
