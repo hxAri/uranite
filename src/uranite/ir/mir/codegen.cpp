@@ -3699,6 +3699,15 @@ namespace uranite::ir::mir {
 			if( rightOperand->getType()->isIntegerTy() ) {
 				rightOperand = this->irBuilder.CreateSIToFP( rightOperand, doubleTy, "coerce.itof" );
 			}
+			if( leftOperand->getType()->isFloatingPointTy() && rightOperand->getType()->isFloatingPointTy() &&
+				leftOperand->getType() != rightOperand->getType() ) {
+				if( leftOperand->getType()->getPrimitiveSizeInBits() < rightOperand->getType()->getPrimitiveSizeInBits() ) {
+					leftOperand = this->irBuilder.CreateFPExt( leftOperand, rightOperand->getType(), "coerce.fpext" );
+				}
+				else {
+					rightOperand = this->irBuilder.CreateFPExt( rightOperand, leftOperand->getType(), "coerce.fpext" );
+				}
+			}
 		}
 		else if( isIntegerInstruction ) {
 			llvm::Type* i64Ty = llvm::Type::getInt64Ty( this->llvmContext );
@@ -7330,15 +7339,27 @@ namespace uranite::ir::mir {
 			}
 		}
 		MIRVariableIdentifier localCallableVariable = INVALID_VARIABLE_IDENTIFIER;
+		MIRVariableIdentifier fallbackCallableVariable = INVALID_VARIABLE_IDENTIFIER;
 		for( const std::pair<const MIRVariableIdentifier, MIRVariableDescriptor>& callableEntry : functionDefinition.variableDescriptorTable ) {
 			if( callableEntry.second.variableName != calledName || callableEntry.second.variableType == nullptr ) {
 				continue;
 			}
 			if( callableEntry.second.variableType->kind == semantic::Type::Kind::Callable ||
 				callableEntry.second.variableType->kind == semantic::Type::Kind::Function ) {
-				localCallableVariable = callableEntry.first;
-				break;
+				if( fallbackCallableVariable == INVALID_VARIABLE_IDENTIFIER ) {
+					fallbackCallableVariable = callableEntry.first;
+				}
+				// Identifier loads allocate same-named temporary result variables;
+				// only the storage variable holds a value at the call site. Prefer it
+				// over a valueless same-named temporary (table order is unspecified).
+				if( this->variableValueMap.count( callableEntry.first ) > 0 ) {
+					localCallableVariable = callableEntry.first;
+					break;
+				}
 			}
+		}
+		if( localCallableVariable == INVALID_VARIABLE_IDENTIFIER ) {
+			localCallableVariable = fallbackCallableVariable;
 		}
 		llvm::Function* callee = nullptr;
 		if( localCallableVariable == INVALID_VARIABLE_IDENTIFIER && this->functionResolutionMap.count( calledName ) > 0 ) {
@@ -7819,9 +7840,15 @@ namespace uranite::ir::mir {
 			else {
 				for( std::pair<const MIRVariableIdentifier, MIRVariableDescriptor>& descriptorEntry : functionDefinition.variableDescriptorTable ) {
 					if( descriptorEntry.second.variableName == calledName ) {
-						calleePointer = this->loadVariableValue( descriptorEntry.first );
-						calleeVariableType = descriptorEntry.second.variableType;
-						break;
+						llvm::Value* candidatePointer = this->loadVariableValue( descriptorEntry.first );
+						if( candidatePointer != nullptr ) {
+							calleePointer = candidatePointer;
+							calleeVariableType = descriptorEntry.second.variableType;
+							break;
+						}
+						if( calleeVariableType == nullptr ) {
+							calleeVariableType = descriptorEntry.second.variableType;
+						}
 					}
 				}
 			}
@@ -7892,6 +7919,40 @@ namespace uranite::ir::mir {
 				if( isCallableCallee ) {
 					if( calleeReturnType != nullptr ) {
 						returnType = this->toLLVMType( calleeReturnType );
+					}
+					for( size_t callableArgumentIndex = 0; callableArgumentIndex < calleeParameterTypes.size() && callableArgumentIndex < arguments.size(); callableArgumentIndex++ ) {
+						llvm::Value* callableArgument = arguments[callableArgumentIndex];
+						llvm::Type* callableParameterType = this->toLLVMType( calleeParameterTypes[callableArgumentIndex] );
+						if( callableArgument == nullptr || callableParameterType == nullptr || callableArgument->getType() == callableParameterType ) {
+							continue;
+						}
+						llvm::Value* convertedArgument = nullptr;
+						if( callableArgument->getType()->isFloatingPointTy() && callableParameterType->isFloatingPointTy() ) {
+							if( callableArgument->getType()->getPrimitiveSizeInBits() < callableParameterType->getPrimitiveSizeInBits() ) {
+								convertedArgument = this->irBuilder.CreateFPExt( callableArgument, callableParameterType, "callable.arg.fpext" );
+							}
+							else {
+								convertedArgument = this->irBuilder.CreateFPTrunc( callableArgument, callableParameterType, "callable.arg.fptrunc" );
+							}
+						}
+						else if( callableArgument->getType()->isIntegerTy() && callableParameterType->isFloatingPointTy() ) {
+							convertedArgument = this->irBuilder.CreateSIToFP( callableArgument, callableParameterType, "callable.arg.itof" );
+						}
+						else if( callableArgument->getType()->isFloatingPointTy() && callableParameterType->isIntegerTy() ) {
+							convertedArgument = this->irBuilder.CreateFPToSI( callableArgument, callableParameterType, "callable.arg.ftoi" );
+						}
+						else if( callableArgument->getType()->isIntegerTy() && callableParameterType->isIntegerTy() ) {
+							if( callableArgument->getType()->getIntegerBitWidth() < callableParameterType->getIntegerBitWidth() ) {
+								convertedArgument = this->irBuilder.CreateSExt( callableArgument, callableParameterType, "callable.arg.sext" );
+							}
+							else {
+								convertedArgument = this->irBuilder.CreateTrunc( callableArgument, callableParameterType, "callable.arg.trunc" );
+							}
+						}
+						if( convertedArgument != nullptr ) {
+							arguments[callableArgumentIndex] = convertedArgument;
+							paramTypes[callableArgumentIndex] = callableParameterType;
+						}
 					}
 					llvm::PointerType* closurePointerType = llvm::PointerType::getUnqual( this->llvmContext );
 					if( calleePointer->getType()->isPointerTy() == false ) {
