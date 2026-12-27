@@ -2386,8 +2386,10 @@ namespace uranite::ir::mir {
 											}
 											bool staticMemberMatch = ( memberName == targetTypeName || memberQualifiedName == targetQualifiedName );
 											if( staticMemberMatch == false ) {
-												bool memberIsCallable = ( memberType->kind == semantic::Type::Kind::Callable || memberType->kind == semantic::Type::Kind::Function );
-												bool targetIsCallable = ( instruction.operandType->kind == semantic::Type::Kind::Callable || instruction.operandType->kind == semantic::Type::Kind::Function );
+												bool memberIsCallable = ( memberType->kind == semantic::Type::Kind::Callable ||
+													( memberType->kind == semantic::Type::Kind::Function && std::static_pointer_cast<semantic::FunctionType>( memberType )->isExtern == false ) );
+												bool targetIsCallable = ( instruction.operandType->kind == semantic::Type::Kind::Callable ||
+													( instruction.operandType->kind == semantic::Type::Kind::Function && std::static_pointer_cast<semantic::FunctionType>( instruction.operandType )->isExtern == false ) );
 												if( memberIsCallable && targetIsCallable ) {
 													staticMemberMatch = true;
 												}
@@ -4265,6 +4267,79 @@ namespace uranite::ir::mir {
 		}
 		llvm::Type* targetType = this->toLLVMType( instruction.castTargetType );
 		llvm::Type* sourceType = sourceValue->getType();
+		{
+			std::string destinationVariableName;
+			if( this->currentMIRFunction != nullptr &&
+				this->currentMIRFunction->variableDescriptorTable.count( instruction.destinationVariable ) > 0 ) {
+				destinationVariableName = this->currentMIRFunction->variableDescriptorTable[instruction.destinationVariable].variableName;
+			}
+			if( destinationVariableName.rfind( "__env.unpack", 0 ) == 0 ) {
+				llvm::Value* unpackedValue = nullptr;
+				if( targetType->isPointerTy() ) {
+					if( sourceType->isPointerTy() ) {
+						unpackedValue = sourceType == targetType ? sourceValue : this->irBuilder.CreateBitCast( sourceValue, targetType, "env.unpack.bitcast" );
+					}
+					else if( sourceType->isIntegerTy() ) {
+						unpackedValue = this->irBuilder.CreateIntToPtr( sourceValue, targetType, "env.unpack.itop" );
+					}
+					else {
+						unpackedValue = sourceValue;
+					}
+				}
+				else if( targetType->isFloatingPointTy() ) {
+					unsigned targetBits = targetType->getPrimitiveSizeInBits();
+					llvm::Type* bitsType = llvm::IntegerType::get( this->llvmContext, targetBits );
+					llvm::Value* packedBits = nullptr;
+					if( sourceType->isPointerTy() ) {
+						packedBits = this->irBuilder.CreatePtrToInt( sourceValue, llvm::Type::getInt64Ty( this->llvmContext ), "env.unpack.ptoi" );
+					}
+					else if( sourceType->isIntegerTy() ) {
+						packedBits = sourceValue;
+					}
+					if( packedBits != nullptr ) {
+						if( packedBits->getType()->getIntegerBitWidth() > targetBits ) {
+							packedBits = this->irBuilder.CreateTrunc( packedBits, bitsType, "env.unpack.trunc" );
+						}
+						else if( packedBits->getType()->getIntegerBitWidth() < targetBits ) {
+							packedBits = this->irBuilder.CreateZExt( packedBits, bitsType, "env.unpack.zext" );
+						}
+						unpackedValue = this->irBuilder.CreateBitCast( packedBits, targetType, "env.unpack.fbits" );
+					}
+					else {
+						unpackedValue = sourceValue;
+					}
+				}
+				else if( targetType->isIntegerTy() ) {
+					if( sourceType->isPointerTy() ) {
+						unpackedValue = this->irBuilder.CreatePtrToInt( sourceValue, targetType, "env.unpack.ptoi" );
+					}
+					else if( sourceType->isIntegerTy() ) {
+						if( sourceType->getIntegerBitWidth() > targetType->getIntegerBitWidth() ) {
+							unpackedValue = this->irBuilder.CreateTrunc( sourceValue, targetType, "env.unpack.trunc" );
+						}
+						else if( sourceType->getIntegerBitWidth() < targetType->getIntegerBitWidth() ) {
+							unpackedValue = this->irBuilder.CreateZExt( sourceValue, targetType, "env.unpack.zext" );
+						}
+						else {
+							unpackedValue = sourceValue;
+						}
+					}
+					else {
+						unpackedValue = sourceValue;
+					}
+				}
+				else if( sourceType->isPointerTy() ) {
+					unpackedValue = this->irBuilder.CreateLoad( targetType, sourceValue, "env.unpack.load" );
+				}
+				else {
+					unpackedValue = sourceValue;
+				}
+				if( unpackedValue != nullptr ) {
+					this->setVariableValue( instruction.destinationVariable, unpackedValue );
+				}
+				return;
+			}
+		}
 		std::function<bool( const semantic::TypeSharedPointer& )> isUnsignedIntegerType = []( const semantic::TypeSharedPointer& checkType ) -> bool {
 			if( checkType == nullptr ) {
 				return false;
@@ -7771,11 +7846,13 @@ namespace uranite::ir::mir {
 				semantic::TypeSharedPointer calleeReturnType;
 				std::vector<semantic::TypeSharedPointer> calleeParameterTypes;
 				bool isCAbiCallee = false;
+				bool isCallableCallee = false;
 				if( calleeVariableType != nullptr && calleeVariableType->kind == semantic::Type::Kind::Callable ) {
 					semantic::CallableTypeSharedPointer callableType = std::static_pointer_cast<semantic::CallableType>( calleeVariableType );
 					calleeReturnType = callableType->returnType;
 					calleeParameterTypes = callableType->parameterTypes;
-					isCAbiCallee = true;
+					isCallableCallee = true;
+					isCAbiCallee = false;
 				}
 				else if( calleeVariableType != nullptr && calleeVariableType->kind == semantic::Type::Kind::Function ) {
 					semantic::FunctionTypeSharedPointer functionType = std::static_pointer_cast<semantic::FunctionType>( calleeVariableType );
@@ -7811,6 +7888,37 @@ namespace uranite::ir::mir {
 					sretReturnStorage = this->allocateHeapStructStorage( sretReturnStructType, "ffi.sret.ret" );
 					paramTypes.insert( paramTypes.begin(), llvm::PointerType::getUnqual( this->llvmContext ) );
 					arguments.insert( arguments.begin(), sretReturnStorage );
+				}
+				if( isCallableCallee ) {
+					if( calleeReturnType != nullptr ) {
+						returnType = this->toLLVMType( calleeReturnType );
+					}
+					llvm::PointerType* closurePointerType = llvm::PointerType::getUnqual( this->llvmContext );
+					if( calleePointer->getType()->isPointerTy() == false ) {
+						calleePointer = this->irBuilder.CreateIntToPtr( calleePointer, closurePointerType, "closure.cell.itop" );
+					}
+					llvm::Function* enclosingFunction = this->irBuilder.GetInsertBlock()->getParent();
+					llvm::BasicBlock* trapBlock = llvm::BasicBlock::Create( this->llvmContext, "null.callable.trap.entry", enclosingFunction );
+					llvm::BasicBlock* continuationBlock = llvm::BasicBlock::Create( this->llvmContext, "callable.cont", enclosingFunction );
+					llvm::Value* isNullClosure = this->irBuilder.CreateICmpEQ( calleePointer, llvm::ConstantPointerNull::get( closurePointerType ), "callable.isnull" );
+					this->irBuilder.CreateCondBr( isNullClosure, trapBlock, continuationBlock );
+					this->irBuilder.SetInsertPoint( trapBlock );
+					this->emitNullCallableTrap( trapBlock );
+					this->irBuilder.SetInsertPoint( continuationBlock );
+					llvm::Type* byteType = llvm::Type::getInt8Ty( this->llvmContext );
+					llvm::Value* functionSlotPointer = this->irBuilder.CreateGEP(
+						byteType, calleePointer, llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 0 ), "callable.fn.slot"
+					);
+					llvm::Value* environmentSlotPointer = this->irBuilder.CreateGEP(
+						byteType, calleePointer, llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 8 ), "callable.env.slot"
+					);
+					llvm::LoadInst* loadedFunctionPointer = this->irBuilder.CreateLoad( closurePointerType, functionSlotPointer, "callable.fn" );
+					loadedFunctionPointer->setAlignment( llvm::Align( 8 ) );
+					llvm::LoadInst* loadedEnvironmentPointer = this->irBuilder.CreateLoad( closurePointerType, environmentSlotPointer, "callable.env" );
+					loadedEnvironmentPointer->setAlignment( llvm::Align( 8 ) );
+					calleePointer = loadedFunctionPointer;
+					arguments.push_back( loadedEnvironmentPointer );
+					paramTypes.push_back( closurePointerType );
 				}
 				llvm::FunctionType* indirectCallType = llvm::FunctionType::get( returnType, paramTypes, false );
 				if( calleePointer->getType()->isPointerTy() == false ) {
@@ -9482,6 +9590,14 @@ namespace uranite::ir::mir {
 			else if( returnValue->getType()->isFloatingPointTy() && expectedReturnType->isIntegerTy() ) {
 				returnValue = this->irBuilder.CreateFPToSI( returnValue, expectedReturnType, "ret.ftoi" );
 			}
+			else if( returnValue->getType()->isFloatingPointTy() && expectedReturnType->isFloatingPointTy() ) {
+				if( returnValue->getType()->getPrimitiveSizeInBits() < expectedReturnType->getPrimitiveSizeInBits() ) {
+					returnValue = this->irBuilder.CreateFPExt( returnValue, expectedReturnType, "ret.fpext" );
+				}
+				else {
+					returnValue = this->irBuilder.CreateFPTrunc( returnValue, expectedReturnType, "ret.fptrunc" );
+				}
+			}
 			else {
 				this->emitDroperScopeCleanup( returnExcludeVariable );
 				this->emitPopFrame();
@@ -10265,10 +10381,8 @@ namespace uranite::ir::mir {
 					return static_cast<int32_t>( index );
 				}
 			}
-			if( memberType->kind == semantic::Type::Kind::Callable && valueType->kind == semantic::Type::Kind::Function ) {
-				return static_cast<int32_t>( index );
-			}
-			if( memberType->kind == semantic::Type::Kind::Function && valueType->kind == semantic::Type::Kind::Callable ) {
+			if( memberType->kind == semantic::Type::Kind::Callable && valueType->kind == semantic::Type::Kind::Function &&
+				std::static_pointer_cast<semantic::FunctionType>( valueType )->isExtern == false ) {
 				return static_cast<int32_t>( index );
 			}
 			if( ( memberType->kind == semantic::Type::Kind::Integer && valueType->kind == semantic::Type::Kind::Class && isIntegerName( valueName ) ) ||
@@ -10705,6 +10819,21 @@ namespace uranite::ir::mir {
 		std::unordered_map<std::string,semantic::Type::Kind>::const_iterator kindIterator = primitiveKinds.find( shortToken );
 		if( kindIterator == primitiveKinds.end() ) {
 			return nullptr;
+		}
+		if( kindIterator->second == semantic::Type::Kind::Integer ) {
+			bool elementIsSigned = shortToken.empty() == false && shortToken[0] != 'U';
+			int elementBitWidth = 64;
+			if( shortToken.size() > 1 ) {
+				elementBitWidth = std::stoi( shortToken.substr( 1 ) );
+			}
+			semantic::IntegerTypeSharedPointer elementIntegerType = std::make_shared<semantic::IntegerType>( elementBitWidth, elementIsSigned );
+			elementIntegerType->name = elementToken;
+			return elementIntegerType;
+		}
+		if( kindIterator->second == semantic::Type::Kind::Float ) {
+			semantic::FloatTypeSharedPointer elementFloatType = std::make_shared<semantic::FloatType>( shortToken == "F32" ? 32 : 64 );
+			elementFloatType->name = elementToken;
+			return elementFloatType;
 		}
 		return std::make_shared<semantic::Type>( kindIterator->second, elementToken );
 	}
@@ -11482,15 +11611,48 @@ namespace uranite::ir::mir {
 			case semantic::Type::Kind::Char:
 				return llvm::Type::getInt32Ty( this->llvmContext );
 			case semantic::Type::Kind::Float: {
-				semantic::FloatTypeSharedPointer floatType = std::static_pointer_cast<semantic::FloatType>( semanticType );
-				if( floatType->bitWidth == 32 ) {
+				semantic::FloatTypeSharedPointer floatType = std::dynamic_pointer_cast<semantic::FloatType>( semanticType );
+				if( floatType != nullptr ) {
+					if( floatType->bitWidth == 32 ) {
+						return llvm::Type::getFloatTy( this->llvmContext );
+					}
+					return llvm::Type::getDoubleTy( this->llvmContext );
+				}
+				std::string floatTypeKey = semanticType->qualified.empty() == false ? semanticType->qualified : semanticType->name;
+				if( floatTypeKey.find( "f32" ) != std::string::npos || floatTypeKey.find( "F32" ) != std::string::npos ) {
 					return llvm::Type::getFloatTy( this->llvmContext );
 				}
 				return llvm::Type::getDoubleTy( this->llvmContext );
 			}
 			case semantic::Type::Kind::Integer: {
-				semantic::IntegerTypeSharedPointer integerType = std::static_pointer_cast<semantic::IntegerType>( semanticType );
-				switch( integerType->bitWidth ) {
+				semantic::IntegerTypeSharedPointer integerType = std::dynamic_pointer_cast<semantic::IntegerType>( semanticType );
+				int integerBitWidth = 64;
+				if( integerType != nullptr ) {
+					integerBitWidth = integerType->bitWidth;
+				}
+				else {
+					std::string integerTypeKey = semanticType->qualified.empty() == false ? semanticType->qualified : semanticType->name;
+					size_t integerKeyDot = integerTypeKey.rfind( '.' );
+					if( integerKeyDot != std::string::npos ) {
+						integerTypeKey = integerTypeKey.substr( integerKeyDot + 1 );
+					}
+					if( integerTypeKey == "I8" || integerTypeKey == "i8" || integerTypeKey == "U8" || integerTypeKey == "u8" || integerTypeKey == "Byte" || integerTypeKey == "byte" ) {
+						integerBitWidth = 8;
+					}
+					else if( integerTypeKey == "I16" || integerTypeKey == "i16" || integerTypeKey == "U16" || integerTypeKey == "u16" ) {
+						integerBitWidth = 16;
+					}
+					else if( integerTypeKey == "I32" || integerTypeKey == "i32" || integerTypeKey == "U32" || integerTypeKey == "u32" || integerTypeKey == "Integer" || integerTypeKey == "integer" ) {
+						integerBitWidth = 32;
+					}
+					else if( integerTypeKey.size() >= 2 && integerTypeKey[0] == 'i' && integerTypeKey[1] >= '0' && integerTypeKey[1] <= '9' ) {
+						integerBitWidth = std::stoi( integerTypeKey.substr( 1 ) );
+					}
+					else if( integerTypeKey.size() >= 2 && integerTypeKey[0] == 'u' && integerTypeKey[1] >= '0' && integerTypeKey[1] <= '9' ) {
+						integerBitWidth = std::stoi( integerTypeKey.substr( 1 ) );
+					}
+				}
+				switch( integerBitWidth ) {
 					case 1: return llvm::Type::getInt1Ty( this->llvmContext );
 					case 8: return llvm::Type::getInt8Ty( this->llvmContext );
 					case 16: return llvm::Type::getInt16Ty( this->llvmContext );
@@ -11741,9 +11903,9 @@ namespace uranite::ir::mir {
 			instruction.sourceOperands[0] != INVALID_VARIABLE_IDENTIFIER;
 		llvm::Value* environmentValue = nullptr;
 		if( hasEnvironmentOperand ) {
-			environmentValue = this->getVariableValue( instruction.sourceOperands[0] );
+			environmentValue = this->loadVariableValue( instruction.sourceOperands[0] );
 			if( environmentValue == nullptr ) {
-				environmentValue = this->loadVariableValue( instruction.sourceOperands[0] );
+				environmentValue = this->getVariableValue( instruction.sourceOperands[0] );
 			}
 		}
 		if( ( hasEnvironmentOperand == false || environmentValue == nullptr ) &&
@@ -11770,37 +11932,52 @@ namespace uranite::ir::mir {
 			return;
 		}
 		llvm::Value* environmentPointerValue = llvm::ConstantPointerNull::get( pointerType );
-		if( environmentValue != nullptr ) {
-			llvm::Type* environmentType = environmentValue->getType();
-			if( environmentType->isPointerTy() ) {
-				environmentPointerValue = environmentValue;
-			}
-			else if( environmentType->isFloatingPointTy() ) {
-				unsigned floatBitWidth = environmentType->getPrimitiveSizeInBits();
-				llvm::Type* floatBitsType = llvm::IntegerType::get( this->llvmContext, floatBitWidth );
-				llvm::Value* packedBits = this->irBuilder.CreateBitCast( environmentValue, floatBitsType, "closure.env.fbits" );
-				if( floatBitWidth < 64 ) {
-					packedBits = this->irBuilder.CreateZExt( packedBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.env.fbits.zext" );
+		if( instruction.sourceOperands.empty() == false ) {
+			llvm::Value* blockSizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), instruction.sourceOperands.size() * 8 );
+			llvm::Value* captureBlock = this->irBuilder.CreateCall( this->getOrCreateMalloc(), { blockSizeValue }, "closure.capture.block" );
+			for( size_t captureIndex = 0; captureIndex < instruction.sourceOperands.size(); captureIndex++ ) {
+				llvm::Value* captureValue = this->loadVariableValue( instruction.sourceOperands[captureIndex] );
+				if( captureValue == nullptr ) {
+					captureValue = this->getVariableValue( instruction.sourceOperands[captureIndex] );
 				}
-				environmentPointerValue = this->irBuilder.CreateIntToPtr( packedBits, pointerType, "closure.env.fptr" );
-			}
-			else if( environmentType->isIntegerTy() ) {
-				llvm::Value* packedBits = environmentValue;
-				if( environmentType->getIntegerBitWidth() < 64 ) {
-					packedBits = this->irBuilder.CreateZExt( packedBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.env.ibits.zext" );
+				llvm::Value* slotBits = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 0 );
+				if( captureValue != nullptr ) {
+					llvm::Type* captureType = captureValue->getType();
+					if( captureType->isPointerTy() ) {
+						slotBits = this->irBuilder.CreatePtrToInt( captureValue, llvm::Type::getInt64Ty( this->llvmContext ), "closure.capture.ptoi" );
+					}
+					else if( captureType->isFloatingPointTy() ) {
+						unsigned captureBits = captureType->getPrimitiveSizeInBits();
+						llvm::Type* captureBitsType = llvm::IntegerType::get( this->llvmContext, captureBits );
+						slotBits = this->irBuilder.CreateBitCast( captureValue, captureBitsType, "closure.capture.fbits" );
+						if( captureBits < 64 ) {
+							slotBits = this->irBuilder.CreateZExt( slotBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.capture.fbits.zext" );
+						}
+					}
+					else if( captureType->isIntegerTy() ) {
+						slotBits = captureValue;
+						if( captureType->getIntegerBitWidth() < 64 ) {
+							slotBits = this->irBuilder.CreateZExt( slotBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.capture.ibits.zext" );
+						}
+						else if( captureType->getIntegerBitWidth() > 64 ) {
+							slotBits = this->irBuilder.CreateTrunc( slotBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.capture.ibits.trunc" );
+						}
+					}
+					else {
+						uint64_t captureBoxSize = this->llvmModule->getDataLayout().getTypeAllocSize( captureType );
+						llvm::Value* captureBoxSizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), captureBoxSize );
+						llvm::Value* captureBox = this->irBuilder.CreateCall( this->getOrCreateMalloc(), { captureBoxSizeValue }, "closure.capture.box" );
+						this->irBuilder.CreateStore( captureValue, captureBox );
+						slotBits = this->irBuilder.CreatePtrToInt( captureBox, llvm::Type::getInt64Ty( this->llvmContext ), "closure.capture.box.ptoi" );
+					}
 				}
-				else if( environmentType->getIntegerBitWidth() > 64 ) {
-					packedBits = this->irBuilder.CreateTrunc( packedBits, llvm::Type::getInt64Ty( this->llvmContext ), "closure.env.ibits.trunc" );
-				}
-				environmentPointerValue = this->irBuilder.CreateIntToPtr( packedBits, pointerType, "closure.env.iptr" );
+				llvm::Value* slotPointer = this->irBuilder.CreateGEP(
+					llvm::Type::getInt8Ty( this->llvmContext ), captureBlock,
+					llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), captureIndex * 8 ), "closure.capture.slot"
+				);
+				this->irBuilder.CreateStore( slotBits, slotPointer );
 			}
-			else {
-				uint64_t boxSize = this->llvmModule->getDataLayout().getTypeAllocSize( environmentType );
-				llvm::Value* boxSizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), boxSize );
-				llvm::Value* environmentBox = this->irBuilder.CreateCall( this->getOrCreateMalloc(), { boxSizeValue }, "closure.env.box" );
-				this->irBuilder.CreateStore( environmentValue, environmentBox );
-				environmentPointerValue = environmentBox;
-			}
+			environmentPointerValue = captureBlock;
 		}
 		llvm::Value* cellSizeValue = llvm::ConstantInt::get( llvm::Type::getInt64Ty( this->llvmContext ), 16 );
 		llvm::Value* closureCell = this->irBuilder.CreateCall( this->getOrCreateMalloc(), { cellSizeValue }, "closure.cell" );
@@ -11816,14 +11993,16 @@ namespace uranite::ir::mir {
 		this->setVariableValue( instruction.destinationVariable, closureCell );
 	}
 
-	void MIRCodegen::emitNullCallableTrap() {
+	void MIRCodegen::emitNullCallableTrap( llvm::BasicBlock* trapBlock ) {
 		llvm::Function* currentFunction = this->irBuilder.GetInsertBlock() != nullptr
 			? this->irBuilder.GetInsertBlock()->getParent() : nullptr;
 		if( currentFunction == nullptr ) {
 			return;
 		}
-		llvm::BasicBlock* trapBlock = llvm::BasicBlock::Create( this->llvmContext, "null.callable.trap", currentFunction );
-		this->irBuilder.CreateBr( trapBlock );
+		if( trapBlock == nullptr ) {
+			trapBlock = llvm::BasicBlock::Create( this->llvmContext, "null.callable.trap", currentFunction );
+			this->irBuilder.CreateBr( trapBlock );
+		}
 		this->irBuilder.SetInsertPoint( trapBlock );
 		llvm::PointerType* pointerType = llvm::PointerType::getUnqual( this->llvmContext );
 		llvm::FunctionType* writeFunctionType = llvm::FunctionType::get(
@@ -11857,7 +12036,7 @@ namespace uranite::ir::mir {
 			abortFunction = llvm::Function::Create( abortFunctionType, llvm::GlobalValue::ExternalLinkage, "abort", this->llvmModule.get() );
 		}
 		abortFunction->addFnAttr( llvm::Attribute::NoReturn );
-		this->irBuilder.CreateCall( abortFunction, {}, "null.callable.abort" );
+		this->irBuilder.CreateCall( abortFunction, {} );
 		this->irBuilder.CreateUnreachable();
 	}
 
