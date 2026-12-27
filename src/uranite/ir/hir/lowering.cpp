@@ -1115,10 +1115,8 @@ namespace uranite::ir::hir {
 					return static_cast<int32_t>( index );
 				}
 			}
-			if( memberType->kind == semantic::Type::Kind::Callable && valueType->kind == semantic::Type::Kind::Function ) {
-				return static_cast<int32_t>( index );
-			}
-			if( memberType->kind == semantic::Type::Kind::Function && valueType->kind == semantic::Type::Kind::Callable ) {
+			if( memberType->kind == semantic::Type::Kind::Callable && valueType->kind == semantic::Type::Kind::Function &&
+				std::static_pointer_cast<semantic::FunctionType>( valueType )->isExtern == false ) {
 				return static_cast<int32_t>( index );
 			}
 			if( memberType->kind == semantic::Type::Kind::Class && valueType->kind == semantic::Type::Kind::Class ) {
