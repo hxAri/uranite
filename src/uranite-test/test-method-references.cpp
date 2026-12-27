@@ -1168,3 +1168,238 @@ TEST_F( MethodReferenceTest, NegativeCallableToExternAssign ) {
 	EXPECT_NE( result.status, 0 );
 	EXPECT_NE( result.output.find( "cannot assign" ), std::string::npos );
 }
+TEST_F( MethodReferenceTest, UnionCallableNarrowCastFromCapturingLambda ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    I64 base = 10\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = lambda I64 n: n + base\n"
+		"    if box instanceof Callable<I64,<I64>>:\n"
+		"        Callable<I64,<I64>> cb = box as Callable<I64,<I64>>\n"
+		"        puts( cb( 5 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "15" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, UnionCallableNarrowCastFromBoundMethod ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public class Greeter:\n"
+		"    public I64 base\n"
+		"    public function Greeter( self, I64 base ) -> Void:\n"
+		"        self.base = base\n"
+		"    public function add( self, I64 value ) -> I64:\n"
+		"        return self.base + value\n"
+		"public function main() -> I32:\n"
+		"    Greeter greeter = new Greeter( 100 )\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = greeter.add\n"
+		"    if box instanceof Callable<I64,<I64>>:\n"
+		"        Callable<I64,<I64>> cb = box as Callable<I64,<I64>>\n"
+		"        puts( cb( 5 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "105" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, OptionalCallableNarrowCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    ?Callable<I64,<I64>> maybe = None\n"
+		"    maybe = lambda I64 n: n * 2\n"
+		"    Callable<I64,<I64>> cb = maybe as Callable<I64,<I64>>\n"
+		"    puts( cb( 21 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "42" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeUnionWithoutCallableCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Union<I64, String> box = 5\n"
+		"    Callable<I64, <I64>> cb = box as Callable<I64, <I64>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast value of type" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeUnionWithExternFunctionCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Union<extern function( I64 ) -> I64, I64> box = 5\n"
+		"    Callable<I64, <I64>> cb = box as Callable<I64, <I64>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast value of type" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeUnionWithIncompatibleCallableCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Union<Callable<String, <>>, I64> box = 5\n"
+		"    Callable<I64, <I64>> cb = box as Callable<I64, <I64>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast value of type" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, UnionCallableNarrowCastUnboxesClosureCell ) {
+	std::string irText = this->emitIr(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = lambda I64 n: n + 1\n"
+		"    if box instanceof Callable<I64,<I64>>:\n"
+		"        Callable<I64,<I64>> cb = box as Callable<I64,<I64>>\n"
+		"        I64 result = cb( 5 )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( irText.size(), 0u );
+	EXPECT_NE( irText.find( "union.unpack.payload" ), std::string::npos );
+	EXPECT_NE( irText.find( "callable.fn" ), std::string::npos );
+	EXPECT_NE( irText.find( "callable.env" ), std::string::npos );
+}
+TEST_F( MethodReferenceTest, UnionCallableNarrowCastFromHashMap ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.hash-map import HashMap\n"
+		"public class Greeter:\n"
+		"    public I64 base\n"
+		"    public function Greeter( self, I64 base ) -> Void:\n"
+		"        self.base = base\n"
+		"    public function add( self, I64 value ) -> I64:\n"
+		"        return self.base + value\n"
+		"public function main() -> I32:\n"
+		"    I64 base = 10\n"
+		"    HashMap<String, Union<Callable<I64,<I64>>, I64, String>> definitions = new HashMap<String, Union<Callable<I64,<I64>>, I64, String>>()\n"
+		"    definitions.put( \"lambda\", lambda I64 n: n + base )\n"
+		"    Greeter greeter = new Greeter( 100 )\n"
+		"    definitions.put( \"method\", greeter.add )\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = definitions.get( \"lambda\" )\n"
+		"    if box instanceof Callable<I64,<I64>>:\n"
+		"        Callable<I64,<I64>> cb = box as Callable<I64,<I64>>\n"
+		"        puts( cb( 5 ).toString() )\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box2 = definitions.get( \"method\" )\n"
+		"    if box2 instanceof Callable<I64,<I64>>:\n"
+		"        Callable<I64,<I64>> cb2 = box2 as Callable<I64,<I64>>\n"
+		"        puts( cb2( 5 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "15" ), std::string::npos );
+	EXPECT_NE( result.output.find( "105" ), std::string::npos );
+}
+TEST_F( MethodReferenceTest, NegativeUnionAssignedToCallableWithoutAs ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = lambda I64 n: n + 1\n"
+		"    Callable<I64, <I64>> cb = box\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot assign value of type" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeUnionPassedToCallableParameter ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function apply( Callable<I64, <I64>> cb ) -> I64:\n"
+		"    return cb( 5 )\n"
+		"public function main() -> I32:\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = lambda I64 n: n + 1\n"
+		"    I64 r = apply( box )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "argument type mismatch" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeUnionReturnedAsCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function make() -> Callable<I64, <I64>>:\n"
+		"    Union<Callable<I64,<I64>>, I64, String> box = lambda I64 n: n + 1\n"
+		"    return box\n"
+	);
+	EXPECT_NE( result.status, 0 );
+}
+
+TEST_F( MethodReferenceTest, NegativeOptionalCallableAssignedToCallable ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    ?Callable<I64, <I64>> maybe = lambda I64 n: n * 2\n"
+		"    Callable<I64, <I64>> cb = maybe\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot assign value of type" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NegativeUnionWithOptionalMemberAsCallableCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    Union<?I64, String> box = 5\n"
+		"    Callable<I64, <I64>> cb = box as Callable<I64, <I64>>\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( result.status, 0 );
+	EXPECT_NE( result.output.find( "cannot cast value of type" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, UnionWithOptionalCallableAsCallableCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    Union<?Callable<I64,<I64>>, I64> box = 5\n"
+		"    box = lambda I64 n: n + 1\n"
+		"    Callable<I64, <I64>> cb = box as Callable<I64, <I64>>\n"
+		"    puts( cb( 5 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "6" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, NestedUnionAsCallableCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    Union<Union<Callable<I64,<I64>>, I64>, String> box = 5\n"
+		"    box = lambda I64 n: n + 1\n"
+		"    Callable<I64, <I64>> cb = box as Callable<I64, <I64>>\n"
+		"    puts( cb( 5 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "6" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, OptionalCallableNoneAsCallableCast ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"public function main() -> I32:\n"
+		"    ?Callable<I64, <I64>> maybe = None\n"
+		"    Callable<I64, <I64>> cb = maybe as Callable<I64, <I64>>\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+}
