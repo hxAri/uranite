@@ -69,6 +69,19 @@ namespace uranite::ir::mir {
 		
 		// Expression lowering — returns variable holding result
 		MIRVariableIdentifier lowerExpression( const hir::HIRNodeSharedPointer& hirExpression );
+		
+		/**
+		 * @brief Wraps a compile-time Uranite free/static function symbol into a Callable closure
+		 *        cell: emits a deduplicated-by-site adaptor thunk `_UR_fn_adapt_N(explicit..., ptr
+		 *        %__env_unused)` forwarding to the real function, then a MakeClosure instruction
+		 *        with null env (zero-allocation .rodata cell in codegen). The real function's
+		 *        signature is never modified.
+		 * @param targetName Qualified or short name of the target function symbol.
+		 * @param callableType The Callable (or compatible Function) type to materialize.
+		 * @param sourceLocation Source location for diagnostics.
+		 * @return Variable holding the closure cell pointer.
+		 */
+		MIRVariableIdentifier lowerFunctionSymbolToCallable( const std::string& targetName, const semantic::TypeSharedPointer& callableType, const lookup::SourceSharedPointer& sourceLocation );
 		// Returns true when a bare identifier names a type, function, global
 		// or module constant that can be resolved without a local binding.
 		bool isResolvableIdentifierName( const std::string& identifierName );
