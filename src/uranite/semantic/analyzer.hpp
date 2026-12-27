@@ -247,6 +247,39 @@ namespace uranite::semantic {
 			bool isRejectedCallableConversion( const TypeSharedPointer& targetType, const ast::nodes::ExpressionSharedPointer& valueExpression, const TypeSharedPointer& valueType );
 			
 			/**
+			 * @brief Recursively determines whether sourceType may narrow to targetType
+			 *        when targetType is a Callable. Allowed sources are an existing
+			 *        Callable assignable to targetType, an Optional whose inner type
+			 *        passes this check, or a Union containing at least one member
+			 *        that is a Callable assignable to targetType.
+			 * @param sourceType The analyzed type of the source value.
+			 * @param targetType The expected Callable target type.
+			 * @return True when the source may narrow to the target Callable.
+			 */
+			bool isCallableNarrowingCompatible( const TypeSharedPointer& sourceType, const TypeSharedPointer& targetType );
+			
+			/**
+			 * @brief Detects forbidden implicit narrowing: expectedType is a Callable
+			 *        while actualType is an Optional or Union. Such sources must use an
+			 *        explicit `as Callable<...>` cast to convert.
+			 * @param expectedType The expected (target) type.
+			 * @param actualType The analyzed type of the source value.
+			 * @return True when the source would implicitly narrow to the Callable target.
+			 */
+			bool isForbiddenImplicitCallableNarrowing( const TypeSharedPointer& expectedType, const TypeSharedPointer& actualType );
+			
+			/**
+			 * @brief Compatibility check used at argument/assignment/return sites:
+			 *        true iff not forbidden and (Registry::isAssignable or
+			 *        isCallableSymbolAssignable accepts the conversion).
+			 * @param expectedType The expected (target) type.
+			 * @param argumentExpression The argument expression, or nullptr when not applicable.
+			 * @param actualType The analyzed type of the source value.
+			 * @return True when the conversion is implicitly acceptable.
+			 */
+			bool isExpectedTypeCompatibleWithArgument( const TypeSharedPointer& expectedType, const ast::nodes::ExpressionSharedPointer& argumentExpression, const TypeSharedPointer& actualType );
+			
+			/**
 			 * @brief Explicit compile-time-symbol Function -> Callable conversion check.
 			 *        Registry::isAssignable deliberately rejects Function -> Callable; this
 			 *        helper is used only at semantic expression-checking sites after the
