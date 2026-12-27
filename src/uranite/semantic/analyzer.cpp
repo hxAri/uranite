@@ -1428,6 +1428,19 @@ namespace uranite::semantic {
 					bool leftIsFloat = leftSideType->isFloatingPoint() || descriptor::Builtin::floatOopNames.count( leftSideType->name ) > 0;
 					bool rightIsFloat = rightSideType->isFloatingPoint() || descriptor::Builtin::floatOopNames.count( rightSideType->name ) > 0;
 					if( leftIsFloat || rightIsFloat ) {
+						std::function<bool( const TypeSharedPointer& )> isFloat32Operand = []( const TypeSharedPointer& operandType ) -> bool {
+							if( operandType->kind == Type::Kind::Float ) {
+								FloatTypeSharedPointer floatOperandType = std::dynamic_pointer_cast<FloatType>( operandType );
+								if( floatOperandType != nullptr ) {
+									return floatOperandType->bitWidth == 32;
+								}
+								return operandType->name.find( "f32" ) != std::string::npos || operandType->name.find( "F32" ) != std::string::npos;
+							}
+							return operandType->qualified == qualname::F32;
+						};
+						if( isFloat32Operand( leftSideType ) && isFloat32Operand( rightSideType ) ) {
+							return this->typeRegistry.getFloat32();
+						}
 						return this->typeRegistry.getFloat64();
 					}
 					return this->typeRegistry.getInteger64();
