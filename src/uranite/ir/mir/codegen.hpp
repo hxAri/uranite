@@ -274,7 +274,7 @@ namespace uranite::ir::mir {
 		 *        Declares write/abort lazily so modules that never invoke a Callable gain no
 		 *        extra external declarations. Caller must set a fresh insert block afterwards.
 		 */
-		void emitNullCallableTrap();
+		void emitNullCallableTrap( llvm::BasicBlock* trapBlock = nullptr );
 		void emitDropCallForVariable( MIRVariableIdentifier variableId, llvm::Value* pointer );
 		void emitDroperScopeCleanup( MIRVariableIdentifier excludeVariable );
 		void registerDroperCleanupEntry( MIRVariableIdentifier variableId, const std::string& typeName );
