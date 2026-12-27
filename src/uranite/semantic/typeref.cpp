@@ -515,32 +515,6 @@ namespace uranite::semantic {
 				return true;
 			}
 		}
-		if( target->kind == Type::Kind::Callable && source->kind == Type::Kind::Function ) {
-			CallableTypeSharedPointer targetCallableType = std::static_pointer_cast<CallableType>( target );
-			FunctionTypeSharedPointer sourceFunctionType = std::static_pointer_cast<FunctionType>( source );
-			if( targetCallableType->parameterTypes.size() != sourceFunctionType->parameterTypes.size() ) {
-				return false;
-			}
-			for( size_t parameterIndex = 0; parameterIndex < targetCallableType->parameterTypes.size(); parameterIndex++ ) {
-				if( this->isAssignable( targetCallableType->parameterTypes[parameterIndex],sourceFunctionType->parameterTypes[parameterIndex] ) == false ) {
-					return false;
-				}
-			}
-			return this->isAssignable( targetCallableType->returnType,sourceFunctionType->returnType );
-		}
-		if( target->kind == Type::Kind::Function && source->kind == Type::Kind::Callable ) {
-			FunctionTypeSharedPointer targetFunctionType = std::static_pointer_cast<FunctionType>( target );
-			CallableTypeSharedPointer sourceCallableType = std::static_pointer_cast<CallableType>( source );
-			if( targetFunctionType->parameterTypes.size() != sourceCallableType->parameterTypes.size() ) {
-				return false;
-			}
-			for( size_t parameterIndex = 0; parameterIndex < targetFunctionType->parameterTypes.size(); parameterIndex++ ) {
-				if( this->isAssignable( targetFunctionType->parameterTypes[parameterIndex],sourceCallableType->parameterTypes[parameterIndex] ) == false ) {
-					return false;
-				}
-			}
-			return this->isAssignable( targetFunctionType->returnType,sourceCallableType->returnType );
-		}
 		if( target->kind == Type::Kind::Callable && source->kind == Type::Kind::Callable ) {
 			CallableTypeSharedPointer targetCallableType = std::static_pointer_cast<CallableType>( target );
 			CallableTypeSharedPointer sourceCallableType = std::static_pointer_cast<CallableType>( source );
