@@ -1013,6 +1013,150 @@ TEST_F( MethodReferenceTest, NegativeCallableToFunctionCast ) {
 	EXPECT_NE( result.output.find( "cannot cast Callable" ), std::string::npos );
 }
 
+TEST_F( MethodReferenceTest, Residual1BoundRefsInterleavedWithTwoCapturingLambdas ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.array-list import ArrayList\n"
+		"public class Counter:\n"
+		"    public I64 value\n"
+		"    public function Counter( self, I64 value ) -> Void:\n"
+		"        self.value = value\n"
+		"    public function inc( self ) -> I64:\n"
+		"        self.value = self.value + 1\n"
+		"        return self.value\n"
+		"public function main() -> I32:\n"
+		"    Counter a = new Counter( 10 )\n"
+		"    Counter b = new Counter( 100 )\n"
+		"    Callable<I64, <>> fa = a.inc\n"
+		"    Callable<I64, <>> fb = b.inc\n"
+		"    puts( fa().toString() )\n"
+		"    puts( fb().toString() )\n"
+		"    ArrayList<Callable<I64, <>>> refs = new ArrayList<Callable<I64, <>>>()\n"
+		"    refs.add( fa )\n"
+		"    refs.add( fb )\n"
+		"    Callable<I64, <>> g0 = refs.get( 0 )\n"
+		"    Callable<I64, <>> g1 = refs.get( 1 )\n"
+		"    puts( g0().toString() )\n"
+		"    puts( g1().toString() )\n"
+		"    I64 base = 5\n"
+		"    Callable<I64, <I64>> lam = lambda I64 x: x + base\n"
+		"    puts( lam( 10 ).toString() )\n"
+		"    F64 fbase = 2.5\n"
+		"    Callable<F64, <F64>> flam = lambda F64 x: x + fbase\n"
+		"    puts( flam( 1.5 ).toString() )\n"
+		"    puts( g0().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "11\n101\n12\n102\n15\n4\n13" ), std::string::npos );
+}
+
+TEST_F( MethodReferenceTest, Residual1IrHasNoDirectLocalCallableCall ) {
+	std::string irText = this->emitIr(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"from uranite.collection.array-list import ArrayList\n"
+		"public class Counter:\n"
+		"    public I64 value\n"
+		"    public function Counter( self, I64 value ) -> Void:\n"
+		"        self.value = value\n"
+		"    public function inc( self ) -> I64:\n"
+		"        self.value = self.value + 1\n"
+		"        return self.value\n"
+		"public function main() -> I32:\n"
+		"    Counter a = new Counter( 10 )\n"
+		"    Callable<I64, <>> fa = a.inc\n"
+		"    puts( fa().toString() )\n"
+		"    ArrayList<Callable<I64, <>>> refs = new ArrayList<Callable<I64, <>>>()\n"
+		"    refs.add( fa )\n"
+		"    I64 base = 5\n"
+		"    Callable<I64, <I64>> lam = lambda I64 x: x + base\n"
+		"    puts( lam( 10 ).toString() )\n"
+		"    F64 fbase = 2.5\n"
+		"    Callable<F64, <F64>> flam = lambda F64 x: x + fbase\n"
+		"    puts( flam( 1.5 ).toString() )\n"
+		"    Callable<I64, <>> g0 = refs.get( 0 )\n"
+		"    puts( g0().toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( irText.size(), 0u );
+	EXPECT_EQ( this->countMatches( irText, "call i64 @fa(" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "declare i64 @fa(" ), 0 );
+	EXPECT_NE( irText.find( "icmp eq ptr" ), std::string::npos );
+	EXPECT_NE( irText.find( "callable.fn" ), std::string::npos );
+	EXPECT_NE( irText.find( "callable.env" ), std::string::npos );
+	EXPECT_EQ( this->countMatches( irText, "bitcast ptr to float" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast ptr to double" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast float to ptr" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast double to ptr" ), 0 );
+}
+
+TEST_F( MethodReferenceTest, Residual2F32CapturingLambdaInferredFloatReturn ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    F32 cap = 1.25\n"
+		"    Callable<F32, <F32>> lam = lambda F32 x: x + cap\n"
+		"    puts( lam( 2.75 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "4" ), std::string::npos );
+	std::string irText = this->emitIr(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function main() -> I32:\n"
+		"    F32 cap = 1.25\n"
+		"    Callable<F32, <F32>> lam = lambda F32 x: x + cap\n"
+		"    puts( lam( 2.75 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( irText.find( "define float @_UR_lambda_" ), std::string::npos );
+	EXPECT_EQ( irText.find( "define double @_UR_lambda_0(float" ), std::string::npos );
+	EXPECT_EQ( this->countMatches( irText, "bitcast ptr to float" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast float to ptr" ), 0 );
+}
+
+TEST_F( MethodReferenceTest, Residual2MixedAndExplicitFloatConversions ) {
+	CompileResult result = this->compileAndRun(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function widen( F32 v ) -> F64:\n"
+		"    return v\n"
+		"public function narrow( F64 v ) -> F32:\n"
+		"    return v\n"
+		"public function mixed( F32 a, F64 b ) -> F64:\n"
+		"    return a + b\n"
+		"public function main() -> I32:\n"
+		"    F32 x = 2.75\n"
+		"    F32 y = 1.25\n"
+		"    puts( widen( x + y ).toString() )\n"
+		"    puts( narrow( 9.5 ).toString() )\n"
+		"    puts( mixed( x, 0.5 ).toString() )\n"
+		"    F64 wide = x + y\n"
+		"    puts( wide.toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_EQ( result.status, 0 );
+	EXPECT_NE( result.output.find( "4\n9.5\n3.25\n4" ), std::string::npos );
+	std::string irText = this->emitIr(
+		"package test\n"
+		"from uranite.io.console import puts\n"
+		"public function mixed( F32 a, F64 b ) -> F64:\n"
+		"    return a + b\n"
+		"public function main() -> I32:\n"
+		"    F32 x = 2.75\n"
+		"    puts( mixed( x, 0.5 ).toString() )\n"
+		"    return 0\n"
+	);
+	EXPECT_NE( irText.find( "define double" ), std::string::npos );
+	EXPECT_NE( irText.find( ".mixed" ), std::string::npos );
+	EXPECT_EQ( this->countMatches( irText, "bitcast ptr to double" ), 0 );
+	EXPECT_EQ( this->countMatches( irText, "bitcast double to ptr" ), 0 );
+}
+
 TEST_F( MethodReferenceTest, NegativeCallableToExternAssign ) {
 	CompileResult result = this->compileAndRun(
 		"package test\n"
