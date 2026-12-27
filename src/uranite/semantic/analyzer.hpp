@@ -235,6 +235,32 @@ namespace uranite::semantic {
 			TypeSharedPointer analyzeIdentifierExpression( ast::nodes::IdentifierExpression& expression );
 			
 			/**
+			 * @brief Detects a runtime (non-symbol) function value flowing into a Callable target,
+			 *        which strict Function <-> Callable narrowing rejects (only compile-time
+			 *        Uranite free/static function symbols, lambdas, method references, None, and
+			 *        existing Callable values may convert to Callable).
+			 * @param targetType The expected Callable target type.
+			 * @param valueExpression The value expression being converted.
+			 * @param valueType The analyzed type of the value expression.
+			 * @return True when the conversion must be rejected.
+			 */
+			bool isRejectedCallableConversion( const TypeSharedPointer& targetType, const ast::nodes::ExpressionSharedPointer& valueExpression, const TypeSharedPointer& valueType );
+			
+			/**
+			 * @brief Explicit compile-time-symbol Function -> Callable conversion check.
+			 *        Registry::isAssignable deliberately rejects Function -> Callable; this
+			 *        helper is used only at semantic expression-checking sites after the
+			 *        source is proven to be a compile-time non-extern Uranite function
+			 *        symbol, a lambda, or an existing Callable value.
+			 * @param targetType The expected Callable target type.
+			 * @param valueExpression The value expression being converted, or nullptr when
+			 *        the caller already verified a compile-time function symbol.
+			 * @param valueType The analyzed type of the value expression.
+			 * @return True when the conversion is a legal compile-time-symbol conversion.
+			 */
+			bool isCallableSymbolAssignable( const TypeSharedPointer& targetType, const ast::nodes::ExpressionSharedPointer& valueExpression, const TypeSharedPointer& valueType );
+			
+			/**
 			 * @brief Analyzes an if-conditional statement.
 			 * @param statement The if-statement node.
 			 */
