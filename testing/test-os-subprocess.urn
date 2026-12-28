@@ -1,0 +1,566 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-28 14:37
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-subprocess.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/subprocess/subprocess.urn: fork+execve+wait process
+# launching with stdin/stdout/stderr pipe capture, argument splitting, exit
+# code propagation, SubprocessResult, direct Subprocess handle operations
+# (writeStdin, closeStdin, readStdout, readStderr, wait, communicate, kill),
+# and the SubprocessError type.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-subprocess
+
+from uranite.io.syscall import stringLen, sysClose, sysPipe2
+from uranite.memory.allocator import alloc
+from uranite.memory.memory import Memory
+from uranite.os.arch.native.memory import {
+	memoryToPtr,
+	readByteAt,
+	readI32At,
+	stringToPtr,
+	writeByteAt,
+	writeI64At
+}
+from uranite.os.arch.native.syscall import {
+	SYS_EXECVE,
+	scFork,
+	syscall1,
+	syscall2,
+	syscall3
+}
+from uranite.os.subprocess.errors import SubprocessError
+from uranite.os.subprocess.subprocess import Subprocess, SubprocessResult, run
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class TestSubprocess extends Subprocess:
+
+	"""
+	Test-visible subclass of Subprocess exposing its protected constructor
+	and output descriptor cleanup for direct handle testing.
+	"""
+
+	public function TestSubprocess( self, I64 pid, I64 stdinWriteFd, I64 stdoutReadFd, I64 stderrReadFd ) -> Void:
+
+		"""
+		Create a subprocess handle from raw child pid and pipe descriptors.
+
+		Parameters:
+			pid (I64):
+				Child process identifier.
+			stdinWriteFd (I64):
+				Write end of the child's stdin pipe.
+			stdoutReadFd (I64):
+				Read end of the child's stdout pipe.
+			stderrReadFd (I64):
+				Read end of the child's stderr pipe.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( pid, stdinWriteFd, stdoutReadFd, stderrReadFd )
+
+	public function closeOutputHandles( self ) -> Void:
+
+		"""
+		Close the stdout and stderr read descriptors of the child.
+
+		Call only when communicate() has not already closed them.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		sysClose( self.stdoutReadFd )
+		sysClose( self.stderrReadFd )
+
+public function spawnChild( String command, String arguments ) -> TestSubprocess:
+
+	"""
+	Fork a child process connected to stdin/stdout/stderr pipes and execve
+	the given command with space-separated arguments.
+
+	Parameters:
+		command (String):
+			Absolute path to the executable.
+		arguments (String):
+			Space-separated argument string, excluding argv[0].
+
+	Returns:
+		TestSubprocess:
+			Handle for the spawned child.
+
+	Raises:
+		SubprocessError:
+			If pipe creation or fork fails.
+
+	Complexity:
+		Time: O(n) where n is the length of arguments.
+		Space: O(n)
+	"""
+
+	Memory<I64> stdinPipe = new Memory<I64>( 1 )
+	I64 stdinPipePtr = memoryToPtr( stdinPipe )
+	sysPipe2( stdinPipePtr, 0 )
+	I64 stdinPipeRead = readI32At( stdinPipePtr, 0 )
+	I64 stdinPipeWrite = readI32At( stdinPipePtr, 4 )
+	stdinPipe.free()
+
+	Memory<I64> stdoutPipe = new Memory<I64>( 1 )
+	I64 stdoutPipePtr = memoryToPtr( stdoutPipe )
+	sysPipe2( stdoutPipePtr, 0 )
+	I64 stdoutPipeRead = readI32At( stdoutPipePtr, 0 )
+	I64 stdoutPipeWrite = readI32At( stdoutPipePtr, 4 )
+	stdoutPipe.free()
+
+	Memory<I64> stderrPipe = new Memory<I64>( 1 )
+	I64 stderrPipePtr = memoryToPtr( stderrPipe )
+	sysPipe2( stderrPipePtr, 0 )
+	I64 stderrPipeRead = readI32At( stderrPipePtr, 0 )
+	I64 stderrPipeWrite = readI32At( stderrPipePtr, 4 )
+	stderrPipe.free()
+
+	SyscallResult forkResult = scFork()
+	if forkResult.isError():
+		raise new SubprocessError( "fork failed", forkResult.errorCode(), None )
+	I64 childPid = forkResult.value()
+	if childPid == 0:
+		sysClose( stdinPipeWrite )
+		sysClose( stdoutPipeRead )
+		sysClose( stderrPipeRead )
+		syscall2( 33, stdinPipeRead, 0 )
+		syscall2( 33, stdoutPipeWrite, 1 )
+		syscall2( 33, stderrPipeWrite, 2 )
+		sysClose( stdinPipeRead )
+		sysClose( stdoutPipeWrite )
+		sysClose( stderrPipeWrite )
+
+		I64 argCount = 1
+		I64 argLen = stringLen( arguments )
+		I64 argPtr = stringToPtr( arguments )
+		for Int scanOffset = 0; scanOffset < argLen; scanOffset++:
+			if readByteAt( argPtr, scanOffset ) == 32:
+				argCount = argCount + 1
+		I64 argvSize = ( argCount + 2 ) * 8
+		I64 argvBuf = alloc( argvSize )
+		writeI64At( argvBuf, 0, stringToPtr( command ) )
+		I64 argIndex = 1
+		I64 segmentStart = 0
+		for Int scanOffset = 0; scanOffset <= argLen; scanOffset++:
+			Boolean atEnd = scanOffset == argLen
+			Boolean atSpace = False
+			if atEnd == False:
+				atSpace = readByteAt( argPtr, scanOffset ) == 32
+			if atEnd or atSpace:
+				if scanOffset > segmentStart:
+					I64 segmentLen = scanOffset - segmentStart
+					I64 segmentBuf = alloc( segmentLen + 1 )
+					for Int byteIndex = 0; byteIndex < segmentLen; byteIndex++:
+						writeByteAt( segmentBuf, byteIndex, readByteAt( argPtr, segmentStart + byteIndex ) )
+					writeByteAt( segmentBuf, segmentLen, 0 )
+					writeI64At( argvBuf, argIndex * 8, segmentBuf )
+					argIndex = argIndex + 1
+				segmentStart = scanOffset + 1
+		writeI64At( argvBuf, argIndex * 8, 0 )
+		I64 envpBuf = alloc( 8 )
+		writeI64At( envpBuf, 0, 0 )
+		syscall3( SYS_EXECVE, stringToPtr( command ), argvBuf, envpBuf )
+		syscall1( 60, 127 )
+
+	sysClose( stdinPipeRead )
+	sysClose( stdoutPipeWrite )
+	sysClose( stderrPipeWrite )
+	return new TestSubprocess( childPid, stdinPipeWrite, stdoutPipeRead, stderrPipeRead )
+
+public class OsSubprocessTest extends TestCase:
+
+	"""
+	Fixture tests for the os/subprocess/subprocess module and companion pipe
+	and error types.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSubprocessTest( self ) -> Void:
+
+		"""
+		Create the subprocess test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testSubprocessResultConstruction( self ) -> Void:
+
+		"""
+		Verify SubprocessResult stores its fields and reports success from
+		exit code zero only.
+
+		Raises:
+			AssertionError: When fields or isSuccess are inconsistent.
+		"""
+
+		SubprocessResult okResult = new SubprocessResult( 0, "output", "warning" )
+		assertEqI64( 0, okResult.exitCode, "zero exit code" )
+		assertEqStr( "output", okResult.stdout, "stdout field" )
+		assertEqStr( "warning", okResult.stderr, "stderr field" )
+		assertTrue( okResult.isSuccess(), "exit code zero succeeds" )
+
+		SubprocessResult failedResult = new SubprocessResult( 1, "", "failure" )
+		assertEqI64( 1, failedResult.exitCode, "non-zero exit code" )
+		assertEqStr( "", failedResult.stdout, "empty stdout field" )
+		assertEqStr( "failure", failedResult.stderr, "stderr field on failure" )
+		assertFalse( failedResult.isSuccess(), "exit code one fails" )
+
+		SubprocessResult missingResult = new SubprocessResult( 127, "", "" )
+		assertEqI64( 127, missingResult.exitCode, "exec failure exit code" )
+		assertFalse( missingResult.isSuccess(), "exit code 127 fails" )
+
+	public function testRunEchoAndArgumentSplitting( self ) -> Void:
+
+		"""
+		Verify run() splits arguments on spaces, collapses repeated spaces,
+		and captures stdout with empty stderr.
+
+		Raises:
+			AssertionError: When captured output or exit code differs.
+		"""
+
+		SubprocessResult plain = run( "/bin/echo", "hello" )
+		assertEqI64( 0, plain.exitCode, "echo exit code" )
+		assertTrue( plain.isSuccess(), "echo succeeded" )
+		assertEqStr( "hello\n", plain.stdout, "echo single argument" )
+		assertEqStr( "", plain.stderr, "echo stderr empty" )
+
+		SubprocessResult empty = run( "/bin/echo", "" )
+		assertEqI64( 0, empty.exitCode, "echo with empty arguments exit code" )
+		assertEqStr( "\n", empty.stdout, "echo with empty arguments" )
+
+		SubprocessResult multi = run( "/bin/echo", "alpha beta gamma" )
+		assertEqI64( 0, multi.exitCode, "echo multiple arguments exit code" )
+		assertEqStr( "alpha beta gamma\n", multi.stdout, "echo multiple arguments" )
+
+		SubprocessResult spaced = run( "/bin/echo", "  spaced   words  " )
+		assertEqI64( 0, spaced.exitCode, "echo repeated spaces exit code" )
+		assertEqStr( "spaced words\n", spaced.stdout, "empty argument segments skipped" )
+
+	public function testRunExitCodePropagation( self ) -> Void:
+
+		"""
+		Verify run() propagates child exit codes via wait4 WEXITSTATUS.
+
+		Raises:
+			AssertionError: When exit codes or success flags are wrong.
+		"""
+
+		SubprocessResult trueResult = run( "/bin/true", "" )
+		assertEqI64( 0, trueResult.exitCode, "true exit code" )
+		assertTrue( trueResult.isSuccess(), "true succeeds" )
+		assertEqStr( "", trueResult.stdout, "true stdout empty" )
+		assertEqStr( "", trueResult.stderr, "true stderr empty" )
+
+		SubprocessResult falseResult = run( "/bin/false", "" )
+		assertEqI64( 1, falseResult.exitCode, "false exit code" )
+		assertFalse( falseResult.isSuccess(), "false fails" )
+
+		SubprocessResult exitSeven = run( "/bin/sh", "-c exit\t7" )
+		assertEqI64( 7, exitSeven.exitCode, "sh exit 7" )
+		assertFalse( exitSeven.isSuccess(), "exit 7 is not success" )
+		assertEqStr( "", exitSeven.stdout, "exit 7 stdout empty" )
+		assertEqStr( "", exitSeven.stderr, "exit 7 stderr empty" )
+
+		SubprocessResult exitFortyTwo = run( "/bin/sh", "-c exit\t42" )
+		assertEqI64( 42, exitFortyTwo.exitCode, "sh exit 42" )
+		assertFalse( exitFortyTwo.isSuccess(), "exit 42 is not success" )
+
+	public function testRunStdoutAndStderrCapture( self ) -> Void:
+
+		"""
+		Verify run() keeps stdout and stderr in separate pipes even when a
+		child writes to both before exiting non-zero.
+
+		Raises:
+			AssertionError: When captured streams are mixed or missing.
+		"""
+
+		SubprocessResult both = run( "/bin/sh", "-c printf\tout;printf\terr>&2;exit\t5" )
+		assertEqI64( 5, both.exitCode, "both-streams exit code" )
+		assertFalse( both.isSuccess(), "both-streams fails" )
+		assertEqStr( "out", both.stdout, "stdout isolated from stderr" )
+		assertEqStr( "err", both.stderr, "stderr isolated from stdout" )
+
+		SubprocessResult stderrOnly = run( "/bin/sh", "-c printf\tonly-error>&2;exit\t3" )
+		assertEqI64( 3, stderrOnly.exitCode, "stderr-only exit code" )
+		assertEqStr( "", stderrOnly.stdout, "stderr-only stdout empty" )
+		assertEqStr( "only-error", stderrOnly.stderr, "stderr-only captured error" )
+
+		SubprocessResult stdoutOnly = run( "/bin/sh", "-c printf\tonly-output" )
+		assertEqI64( 0, stdoutOnly.exitCode, "stdout-only exit code" )
+		assertEqStr( "only-output", stdoutOnly.stdout, "stdout-only captured output" )
+		assertEqStr( "", stdoutOnly.stderr, "stdout-only stderr empty" )
+
+	public function testRunMissingExecutable( self ) -> Void:
+
+		"""
+		Verify run() returns exit code 127 with empty streams when execve
+		cannot find the requested executable.
+
+		Raises:
+			AssertionError: When exec failure fallback differs.
+		"""
+
+		SubprocessResult missing = run( "/nonexistent/uranite-test-binary", "" )
+		assertEqI64( 127, missing.exitCode, "exec failure yields 127" )
+		assertFalse( missing.isSuccess(), "exec failure is not success" )
+		assertEqStr( "", missing.stdout, "exec failure stdout empty" )
+		assertEqStr( "", missing.stderr, "exec failure stderr empty" )
+
+	public function testRunLargeOutput( self ) -> Void:
+
+		"""
+		Verify run() captures a multi-kilobyte stdout payload intact.
+
+		Raises:
+			AssertionError: When the large payload is truncated or altered.
+		"""
+
+		String payload = ""
+		I64 chunkIndex = 0
+		while chunkIndex < 400:
+			payload = payload + "0123456789"
+			chunkIndex = chunkIndex + 1
+		SubprocessResult result = run( "/bin/echo", payload )
+		assertEqI64( 0, result.exitCode, "large echo exit code" )
+		assertEqI64( 4001, stringLen( result.stdout ), "4000 bytes plus newline" )
+		assertEqStr( payload + "\n", result.stdout, "large stdout preserved" )
+		assertEqStr( "", result.stderr, "large output stderr empty" )
+
+	public function testRunSequentialInvocations( self ) -> Void:
+
+		"""
+		Verify repeated sequential run() calls keep working without
+		descriptor exhaustion or cross-call stream contamination.
+
+		Raises:
+			AssertionError: When any iteration fails.
+		"""
+
+		I64 iteration = 0
+		while iteration < 6:
+			String expected = "iteration-" + iteration
+			SubprocessResult result = run( "/bin/echo", expected )
+			assertEqI64( 0, result.exitCode, "iteration exit code" )
+			assertEqStr( expected + "\n", result.stdout, "iteration stdout" )
+			assertEqStr( "", result.stderr, "iteration stderr" )
+			iteration = iteration + 1
+
+	public function testSubprocessRunningFlagAndWait( self ) -> Void:
+
+		"""
+		Verify a Subprocess handle reports running before wait() and stops
+		reporting running after wait(), while its output remains readable.
+
+		Raises:
+			AssertionError: When the running flag or captured output differs.
+		"""
+
+		TestSubprocess child = spawnChild( "/bin/echo", "handle-output" )
+		assertTrue( child.running, "newly spawned child is running" )
+		I64 code = child.wait()
+		assertEqI64( 0, code, "echo wait exit code" )
+		assertFalse( child.running, "child not running after wait" )
+		assertEqStr( "handle-output\n", child.readStdout(), "handle stdout after wait" )
+		assertEqStr( "", child.readStderr(), "handle stderr empty" )
+		child.closeStdin()
+		child.closeOutputHandles()
+
+	public function testSubprocessWriteStdinAndReadStdout( self ) -> Void:
+
+		"""
+		Verify writeStdin, closeStdin, readStdout, and wait work together on
+		a /bin/cat child that forwards stdin to stdout.
+
+		Raises:
+			AssertionError: When forwarded data or exit code differs.
+		"""
+
+		TestSubprocess child = spawnChild( "/bin/cat", "" )
+		child.writeStdin( "first-line\nsecond-line\n" )
+		child.closeStdin()
+		String output = child.readStdout()
+		assertEqStr( "first-line\nsecond-line\n", output, "cat echoed both lines" )
+		I64 code = child.wait()
+		assertEqI64( 0, code, "cat exit code" )
+		assertFalse( child.running, "cat stopped" )
+		assertEqStr( "", child.readStderr(), "cat stderr empty" )
+		child.closeOutputHandles()
+
+	public function testSubprocessCommunicate( self ) -> Void:
+
+		"""
+		Verify communicate closes stdin, drains stdout/stderr, waits, and
+		returns a completed SubprocessResult.
+
+		Raises:
+			AssertionError: When the communicated result differs.
+		"""
+
+		TestSubprocess child = spawnChild( "/bin/cat", "" )
+		assertTrue( child.running, "child running before communicate" )
+		child.writeStdin( "communicated-payload" )
+		SubprocessResult result = child.communicate()
+		assertFalse( child.running, "child stopped after communicate" )
+		assertEqI64( 0, result.exitCode, "communicate exit code" )
+		assertTrue( result.isSuccess(), "communicate succeeded" )
+		assertEqStr( "communicated-payload", result.stdout, "communicate stdout" )
+		assertEqStr( "", result.stderr, "communicate stderr" )
+
+	public function testSubprocessCommunicateStderrAndNonZero( self ) -> Void:
+
+		"""
+		Verify communicate captures stderr and a non-zero exit code from a
+		child that writes to stderr and exits with a chosen status.
+
+		Raises:
+			AssertionError: When stderr or exit code differs.
+		"""
+
+		TestSubprocess child = spawnChild( "/bin/sh", "-c printf\thandle-err>&2;exit\t9" )
+		SubprocessResult result = child.communicate()
+		assertFalse( child.running, "child stopped after communicate" )
+		assertEqI64( 9, result.exitCode, "handle communicate exit code" )
+		assertFalse( result.isSuccess(), "handle communicate failed" )
+		assertEqStr( "", result.stdout, "handle communicate stdout empty" )
+		assertEqStr( "handle-err", result.stderr, "handle communicate stderr" )
+
+	public function testSubprocessKillAndWaitObserved( self ) -> Void:
+
+		"""
+		Verify kill() terminates a sleeping child and wait() reaps it.
+		wait() currently derives only WEXITSTATUS, so a SIGKILL-terminated
+		child is observed as exit code 0 (logged in ISSUES.md).
+
+		Raises:
+			AssertionError: When the child cannot be killed or reaped.
+		"""
+
+		TestSubprocess child = spawnChild( "/bin/sleep", "30" )
+		assertTrue( child.running, "sleep child running before kill" )
+		child.kill()
+		I64 code = child.wait()
+		assertEqI64( 0, code, "observed wait exit code after SIGKILL" )
+		assertFalse( child.running, "sleep child stopped after kill and wait" )
+		child.closeStdin()
+		child.closeOutputHandles()
+
+	public function testSubprocessErrorMetadata( self ) -> Void:
+
+		"""
+		Verify SubprocessError preserves message, code, and optional cause
+		chain.
+
+		Raises:
+			AssertionError: When error metadata or cause chain differs.
+		"""
+
+		SubprocessError spawnError = new SubprocessError( "spawn failed", 13, None )
+		assertEqStr( "spawn failed", spawnError.getMessage(), "SubprocessError message" )
+		assertEqI64( 13, spawnError.getCode(), "SubprocessError code" )
+		assertTrue( spawnError.getPrevious() == None, "SubprocessError without cause" )
+
+		SubprocessError chained = new SubprocessError( "outer", 5, spawnError )
+		assertEqStr( "outer", chained.getMessage(), "chained SubprocessError message" )
+		assertEqI64( 5, chained.getCode(), "chained SubprocessError code" )
+		assertTrue( chained.getPrevious() != None, "chained cause present" )
+		assertEqStr( "spawn failed", chained.getPrevious().getMessage(), "chained cause message" )
+		assertEqI64( 13, chained.getPrevious().getCode(), "chained cause code" )
+
+public function main() -> I32:
+
+	"""
+	Run every os/subprocess test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsSubprocessTest test = new OsSubprocessTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "subprocess result construction", test, test.testSubprocessResultConstruction )
+	suite.runCase( "run echo and argument splitting", test, test.testRunEchoAndArgumentSplitting )
+	suite.runCase( "run exit code propagation", test, test.testRunExitCodePropagation )
+	suite.runCase( "run stdout and stderr capture", test, test.testRunStdoutAndStderrCapture )
+	suite.runCase( "run missing executable", test, test.testRunMissingExecutable )
+	suite.runCase( "run large output", test, test.testRunLargeOutput )
+	suite.runCase( "run sequential invocations", test, test.testRunSequentialInvocations )
+	suite.runCase( "subprocess running flag and wait", test, test.testSubprocessRunningFlagAndWait )
+	suite.runCase( "subprocess write stdin and read stdout", test, test.testSubprocessWriteStdinAndReadStdout )
+	suite.runCase( "subprocess communicate", test, test.testSubprocessCommunicate )
+	suite.runCase( "subprocess communicate stderr and non-zero", test, test.testSubprocessCommunicateStderrAndNonZero )
+	suite.runCase( "subprocess kill and wait observed", test, test.testSubprocessKillAndWaitObserved )
+	suite.runCase( "subprocess error metadata", test, test.testSubprocessErrorMetadata )
+	assertEqI64( 13, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 13, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-subprocess.OsSubprocessTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
