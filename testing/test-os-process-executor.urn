@@ -1,0 +1,298 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-executor.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/executor.urn: executor constants and
+# constructor validation, worker/count/counter state, typed submitter
+# submission producing pending futures, active-count accounting, and
+# shutdown/destroy guard behavior.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-executor
+
+from uranite.os.process.errors import ProcessError
+from uranite.os.process.executor import {
+	DEFAULT_PROCESS_QUEUE_CAPACITY,
+	EXECUTOR_PROCESS_STACK_PAGES,
+	FUTURE_POOL_PAGES,
+	FUTURE_SLOT_SIZE,
+	ProcessPoolExecutor,
+	ProcessSubmitter0,
+	ProcessSubmitter1,
+	ProcessSubmitter2,
+	ProcessSubmitter3
+}
+from uranite.os.process.future import ProcessFuture, ProcessFutureState
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public function executorNoArg() -> I64:
+
+	"""
+	Return a constant result for zero-arg submitter tests.
+
+	Returns:
+		I64: Constant value 10.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return 10
+
+public function executorOneArg( I64 value ) -> I64:
+
+	"""
+	Increment one argument for submitter tests.
+
+	Parameters:
+		value (I64): Input value.
+
+	Returns:
+		I64: Input plus one.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value + 1
+
+public function executorTwoArgs( I64 left, I64 right ) -> I64:
+
+	"""
+	Add two arguments for submitter tests.
+
+	Parameters:
+		left (I64): First value.
+		right (I64): Second value.
+
+	Returns:
+		I64: Sum of inputs.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left + right
+
+public function executorThreeArgs( I64 first, I64 second, I64 third ) -> I64:
+
+	"""
+	Add three arguments for submitter tests.
+
+	Parameters:
+		first (I64): First value.
+		second (I64): Second value.
+		third (I64): Third value.
+
+	Returns:
+		I64: Sum of inputs.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return first + second + third
+
+public class OsProcessExecutorTest extends TestCase:
+
+	"""
+	Fixture tests for ProcessPoolExecutor and typed submitters.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessExecutorTest( self ) -> Void:
+
+		"""
+		Create the executor fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testExecutorConstants( self ) -> Void:
+
+		"""
+		Verify executor constants are stable.
+
+		Raises:
+			AssertionError: When constant values differ.
+		"""
+
+		assertEqI64( 256, DEFAULT_PROCESS_QUEUE_CAPACITY, "default queue capacity" )
+		assertEqI64( 16, EXECUTOR_PROCESS_STACK_PAGES, "executor stack pages" )
+		assertEqI64( 1, FUTURE_POOL_PAGES, "future pool pages" )
+		assertEqI64( 16, FUTURE_SLOT_SIZE, "future slot size" )
+
+	public function testConstructorValidation( self ) -> Void:
+
+		"""
+		Verify invalid worker counts are rejected.
+
+		Raises:
+			AssertionError: When constructor validation differs.
+		"""
+
+		I64 zeroCode = 0
+		String zeroMessage = ""
+		try:
+			ProcessPoolExecutor bad = new ProcessPoolExecutor( 0 )
+		except ProcessError as processError:
+			zeroCode = processError.getCode()
+			zeroMessage = processError.getMessage()
+		assertEqI64( 1, zeroCode, "zero workers rejected with code 1" )
+		assertEqStr( "Workers must be greater than or equal 1 not 0", zeroMessage, "zero workers message" )
+
+	public function testExecutorInitialStateAndShutdown( self ) -> Void:
+
+		"""
+		Verify a newly constructed executor exposes counters and accepts
+		shutdown.
+
+		Raises:
+			AssertionError: When initial state or shutdown differs.
+		"""
+
+		ProcessPoolExecutor executor = new ProcessPoolExecutor( 2 )
+		assertEqI64( 2, executor.getWorkerCount(), "worker count preserved" )
+		assertFalse( executor.isShutdown(), "executor starts active" )
+		assertEqI64( 0, executor.getActiveCount(), "no active tasks initially" )
+		assertEqI64( 0, executor.getCompletedCount(), "no completed tasks initially" )
+		executor.shutdown( False )
+		assertTrue( executor.isShutdown(), "shutdown marks executor shut down" )
+		executor.destroy()
+
+	public function testSubmittersProducePendingFuturesAndCountActive( self ) -> Void:
+
+		"""
+		Verify typed submitters enqueue work, return pending futures, and
+		increase the active task count before worker completion.
+
+		Raises:
+			AssertionError: When submission accounting differs.
+		"""
+
+		ProcessPoolExecutor executor = new ProcessPoolExecutor( 2 )
+		ProcessSubmitter0<I64> submitter0 = new ProcessSubmitter0<I64>( executor )
+		ProcessSubmitter1<I64, I64> submitter1 = new ProcessSubmitter1<I64, I64>( executor )
+		ProcessSubmitter2<I64, I64, I64> submitter2 = new ProcessSubmitter2<I64, I64, I64>( executor )
+		ProcessSubmitter3<I64, I64, I64, I64> submitter3 = new ProcessSubmitter3<I64, I64, I64, I64>( executor )
+		ProcessFuture<I64> future0 = submitter0.submit( executorNoArg )
+		ProcessFuture<I64> future1 = submitter1.submit( executorOneArg, 20 )
+		ProcessFuture<I64> future2 = submitter2.submit( executorTwoArgs, 30, 40 )
+		ProcessFuture<I64> future3 = submitter3.submit( executorThreeArgs, 1, 2, 3 )
+		assertEqI64( ProcessFutureState.Pending.value, future0.state().value, "arity-0 future pending" )
+		assertEqI64( ProcessFutureState.Pending.value, future1.state().value, "arity-1 future pending" )
+		assertEqI64( ProcessFutureState.Pending.value, future2.state().value, "arity-2 future pending" )
+		assertEqI64( ProcessFutureState.Pending.value, future3.state().value, "arity-3 future pending" )
+		assertEqI64( 4, executor.getActiveCount(), "four submitted tasks are active" )
+		assertEqI64( 0, executor.getCompletedCount(), "no tasks completed before shutdown/drain" )
+		executor.shutdown( False )
+		assertTrue( executor.isShutdown(), "executor shut down after submissions" )
+		executor.destroy()
+
+	public function testSubmitAfterShutdownRaises( self ) -> Void:
+
+		"""
+		Verify submission after shutdown is rejected.
+
+		Raises:
+			AssertionError: When post-shutdown submission behavior differs.
+		"""
+
+		ProcessPoolExecutor executor = new ProcessPoolExecutor( 1 )
+		ProcessSubmitter0<I64> submitter0 = new ProcessSubmitter0<I64>( executor )
+		executor.shutdown( False )
+		I64 submitCode = 0
+		String submitMessage = ""
+		try:
+			ProcessFuture<I64> ignored = submitter0.submit( executorNoArg )
+		except ProcessError as processError:
+			submitCode = processError.getCode()
+			submitMessage = processError.getMessage()
+		assertEqI64( 200, submitCode, "submit after shutdown raises code 200" )
+		assertEqStr( "Executor is shut down", submitMessage, "submit after shutdown message" )
+		executor.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/executor test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessExecutorTest test = new OsProcessExecutorTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "executor constants", test, test.testExecutorConstants )
+	suite.runCase( "constructor validation", test, test.testConstructorValidation )
+	suite.runCase( "executor initial state and shutdown", test, test.testExecutorInitialStateAndShutdown )
+	suite.runCase( "submitters produce pending futures and count active", test, test.testSubmittersProducePendingFuturesAndCountActive )
+	suite.runCase( "submit after shutdown raises", test, test.testSubmitAfterShutdownRaises )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-executor.OsProcessExecutorTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
