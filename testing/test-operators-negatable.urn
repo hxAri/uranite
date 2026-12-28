@@ -1,32 +1,265 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-negatable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/negatable.urn (Negatable<T> contract:
+# unary negation, double negation, zero, and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-negatable
+
 from uranite.operators.negatable import Negatable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
 
-public class Number implements Negatable<Number>:
-    
-    public Int value
-    
-    public function Number( self, Int value ) -> Void:
-        self.value = value
-    
-    public function negate( self ) -> Number:
-        return new Number( -self.value )
+public class NegatableInt implements Negatable<NegatableInt>:
+
+	"""
+	Concrete integer value implementing the Negatable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function NegatableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a negatable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function negate( self ) -> NegatableInt:
+
+		"""
+		Compute the additive inverse of this value.
+
+		Returns:
+			NegatableInt:
+				Negated wrapper.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new NegatableInt( 0 - self.value )
+
+	public function getValue( self ) -> I64:
+
+		"""
+		Return the wrapped integer value.
+
+		Returns:
+			I64:
+				The stored payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+public function negateThroughInterface( Negatable<NegatableInt> value ) -> NegatableInt:
+
+	"""
+	Invoke negate through an interface-typed reference.
+
+	Parameters:
+		value (Negatable<NegatableInt>):
+			Value to negate.
+
+	Returns:
+		NegatableInt:
+			Negated result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value.negate()
+
+public class NegatableTest extends TestCase:
+
+	"""
+	Fixture tests for the Negatable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function NegatableTest( self ) -> Void:
+
+		"""
+		Create the negatable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testNegatePositive( self ) -> Void:
+
+		"""
+		Verify negating a positive value yields its negative.
+
+		Raises:
+			AssertionError: When negation is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		NegatableInt value = new NegatableInt( 42 )
+		NegatableInt result = value.negate()
+		assertEqI64( -42, result.getValue(), "negate positive" )
+		assertEqI64( 42, value.getValue(), "original unchanged" )
+		NegatableInt symbolResult = -value
+		assertEqI64( -42, symbolResult.getValue(), "operator unary - negate positive" )
+
+	public function testNegateNegative( self ) -> Void:
+
+		"""
+		Verify negating a negative value yields a positive.
+
+		Raises:
+			AssertionError: When negation is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 7, new NegatableInt( -7 ).negate().getValue(), "negate negative" )
+
+	public function testNegateZero( self ) -> Void:
+
+		"""
+		Verify negating zero yields zero.
+
+		Raises:
+			AssertionError: When zero negation fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 0, new NegatableInt( 0 ).negate().getValue(), "negate zero" )
+
+	public function testDoubleNegation( self ) -> Void:
+
+		"""
+		Verify double negation returns the original value.
+
+		Raises:
+			AssertionError: When double negation fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		NegatableInt value = new NegatableInt( 123 )
+		assertEqI64( 123, value.negate().negate().getValue(), "double negation" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify negate works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		NegatableInt value = new NegatableInt( 9 )
+		assertEqI64( -9, negateThroughInterface( value ).getValue(), "interface negate" )
 
 public function main() -> I32:
-    putsln( "Negatable Tests" )
-    Number a = new Number( 42 )
-    Number b = -a
-    assertEqualI64( -42, b.value, "negate positive" )
-    Number c = -b
-    assertEqualI64( 42, c.value, "negate negative" )
-    Number zero = new Number( 0 )
-    Number d = -zero
-    assertEqualI64( 0, d.value, "negate zero" )
-    Number big = new Number( 1000000 )
-    Number e = -big
-    assertEqualI64( -1000000, e.value, "negate large" )
-    putsln( "negate OK" )
-    putsln( "All Negatable tests passed" )
-    return 0
+
+	"""
+	Run every negatable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	NegatableTest test = new NegatableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "negate positive", test, test.testNegatePositive )
+	suite.runCase( "negate negative", test, test.testNegateNegative )
+	suite.runCase( "negate zero", test, test.testNegateZero )
+	suite.runCase( "double negation", test, test.testDoubleNegation )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-negatable.NegatableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
