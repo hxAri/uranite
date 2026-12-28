@@ -202,6 +202,7 @@ private function printFailureDetails( ?Error failure ) -> Void:
     String messageText = failure.getMessage()
     String filename = failure.getFile()
     I64 lineNumber = failure.getLine()
+    I64 errorCode = failure.getCode()
     ?Traceback traceback = failure.getTraceback()
     String tracebackText = ""
     if traceback != None:
@@ -226,7 +227,7 @@ private function printFailureDetails( ?Error failure ) -> Void:
             putsln( "               " + frameLines.get( printIndex ) )
             printIndex = printIndex - 1
 
-    putsln( "             Message: ".concat( messageText ) )
+    putsln( "             {}: {}: {}".format( failure.__qualified__, errorCode, messageText ) )
 
     if lineNumber <= 0:
         return
