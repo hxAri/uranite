@@ -1,0 +1,276 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-future.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/future.urn: ProcessFutureState values,
+# ProcessFutureBase state transitions, raw result/exception transport through
+# shared memory slots, cancellation semantics, and typed ProcessFuture
+# result/wait/error behavior.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-future
+
+from uranite.os.ipc.shared-memory import SharedRegion
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.process.errors import ProcessCancellationError, ProcessError
+from uranite.os.process.future import {
+	ProcessFuture,
+	ProcessFutureBase,
+	ProcessFutureState
+}
+from uranite.os.process.process import ProcessRuntime
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsProcessFutureTest extends TestCase:
+
+	"""
+	Fixture tests for ProcessFutureBase and typed ProcessFuture.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessFutureTest( self ) -> Void:
+
+		"""
+		Create the future fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function makeRuntime( self ) -> ProcessRuntime:
+
+		"""
+		Create an isolated runtime for future tests.
+
+		Returns:
+			ProcessRuntime: Fresh runtime with scheduler, pmm, and clock.
+
+		Complexity:
+			Time: O(n) where n is the runtime process capacity.
+			Space: O(n)
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		PhysicalMemoryManager memoryManager = new PhysicalMemoryManager( 1048576 )
+		SystemClock clock = new SystemClock( 1000 )
+		return new ProcessRuntime( scheduler, memoryManager, clock, 32 )
+
+	public function testFutureStateEnumValues( self ) -> Void:
+
+		"""
+		Verify ProcessFutureState enum values are stable.
+
+		Raises:
+			AssertionError: When enum numeric values differ.
+		"""
+
+		assertEqI64( 0, ProcessFutureState.Pending.value, "Pending is 0" )
+		assertEqI64( 1, ProcessFutureState.Running.value, "Running is 1" )
+		assertEqI64( 2, ProcessFutureState.Finished.value, "Finished is 2" )
+		assertEqI64( 3, ProcessFutureState.Cancelled.value, "Cancelled is 3" )
+		assertEqI64( 4, ProcessFutureState.Error.value, "Error is 4" )
+
+	public function testBasePendingRunningCompleteAndWait( self ) -> Void:
+
+		"""
+		Verify a base future transitions Pending -> Running -> Finished and
+		stores a raw result visible to waiters.
+
+		Raises:
+			AssertionError: When transition or raw result differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		SharedRegion region = runtime.createSharedRegion( 0, 1 )
+		ProcessFutureBase base = new ProcessFutureBase( runtime.getScheduler(), region, region.getPhysicalBase() )
+		assertEqI64( ProcessFutureState.Pending.value, base.getState(), "initial state pending" )
+		assertFalse( base.isDone(), "pending is not done" )
+		base.setRunning()
+		assertEqI64( ProcessFutureState.Running.value, base.getState(), "state becomes running" )
+		assertFalse( base.isDone(), "running is not done" )
+		base.completeRaw( 4242 )
+		assertEqI64( ProcessFutureState.Finished.value, base.getState(), "state becomes finished" )
+		assertTrue( base.isDone(), "finished is done" )
+		assertEqI64( 4242, base.getRawResult(), "raw result stored" )
+		base.waitForCompletion()
+		assertEqI64( 4242, base.getRawResult(), "waitForCompletion returns after completion" )
+		ProcessFuture<I64> future = new ProcessFuture<I64>( base )
+		assertEqI64( ProcessFutureState.Finished.value, future.state().value, "typed future sees finished state" )
+		assertEqI64( 4242, future.result(), "typed future returns stored result" )
+		future.wait()
+		assertEqI64( 4242, future.result(), "result remains after wait" )
+		future.destroy()
+		runtime.destroy()
+
+	public function testCancelPendingAndResultRaises( self ) -> Void:
+
+		"""
+		Verify cancelling a pending future marks it done and makes typed
+		result/wait raise ProcessCancellationError.
+
+		Raises:
+			AssertionError: When cancellation behavior differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		SharedRegion region = runtime.createSharedRegion( 0, 1 )
+		ProcessFutureBase base = new ProcessFutureBase( runtime.getScheduler(), region, region.getPhysicalBase() )
+		Boolean firstCancel = base.cancel()
+		Boolean secondCancel = base.cancel()
+		assertTrue( firstCancel, "first cancel succeeds" )
+		assertFalse( secondCancel, "second cancel is rejected" )
+		assertEqI64( ProcessFutureState.Cancelled.value, base.getState(), "cancelled state set" )
+		assertTrue( base.isDone(), "cancelled is done" )
+		ProcessFuture<I64> future = new ProcessFuture<I64>( base )
+		I64 resultCode = 0
+		String resultMessage = ""
+		try:
+			I64 ignoredValue = future.result()
+		except ProcessCancellationError as cancellationError:
+			resultCode = cancellationError.getCode()
+			resultMessage = cancellationError.getMessage()
+		assertEqI64( 101, resultCode, "result on cancelled future raises code 101" )
+		assertEqStr( "Future was cancelled", resultMessage, "result cancellation message" )
+		I64 waitCode = 0
+		try:
+			future.wait()
+		except ProcessCancellationError as waitCancellationError:
+			waitCode = waitCancellationError.getCode()
+		assertEqI64( 101, waitCode, "wait on cancelled future raises code 101" )
+		base.destroy()
+		runtime.destroy()
+
+	public function testFailRawProducesProcessError( self ) -> Void:
+
+		"""
+		Verify failRaw stores the exception slot, marks the future done, and
+		typed result raises ProcessError.
+
+		Raises:
+			AssertionError: When failure transport differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		SharedRegion region = runtime.createSharedRegion( 0, 1 )
+		ProcessFutureBase base = new ProcessFutureBase( runtime.getScheduler(), region, region.getPhysicalBase() + 32 )
+		base.failRaw( 777 )
+		assertEqI64( ProcessFutureState.Error.value, base.getState(), "failRaw sets error state" )
+		assertTrue( base.isDone(), "failed future is done" )
+		assertEqI64( 777, base.getRawException(), "raw exception stored" )
+		ProcessFuture<I64> future = new ProcessFuture<I64>( base )
+		I64 errorCode = 0
+		String errorMessage = ""
+		try:
+			I64 ignoredResult = future.result()
+		except ProcessError as processError:
+			errorCode = processError.getCode()
+			errorMessage = processError.getMessage()
+		assertEqI64( 100, errorCode, "failed future result raises code 100" )
+		assertEqStr( "Process task execution failed", errorMessage, "failed future message" )
+		assertEqI64( ProcessFutureState.Error.value, future.state().value, "typed future reports error state" )
+		base.destroy()
+		runtime.destroy()
+
+	public function testCancelRunningIsRejected( self ) -> Void:
+
+		"""
+		Verify a running future cannot be cancelled and remains runnable.
+
+		Raises:
+			AssertionError: When running cancellation behavior differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		SharedRegion region = runtime.createSharedRegion( 0, 1 )
+		ProcessFutureBase base = new ProcessFutureBase( runtime.getScheduler(), region, region.getPhysicalBase() + 64 )
+		base.setRunning()
+		Boolean cancelled = base.cancel()
+		assertFalse( cancelled, "cancel on running future is rejected" )
+		assertEqI64( ProcessFutureState.Running.value, base.getState(), "running state preserved" )
+		assertFalse( base.isDone(), "running future remains not done" )
+		base.completeRaw( 9 )
+		assertEqI64( 9, base.getRawResult(), "running future can still complete" )
+		base.destroy()
+		runtime.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/future test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessFutureTest test = new OsProcessFutureTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "future state enum values", test, test.testFutureStateEnumValues )
+	suite.runCase( "base pending running complete and wait", test, test.testBasePendingRunningCompleteAndWait )
+	suite.runCase( "cancel pending and result raises", test, test.testCancelPendingAndResultRaises )
+	suite.runCase( "fail raw produces process error", test, test.testFailRawProducesProcessError )
+	suite.runCase( "cancel running is rejected", test, test.testCancelRunningIsRejected )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-future.OsProcessFutureTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
