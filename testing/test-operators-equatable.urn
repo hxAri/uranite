@@ -1,37 +1,271 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-equatable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/equatable.urn (Equatable<T> contract:
+# equality/inequality semantics, reflexive and distinct values, negative
+# values, and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-equatable
+
 from uranite.operators.equatable import Equatable
-from uranite.testing.assertions import assertFalse, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
 
-public class Point implements Equatable<Point>:
-    
-    public Int x
-    public Int y
-    
-    public function Point( self, Int x, Int y ) -> Void:
-        self.x = x
-        self.y = y
-    
-    public function equals( self, Point other ) -> Boolean:
-        return self.x == other.x and self.y == other.y
-    
-    public function notEquals( self, Point other ) -> Boolean:
-        return not self.equals( other )
+public class EquatableInt implements Equatable<EquatableInt>:
+
+	"""
+	Concrete integer value implementing the Equatable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function EquatableInt( self, I64 value ) -> Void:
+
+		"""
+		Create an equatable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function equals( self, EquatableInt other ) -> Boolean:
+
+		"""
+		Determine whether this value equals another value.
+
+		Parameters:
+			other (EquatableInt):
+				Value to compare against.
+
+		Returns:
+			Boolean:
+				True when payloads are equal.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value == other.value
+
+	public function notEquals( self, EquatableInt other ) -> Boolean:
+
+		"""
+		Determine whether this value differs from another value.
+
+		Parameters:
+			other (EquatableInt):
+				Value to compare against.
+
+		Returns:
+			Boolean:
+				True when payloads differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.equals( other ) == False
+
+public function equalsThroughInterface( Equatable<EquatableInt> left, EquatableInt right ) -> Boolean:
+
+	"""
+	Invoke equals through an interface-typed reference.
+
+	Parameters:
+		left (Equatable<EquatableInt>):
+			Left operand viewed as Equatable.
+		right (EquatableInt):
+			Right operand.
+
+	Returns:
+		Boolean:
+			Equality result from interface dispatch.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.equals( right )
+
+public class EquatableTest extends TestCase:
+
+	"""
+	Fixture tests for the Equatable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function EquatableTest( self ) -> Void:
+
+		"""
+		Create the equatable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEqualValues( self ) -> Void:
+
+		"""
+		Verify equals returns true and notEquals false for equal values.
+
+		Raises:
+			AssertionError: When equality is misreported.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		EquatableInt a = new EquatableInt( 42 )
+		EquatableInt b = new EquatableInt( 42 )
+		assertTrue( a.equals( b ), "equal values compare equal" )
+		assertFalse( a.notEquals( b ), "equal values are not unequal" )
+		assertTrue( a == b, "operator == equal values" )
+		assertFalse( a != b, "operator != equal values" )
+
+	public function testDifferentValues( self ) -> Void:
+
+		"""
+		Verify equals returns false and notEquals true for different values.
+
+		Raises:
+			AssertionError: When inequality is misreported.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		EquatableInt a = new EquatableInt( 1 )
+		EquatableInt b = new EquatableInt( 2 )
+		assertFalse( a.equals( b ), "different values not equal" )
+		assertTrue( a.notEquals( b ), "different values are unequal" )
+		assertFalse( a == b, "operator == different values" )
+		assertTrue( a != b, "operator != different values" )
+
+	public function testNegativeAndZero( self ) -> Void:
+
+		"""
+		Verify equality across zero and negative values.
+
+		Raises:
+			AssertionError: When signed equality fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertTrue( new EquatableInt( 0 ).equals( new EquatableInt( 0 ) ), "zero equals zero" )
+		assertTrue( new EquatableInt( -7 ).equals( new EquatableInt( -7 ) ), "negative equals negative" )
+		assertFalse( new EquatableInt( -7 ).equals( new EquatableInt( 7 ) ), "negative not equal positive" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify equals works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		EquatableInt left = new EquatableInt( 99 )
+		EquatableInt right = new EquatableInt( 99 )
+		EquatableInt other = new EquatableInt( 100 )
+		assertTrue( equalsThroughInterface( left, right ), "interface equals true" )
+		assertFalse( equalsThroughInterface( left, other ), "interface equals false" )
 
 public function main() -> I32:
-    putsln( "Equatable Tests" )
-    Point a = new Point( 1, 2 )
-    Point b = new Point( 1, 2 )
-    Point c = new Point( 3, 4 )
-    Point origin = new Point( 0, 0 )
-    assertTrue( a == b, "equals same" )
-    assertFalse( a == c, "equals diff" )
-    assertTrue( a != c, "notEquals diff" )
-    assertFalse( a != b, "notEquals same" )
-    assertFalse( a == origin, "equals origin" )
-    assertTrue( a != origin, "notEquals origin" )
-    assertTrue( a == a, "equals self" )
-    putsln( "equatable OK" )
-    putsln( "All Equatable tests passed" )
-    return 0
+
+	"""
+	Run every equatable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	EquatableTest test = new EquatableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "equal values", test, test.testEqualValues )
+	suite.runCase( "different values", test, test.testDifferentValues )
+	suite.runCase( "negative and zero", test, test.testNegativeAndZero )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 4, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-equatable.EquatableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
