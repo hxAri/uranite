@@ -1,29 +1,189 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.os.sync.read-write-lock import ReadWriteLock
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-sync-rwlock.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/sync/rwlock.urn (read-write lock with writer
+# preference and reader/writer wait tracking).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-sync-rwlock
+
+from uranite.os.sync.rwlock import ReadWriteLock
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyncRwlockTest extends TestCase:
+
+	"""
+	Fixture tests for the read-write lock with writer preference.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyncRwlockTest( self ) -> Void:
+
+		"""
+		Create the read-write lock test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each read-write lock test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each read-write lock test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorState( self ) -> Void:
+
+		"""
+		Verify a new read-write lock has zero readers and no writer.
+
+		Raises:
+			AssertionError: When the initial lock state is wrong.
+		"""
+
+		ReadWriteLock lock = new ReadWriteLock()
+		assertEqI64( 0, lock.getReaderCount(), "new read-write lock has no readers" )
+		assertFalse( lock.isWriterActive(), "new read-write lock has no writer" )
+
+	public function testReadLockAcquireRelease( self ) -> Void:
+
+		"""
+		Verify multiple readers can hold the lock concurrently and each
+		readUnlock releases one reader.
+
+		Raises:
+			AssertionError: When reader acquisition, release, counts, or the
+				extra readUnlock result is wrong.
+		"""
+
+		ReadWriteLock lock = new ReadWriteLock()
+		assertTrue( lock.readLock(), "first read lock acquires" )
+		assertEqI64( 1, lock.getReaderCount(), "one reader is active" )
+		assertTrue( lock.readLock(), "second read lock acquires concurrently" )
+		assertEqI64( 2, lock.getReaderCount(), "two readers are active" )
+		assertTrue( lock.readUnlock(), "first readUnlock releases a reader" )
+		assertEqI64( 1, lock.getReaderCount(), "one reader remains" )
+		assertTrue( lock.readUnlock(), "second readUnlock releases the last reader" )
+		assertEqI64( 0, lock.getReaderCount(), "no readers remain" )
+		assertFalse( lock.readUnlock(), "readUnlock with no readers fails" )
+
+	public function testWriteLockBlockedByReaders( self ) -> Void:
+
+		"""
+		Verify a writer is blocked while readers hold the lock, new
+		readers are blocked while a writer waits, and writeUnlock
+		reports the pending writer count.
+
+		Raises:
+			AssertionError: When writer/read lock ordering or the pending
+				writer count is wrong.
+		"""
+
+		ReadWriteLock lock = new ReadWriteLock()
+		assertTrue( lock.readLock(), "a reader acquires" )
+		assertFalse( lock.writeLock(), "write lock is blocked by the active reader" )
+		assertFalse( lock.readLock(), "writer waiting blocks new readers" )
+		assertEqI64( 1, lock.getReaderCount(), "reader count unchanged by blocked writer" )
+		assertTrue( lock.readUnlock(), "the reader releases" )
+		assertEqI64( 0, lock.getReaderCount(), "no readers remain" )
+		assertTrue( lock.writeLock(), "write lock acquires once readers are gone" )
+		assertTrue( lock.isWriterActive(), "writer holds the lock" )
+		I64 waiters = lock.writeUnlock()
+		assertEqI64( 1, waiters, "writeUnlock reports the pending writer count" )
+		assertFalse( lock.isWriterActive(), "writer no longer active" )
+
+	public function testWriteUnlockLeavesWriterWaitingSet( self ) -> Void:
+
+		"""
+		Verify writeUnlock returns the pending writer count but leaves
+		writerWaiting set, so later readLocks stay blocked.
+
+		Raises:
+			AssertionError: When the pending writer count, writer state,
+				or the post-writeUnlock readLock result is wrong.
+		"""
+
+		ReadWriteLock lock = new ReadWriteLock()
+		assertTrue( lock.writeLock(), "writer acquires" )
+		assertFalse( lock.writeLock(), "second write lock is blocked while the writer is active" )
+		assertFalse( lock.readLock(), "readers are blocked while the writer is active" )
+		I64 waiters = lock.writeUnlock()
+		assertEqI64( 1, waiters, "writeUnlock reports the pending writer count" )
+		assertFalse( lock.isWriterActive(), "writer no longer active" )
+		assertFalse( lock.readLock(), "readLock is still blocked because writeUnlock does not clear writerWaiting" )
 
 public function main() -> I32:
-    putsln( "OS Sync RWLock Tests" )
-    ReadWriteLock rwl = new ReadWriteLock()
-    assertEqualI64( 0, rwl.getReaderCount(), "readers 0" )
-    assertFalse( rwl.isWriterActive(), "no writer" )
-    Boolean rl1 = rwl.readLock()
-    assertTrue( rl1, "readLock 1" )
-    assertEqualI64( 1, rwl.getReaderCount(), "readers 1" )
-    Boolean rl2 = rwl.readLock()
-    assertTrue( rl2, "readLock 2" )
-    assertEqualI64( 2, rwl.getReaderCount(), "readers 2" )
-    Boolean wl1 = rwl.writeLock()
-    assertFalse( wl1, "writeLock while reading" )
-    putsln( "read/write exclusion OK" )
-    Boolean ru1 = rwl.readUnlock()
-    assertTrue( ru1, "readUnlock 1" )
-    assertEqualI64( 1, rwl.getReaderCount(), "readers 1 after unlock" )
-    Boolean ru2 = rwl.readUnlock()
-    assertTrue( ru2, "readUnlock 2" )
-    assertEqualI64( 0, rwl.getReaderCount(), "readers 0 after unlock" )
-    putsln( "readUnlock OK" )
-    putsln( "All rwlock tests passed" )
-    return 0
+
+	"""
+	Execute the os/sync read-write lock test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyncRwlockTest test = new OsSyncRwlockTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor state", test, test.testConstructorState )
+	suite.runCase( "read lock acquire release", test, test.testReadLockAcquireRelease )
+	suite.runCase( "write lock blocked by readers", test, test.testWriteLockBlockedByReaders )
+	suite.runCase( "write unlock leaves writer waiting set", test, test.testWriteUnlockLeavesWriterWaitingSet )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-sync-rwlock.OsSyncRwlockTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
