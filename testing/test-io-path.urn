@@ -1,29 +1,317 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-path.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/path.urn (pure string path decomposition and
+# composition, plus stat/access-backed existence, type checks, absolute
+# path resolution, and symlink target reading).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-path
+
+from uranite.io.errors import IOError
+from uranite.io.file import writeFileString
+from uranite.io.directory import mkdir, removetree
 from uranite.io.path import {
-    basename,
-    dirname,
-    exists,
-    extension,
-    isDir,
-    isFile,
-    join,
-    stem
+	absolute,
+	basename,
+	dirname,
+	extension,
+	exists,
+	isDir,
+	isFile,
+	isSymlink,
+	join,
+	parentDir,
+	readlink,
+	resolve,
+	stem
 }
-from uranite.testing.assertions import assertEqualStr, assertFalse, assertTrue
+from uranite.io.syscall import {
+	stringToPtr,
+	sysSymlink,
+	sysUnlink
+}
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class PathTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io path utilities.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function PathTest( self ) -> Void:
+
+		"""
+		Create the path test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testJoinAndResolve( self ) -> Void:
+
+		"""
+		Verify join inserts exactly one slash and resolve behaves as its alias.
+
+		Raises:
+			AssertionError: When a joined path differs from expectation.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqStr( "/tmp/opencode/data.bin", join( "/tmp/opencode", "data.bin" ), "join adds separator" )
+		assertEqStr( "/tmp/opencode/data.bin", join( "/tmp/opencode/", "data.bin" ), "join avoids double separator" )
+		assertEqStr( "child", join( "", "child" ), "join with empty base" )
+		assertEqStr( "/tmp/opencode/", join( "/tmp/opencode/", "" ), "join with empty child" )
+		assertEqStr( "/a/b/c", resolve( "/a/b", "c" ), "resolve delegates to join" )
+		assertEqStr( "/a/b/c", resolve( "/a/b/", "c" ), "resolve avoids duplicate slash" )
+
+	public function testDirnameAndParentDir( self ) -> Void:
+
+		"""
+		Verify dirname and parentDir handle nested, root, and relative paths.
+
+		Raises:
+			AssertionError: When a directory component is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqStr( "/tmp/opencode", dirname( "/tmp/opencode/file.txt" ), "dirname of absolute path" )
+		assertEqStr( "/", dirname( "/file.txt" ), "dirname of root-level file" )
+		assertEqStr( ".", dirname( "file.txt" ), "dirname of bare filename" )
+		assertEqStr( "/tmp/opencode", parentDir( "/tmp/opencode/file.txt" ), "parentDir matches dirname" )
+		assertEqStr( "/a/b/c", dirname( "/a/b/c/d" ), "dirname strips only final component" )
+
+	public function testBasenameStemExtension( self ) -> Void:
+
+		"""
+		Verify basename, stem, and extension for regular, hidden,
+		multi-dot, and trailing-slash paths.
+
+		Raises:
+			AssertionError: When a path component is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqStr( "archive.tar.gz", basename( "/tmp/archive.tar.gz" ), "basename of dotted filename" )
+		assertEqStr( "archive.tar", stem( "/tmp/archive.tar.gz" ), "stem strips only final extension" )
+		assertEqStr( "gz", extension( "/tmp/archive.tar.gz" ), "extension returns last suffix" )
+		assertEqStr( "README", basename( "README" ), "basename without slash" )
+		assertEqStr( "README", stem( "README" ), "stem of extensionless name" )
+		assertEqStr( "", extension( "README" ), "extension of extensionless name" )
+		assertEqStr( ".bashrc", basename( "/home/user/.bashrc" ), "hidden basename" )
+		assertEqStr( ".bashrc", stem( "/home/user/.bashrc" ), "hidden stem unchanged" )
+		assertEqStr( "", extension( "/home/user/.bashrc" ), "hidden extension empty" )
+		assertEqStr( "", basename( "/tmp/opencode/" ), "basename of trailing slash" )
+		assertEqStr( "", extension( "/tmp/a.tar." ), "empty suffix after final dot" )
+
+	public function testExistsAndTypeChecksOnScratch( self ) -> Void:
+
+		"""
+		Verify exists, isFile, isDir, and isSymlink against a temporary
+		file and directory tree under /tmp/opencode.
+
+		Raises:
+			AssertionError: When a filesystem predicate disagrees with the fixture.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-path-scratch"
+		if exists( root ):
+			removetree( root )
+		mkdir( root )
+		String filePath = join( root, "sample.urn" )
+		writeFileString( filePath, "path fixture" )
+
+		assertTrue( exists( root ), "exists detects directory" )
+		assertTrue( exists( filePath ), "exists detects regular file" )
+		assertTrue( isDir( root ), "isDir detects directory" )
+		assertFalse( isFile( root ), "isDir is not a file" )
+		assertTrue( isFile( filePath ), "isFile detects regular file" )
+		assertFalse( isDir( filePath ), "isFile is not a directory" )
+		assertFalse( isSymlink( filePath ), "regular file is not a symlink" )
+		assertFalse( isSymlink( join( root, "absent" ) ), "absent path is not a symlink" )
+
+		removetree( root )
+		assertFalse( exists( filePath ), "exists is false after removal" )
+		assertFalse( isFile( filePath ), "isFile is false after removal" )
+		assertFalse( isDir( root ), "isDir is false after removal" )
+
+	public function testAbsoluteAndResolveWithCwd( self ) -> Void:
+
+		"""
+		Verify absolute returns absolute paths unchanged and resolves
+		relative paths against the current working directory.
+
+		Raises:
+			AssertionError: When absolute resolution is inconsistent.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String fixedAbsolute = "/tmp/opencode/file.urn"
+		assertEqStr( fixedAbsolute, absolute( fixedAbsolute ), "absolute leaves absolute path unchanged" )
+		String relativePath = "relative-target.urn"
+		String resolved = absolute( relativePath )
+		assertTrue( resolved.startsWith( "/" ), "absolute of relative path starts with root" )
+		assertEqStr( relativePath, basename( resolved ), "absolute preserves final component" )
+		assertTrue( resolved.endsWith( "/" + relativePath ), "absolute joins cwd with relative path" )
+
+	public function testReadlinkOnSymlinkAndErrors( self ) -> Void:
+
+		"""
+		Verify readlink returns the target of a symlink, isSymlink detects
+		it through lstat, and readlink raises IOError on a non-link path.
+
+		Raises:
+			AssertionError: When symlink inspection fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-path-link"
+		if exists( root ):
+			removetree( root )
+		mkdir( root )
+		String target = join( root, "target.urn" )
+		String link = join( root, "alias.urn" )
+		writeFileString( target, "target body" )
+		sysSymlink( stringToPtr( target ), stringToPtr( link ) )
+
+		assertTrue( isSymlink( link ), "isSymlink detects symbolic link" )
+		assertTrue( isFile( link ), "isFile follows symlink to regular file" )
+		assertEqStr( target, readlink( link ), "readlink returns symlink target" )
+		assertFalse( isSymlink( target ), "target itself is not a symlink" )
+
+		String errorKind = ""
+		try:
+			String missingTarget = readlink( target )
+		except IOError as error:
+			errorKind = error.getMessage()
+		assertEqStr( "readlink failed", errorKind, "readlink on non-link raises IOError" )
+
+		sysUnlink( stringToPtr( link ) )
+		sysUnlink( stringToPtr( target ) )
+		removetree( root )
+
+	public function testComposedPathRoundTrip( self ) -> Void:
+
+		"""
+		Verify join, dirname, basename, stem, and extension compose into
+		a consistent round trip over nested paths.
+
+		Raises:
+			AssertionError: When composed path components disagree.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String base = join( "/tmp/opencode", "deep/nested" )
+		String full = join( base, "report.v2.txt" )
+		assertEqStr( "/tmp/opencode/deep/nested/report.v2.txt", full, "composed full path" )
+		assertEqStr( "/tmp/opencode/deep/nested", dirname( full ), "dirname of composed path" )
+		assertEqStr( "report.v2.txt", basename( full ), "basename of composed path" )
+		assertEqStr( "report.v2", stem( full ), "stem of composed path" )
+		assertEqStr( "txt", extension( full ), "extension of composed path" )
+		assertEqStr( full, join( dirname( full ), basename( full ) ), "dirname and basename round trip" )
 
 public function main() -> I32:
-    putsln( "IO Path Tests" )
-    assertEqualStr( "/home/user", join( "/home", "user" ), "join" )
-    assertEqualStr( "/home/user", dirname( "/home/user/file.txt" ), "dirname" )
-    assertEqualStr( "file.txt", basename( "/home/user/file.txt" ), "basename" )
-    assertEqualStr( "txt", extension( "/home/user/file.txt" ), "extension" )
-    assertEqualStr( "file", stem( "/home/user/file.txt" ), "stem" )
-    putsln( "path parsing OK" )
-    assertTrue( exists( "/etc" ), "exists /etc" )
-    assertTrue( isDir( "/etc" ), "isDir /etc" )
-    assertFalse( isFile( "/tmp" ), "not isFile /tmp" )
-    putsln( "path checks OK" )
-    putsln( "All IO path tests passed" )
-    return 0
+
+	"""
+	Run every io path test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	PathTest test = new PathTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "join and resolve", test, test.testJoinAndResolve )
+	suite.runCase( "dirname and parentDir", test, test.testDirnameAndParentDir )
+	suite.runCase( "basename stem extension", test, test.testBasenameStemExtension )
+	suite.runCase( "exists and type checks on scratch", test, test.testExistsAndTypeChecksOnScratch )
+	suite.runCase( "absolute and resolve with cwd", test, test.testAbsoluteAndResolveWithCwd )
+	suite.runCase( "readlink on symlink and errors", test, test.testReadlinkOnSymlinkAndErrors )
+	suite.runCase( "composed path round trip", test, test.testComposedPathRoundTrip )
+	assertEqI64( 7, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 7, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-path.PathTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
