@@ -1,0 +1,243 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-string-writer.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/string-writer.urn (StringWriter writes,
+# buffer growth, toString, reset, and no-op flush/close).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-string-writer
+
+from uranite.io.string-reader import StringReader
+from uranite.io.string-writer import StringWriter
+from uranite.memory.memory import Memory
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
+
+public class StringWriterTest extends TestCase:
+
+	"""
+	Fixture tests for the StringWriter in-memory output stream.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function StringWriterTest( self ) -> Void:
+
+		"""
+		Create the StringWriter test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each StringWriter test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Restore fixture state after each StringWriter test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorDefaults( self ) -> Void:
+
+		"""
+		Verify a new StringWriter starts with zero written bytes.
+
+		Raises:
+			AssertionError: When the initial length is not zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringWriter writer = new StringWriter()
+		assertEqI64( 0, writer.getLength(), "new writer has zero written bytes" )
+
+	public function testWriteStringAndToString( self ) -> Void:
+
+		"""
+		Verify writeString appends text and toString returns the
+		accumulated bytes as a string.
+
+		Raises:
+			AssertionError: When the written text differs.
+
+		Complexity:
+			Time: O(n) where n is the text length.
+			Space: O(n) where n is the text length.
+		"""
+
+		StringWriter writer = new StringWriter()
+		writer.writeString( "Hi" )
+		assertEqI64( 2, writer.getLength(), "writeString advances length by the text length" )
+		String result = writer.toString()
+		assertEqStr( "Hi", result, "toString returns the written text" )
+
+	public function testWriteWithMemory( self ) -> Void:
+
+		"""
+		Verify write copies bytes from a source Memory buffer into
+		the writer and toString reflects them.
+
+		Raises:
+			AssertionError: When write count or the resulting string is wrong.
+
+		Complexity:
+			Time: O(n) where n is the bytes written.
+			Space: O(n) where n is the source buffer size.
+		"""
+
+		StringWriter writer = new StringWriter()
+		Memory<I64> data = new Memory<I64>( 3 )
+		data.set( 0, 65 )
+		data.set( 1, 66 )
+		data.set( 2, 67 )
+		I64 written = writer.write( data, 0, 3 )
+		assertEqI64( 3, written, "write returns the requested length" )
+		assertEqI64( 3, writer.getLength(), "write advances length by the byte count" )
+		String result = writer.toString()
+		assertEqStr( "ABC", result, "toString reflects bytes written through write" )
+		data.free()
+
+	public function testWriteTriggersGrowth( self ) -> Void:
+
+		"""
+		Verify writing more bytes than the initial 256-byte capacity
+		grows the buffer and preserves every byte.
+
+		Raises:
+			AssertionError: When growth loses bytes or the count is wrong.
+
+		Complexity:
+			Time: O(n) where n is the total bytes written.
+			Space: O(n) where n is the total bytes written.
+		"""
+
+		StringWriter writer = new StringWriter()
+		I64 index = 0
+		while index < 300:
+			writer.writeString( "A" )
+			index = index + 1
+		assertEqI64( 300, writer.getLength(), "writing past the initial 256-byte capacity grows the buffer" )
+		String result = writer.toString()
+		StringReader checkReader = new StringReader( result )
+		Memory<I64> checkBuffer = new Memory<I64>( 300 )
+		I64 count = checkReader.read( checkBuffer, 0, 300 )
+		assertEqI64( 300, count, "grown content reads back fully" )
+		assertEqI64( 65, checkBuffer.get( 0 ), "first grown byte is A" )
+		assertEqI64( 65, checkBuffer.get( 299 ), "last grown byte is A" )
+		checkBuffer.free()
+
+	public function testResetDiscardsContent( self ) -> Void:
+
+		"""
+		Verify reset clears the write position while retaining the
+		buffer capacity, so later writes replace the content.
+
+		Raises:
+			AssertionError: When reset does not discard content.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringWriter writer = new StringWriter()
+		writer.writeString( "ab" )
+		writer.reset()
+		assertEqI64( 0, writer.getLength(), "reset clears the write position" )
+		writer.writeString( "cd" )
+		String result = writer.toString()
+		assertEqStr( "cd", result, "reset discards previously written content" )
+
+	public function testFlushAndCloseAreNoOps( self ) -> Void:
+
+		"""
+		Verify flush and close are no-ops for StringWriter.
+
+		Raises:
+			AssertionError: When flush or close changes the written length.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringWriter writer = new StringWriter()
+		writer.writeString( "x" )
+		writer.flush()
+		writer.close()
+		assertEqI64( 1, writer.getLength(), "flush and close do not alter the written length" )
+
+public function main() -> I32:
+
+	"""
+	Execute the io/string-writer test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	StringWriterTest test = new StringWriterTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor defaults", test, test.testConstructorDefaults )
+	suite.runCase( "write string and toString", test, test.testWriteStringAndToString )
+	suite.runCase( "write with memory", test, test.testWriteWithMemory )
+	suite.runCase( "write triggers growth", test, test.testWriteTriggersGrowth )
+	suite.runCase( "reset discards content", test, test.testResetDiscardsContent )
+	suite.runCase( "flush and close are no-ops", test, test.testFlushAndCloseAreNoOps )
+
+	assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-io-string-writer.StringWriterTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
