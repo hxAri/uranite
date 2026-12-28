@@ -1,42 +1,199 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-sync-semaphore.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/sync/semaphore.urn (counting semaphore with
+# tryWait/signal and permit/wait tracking).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-sync-semaphore
+
 from uranite.os.sync.semaphore import Semaphore
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyncSemaphoreTest extends TestCase:
+
+	"""
+	Fixture tests for the counting semaphore.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyncSemaphoreTest( self ) -> Void:
+
+		"""
+		Create the semaphore test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each semaphore test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each semaphore test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorAndInitialCount( self ) -> Void:
+
+		"""
+		Verify a semaphore stores its initial permit count and no waiters.
+
+		Raises:
+			AssertionError: When the initial count or wait count is wrong.
+		"""
+
+		Semaphore semaphore = new Semaphore( 2 )
+		assertEqI64( 2, semaphore.getCount(), "initial permit count is two" )
+		assertEqI64( 0, semaphore.getWaitCount(), "new semaphore has no waiters" )
+
+	public function testTryWaitDecrementsPermit( self ) -> Void:
+
+		"""
+		Verify tryWait acquires permits while they remain and records a
+		waiter once the semaphore is empty.
+
+		Raises:
+			AssertionError: When tryWait results, counts, or the wait count
+				is wrong.
+		"""
+
+		Semaphore semaphore = new Semaphore( 2 )
+		assertTrue( semaphore.tryWait(), "first tryWait acquires" )
+		assertEqI64( 1, semaphore.getCount(), "one permit remains" )
+		assertTrue( semaphore.tryWait(), "second tryWait acquires" )
+		assertEqI64( 0, semaphore.getCount(), "no permits remain" )
+		assertFalse( semaphore.tryWait(), "tryWait on an empty semaphore fails" )
+		assertEqI64( 0, semaphore.getCount(), "count stays zero after failed tryWait" )
+		assertEqI64( 1, semaphore.getWaitCount(), "failed tryWait records one waiter" )
+
+	public function testSignalWithWaiterLosesPermit( self ) -> Void:
+
+		"""
+		Verify signal with a pending waiter clears the wait count but
+		does not restore a permit.
+
+		Raises:
+			AssertionError: When signal's result, count, or wait count is wrong.
+		"""
+
+		Semaphore semaphore = new Semaphore( 1 )
+		assertTrue( semaphore.tryWait(), "initial permit is taken" )
+		assertFalse( semaphore.tryWait(), "tryWait on an empty semaphore fails" )
+		assertEqI64( 1, semaphore.getWaitCount(), "one waiter is recorded" )
+		assertTrue( semaphore.signal(), "signal reports a waiter is woken" )
+		assertEqI64( 0, semaphore.getCount(), "signal with a pending waiter leaves count at zero (permit lost)" )
+		assertEqI64( 0, semaphore.getWaitCount(), "wait count cleared by signal" )
+
+	public function testSignalWithoutWaiterAddsPermit( self ) -> Void:
+
+		"""
+		Verify signal without waiters returns false and adds a permit.
+
+		Raises:
+			AssertionError: When signal's result or the permit count is wrong.
+		"""
+
+		Semaphore semaphore = new Semaphore( 0 )
+		assertFalse( semaphore.signal(), "signal with no waiter returns false" )
+		assertEqI64( 1, semaphore.getCount(), "one permit is added" )
+		assertFalse( semaphore.signal(), "second signal without waiters also returns false" )
+		assertEqI64( 2, semaphore.getCount(), "two permits are added" )
+		assertEqI64( 0, semaphore.getWaitCount(), "no waiters" )
+
+	public function testMultipleWaiters( self ) -> Void:
+
+		"""
+		Verify each signal with a pending waiter wakes exactly one waiter
+		and only the final signal adds a permit.
+
+		Raises:
+			AssertionError: When waiter counts or the permit count are wrong.
+		"""
+
+		Semaphore semaphore = new Semaphore( 0 )
+		assertFalse( semaphore.tryWait(), "first tryWait fails" )
+		assertEqI64( 1, semaphore.getWaitCount(), "one waiter" )
+		assertFalse( semaphore.tryWait(), "second tryWait fails" )
+		assertEqI64( 2, semaphore.getWaitCount(), "two waiters" )
+		assertTrue( semaphore.signal(), "first signal wakes a waiter" )
+		assertEqI64( 1, semaphore.getWaitCount(), "one waiter remains" )
+		assertTrue( semaphore.signal(), "second signal wakes the other waiter" )
+		assertEqI64( 0, semaphore.getWaitCount(), "no waiters remain" )
+		assertFalse( semaphore.signal(), "signal with no waiter returns false" )
+		assertEqI64( 1, semaphore.getCount(), "signal adds one permit" )
 
 public function main() -> I32:
-    putsln( "OS Sync Semaphore Tests" )
-    Semaphore sem = new Semaphore( 3 )
-    assertEqualI64( 3, sem.getCount(), "count 3" )
-    assertEqualI64( 0, sem.getWaitCount(), "wait 0" )
-    Boolean w1 = sem.tryWait()
-    assertTrue( w1, "tryWait 1" )
-    assertEqualI64( 2, sem.getCount(), "count 2" )
-    Boolean w2 = sem.tryWait()
-    assertTrue( w2, "tryWait 2" )
-    Boolean w3 = sem.tryWait()
-    assertTrue( w3, "tryWait 3" )
-    assertEqualI64( 0, sem.getCount(), "count 0" )
-    Boolean w4 = sem.tryWait()
-    assertFalse( w4, "tryWait fails" )
-    assertEqualI64( 1, sem.getWaitCount(), "wait 1" )
-    putsln( "tryWait OK" )
-    Boolean sig1 = sem.signal()
-    assertTrue( sig1, "signal with waiter" )
-    assertEqualI64( 0, sem.getCount(), "count 0 after signal" )
-    assertEqualI64( 0, sem.getWaitCount(), "wait 0 after signal" )
-    Boolean sig2 = sem.signal()
-    assertFalse( sig2, "signal no waiter" )
-    assertEqualI64( 1, sem.getCount(), "count 1 after signal" )
-    Boolean sig3 = sem.signal()
-    assertFalse( sig3, "signal again" )
-    assertEqualI64( 2, sem.getCount(), "count 2 after signal" )
-    putsln( "signal OK" )
-    Semaphore sem0 = new Semaphore( 0 )
-    assertEqualI64( 0, sem0.getCount(), "sem0 count" )
-    Boolean w0 = sem0.tryWait()
-    assertFalse( w0, "sem0 tryWait" )
-    assertEqualI64( 1, sem0.getWaitCount(), "sem0 wait" )
-    putsln( "zero semaphore OK" )
-    putsln( "All semaphore tests passed" )
-    return 0
+
+	"""
+	Execute the os/sync semaphore test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyncSemaphoreTest test = new OsSyncSemaphoreTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor and initial count", test, test.testConstructorAndInitialCount )
+	suite.runCase( "tryWait decrements permit", test, test.testTryWaitDecrementsPermit )
+	suite.runCase( "signal with waiter loses permit", test, test.testSignalWithWaiterLosesPermit )
+	suite.runCase( "signal without waiter adds permit", test, test.testSignalWithoutWaiterAddsPermit )
+	suite.runCase( "multiple waiters", test, test.testMultipleWaiters )
+
+	assertEqI64( 5, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-sync-semaphore.OsSyncSemaphoreTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
