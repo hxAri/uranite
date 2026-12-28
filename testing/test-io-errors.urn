@@ -1,38 +1,346 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/errors.urn (IOError and its seven errno-specific
+# subclasses, including constructors, cause chains, typed except dispatch
+# through raiseFromErrno, and formatted diagnostics).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-errors
+
+from uranite.errors.throwable import Throwable, formatThrowable
 from uranite.io.errors import {
-    BrokenPipeError,
-    DirectoryNotEmptyError,
-    FileExistsError,
-    FileNotFoundError,
-    IOError,
-    IsADirectoryError,
-    NotADirectoryError,
-    PermissionError
+	IOError,
+	FileNotFoundError,
+	PermissionError,
+	FileExistsError,
+	IsADirectoryError,
+	NotADirectoryError,
+	DirectoryNotEmptyError,
+	BrokenPipeError
 }
-from uranite.testing.assertions import assertEqualI64, assertEqualStr
+from uranite.io.syscall import raiseFromErrno
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue
+}
+
+public function classifyErrno( I64 errCode ) -> String:
+
+	"""
+	Map a Linux errno through raiseFromErrno and return the concrete
+	class name observed by a typed except clause.
+
+	Parameters:
+		errCode (I64):
+			The errno value to translate.
+
+	Returns:
+		String:
+			The name of the caught IOError subclass.
+
+	Raises:
+		IOError: When errCode is not matched by a specialized clause.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	try:
+		raiseFromErrno( errCode, "errno probe" )
+	except FileNotFoundError as missing:
+		return "FileNotFoundError"
+	except PermissionError as denied:
+		return "PermissionError"
+	except FileExistsError as exists:
+		return "FileExistsError"
+	except IsADirectoryError as isDir:
+		return "IsADirectoryError"
+	except NotADirectoryError as notDir:
+		return "NotADirectoryError"
+	except DirectoryNotEmptyError as notEmpty:
+		return "DirectoryNotEmptyError"
+	except BrokenPipeError as broken:
+		return "BrokenPipeError"
+	except IOError as generic:
+		return "IOError"
+
+public class IoErrorsTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io error hierarchy.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function IoErrorsTest( self ) -> Void:
+
+		"""
+		Create the io errors test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testBaseIOErrorAccessors( self ) -> Void:
+
+		"""
+		Verify IOError stores message, errno code, line, and cause chain.
+
+		Raises:
+			AssertionError: When an accessor returns an unexpected value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		IOError plain = new IOError( "plain failure", 5, None )
+		assertEqStr( "plain failure", plain.getMessage(), "IOError message" )
+		assertEqI64( 5, plain.getCode(), "IOError errno code" )
+		assertTrue( plain.getPrevious() == None, "IOError without cause" )
+
+		IOError root = new IOError( "root cause", 2, None )
+		IOError chained = new IOError( "outer failure", 13, root )
+		assertEqStr( "outer failure", chained.getMessage(), "chained IOError message" )
+		assertEqI64( 13, chained.getCode(), "chained IOError code" )
+		assertTrue( chained.getPrevious() != None, "chained IOError has a cause" )
+		assertEqStr( "root cause", chained.getPrevious().getMessage(), "chained IOError cause message" )
+		assertEqI64( 2, chained.getPrevious().getCode(), "chained IOError cause code" )
+		assertTrue( chained.getLine() >= 0, "IOError records a non-negative line" )
+
+	public function testSpecializedSubclassConstructors( self ) -> Void:
+
+		"""
+		Verify all seven IOError subclasses preserve message, code, and cause.
+
+		Raises:
+			AssertionError: When a subclass constructor drops a field.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Throwable cause = new IOError( "underlying", 99, None )
+		FileNotFoundError missing = new FileNotFoundError( "missing path", 2, cause )
+		PermissionError denied = new PermissionError( "denied", 13, cause )
+		FileExistsError exists = new FileExistsError( "already there", 17, cause )
+		IsADirectoryError isDir = new IsADirectoryError( "is a directory", 21, cause )
+		NotADirectoryError notDir = new NotADirectoryError( "not a directory", 20, cause )
+		DirectoryNotEmptyError notEmpty = new DirectoryNotEmptyError( "not empty", 39, cause )
+		BrokenPipeError broken = new BrokenPipeError( "broken pipe", 32, cause )
+
+		assertEqStr( "missing path", missing.getMessage(), "FileNotFoundError message" )
+		assertEqI64( 2, missing.getCode(), "FileNotFoundError code" )
+		assertEqStr( "denied", denied.getMessage(), "PermissionError message" )
+		assertEqI64( 13, denied.getCode(), "PermissionError code" )
+		assertEqStr( "already there", exists.getMessage(), "FileExistsError message" )
+		assertEqI64( 17, exists.getCode(), "FileExistsError code" )
+		assertEqStr( "is a directory", isDir.getMessage(), "IsADirectoryError message" )
+		assertEqI64( 21, isDir.getCode(), "IsADirectoryError code" )
+		assertEqStr( "not a directory", notDir.getMessage(), "NotADirectoryError message" )
+		assertEqI64( 20, notDir.getCode(), "NotADirectoryError code" )
+		assertEqStr( "not empty", notEmpty.getMessage(), "DirectoryNotEmptyError message" )
+		assertEqI64( 39, notEmpty.getCode(), "DirectoryNotEmptyError code" )
+		assertEqStr( "broken pipe", broken.getMessage(), "BrokenPipeError message" )
+		assertEqI64( 32, broken.getCode(), "BrokenPipeError code" )
+
+		assertEqStr( "underlying", missing.getPrevious().getMessage(), "FileNotFoundError cause" )
+		assertEqStr( "underlying", denied.getPrevious().getMessage(), "PermissionError cause" )
+		assertEqStr( "underlying", exists.getPrevious().getMessage(), "FileExistsError cause" )
+		assertEqStr( "underlying", isDir.getPrevious().getMessage(), "IsADirectoryError cause" )
+		assertEqStr( "underlying", notDir.getPrevious().getMessage(), "NotADirectoryError cause" )
+		assertEqStr( "underlying", notEmpty.getPrevious().getMessage(), "DirectoryNotEmptyError cause" )
+		assertEqStr( "underlying", broken.getPrevious().getMessage(), "BrokenPipeError cause" )
+
+	public function testErrnoToSubclassDispatch( self ) -> Void:
+
+		"""
+		Verify raiseFromErrno maps each recognized errno to the matching
+		IOError subclass, and unknown errnos to the base IOError.
+
+		Raises:
+			AssertionError: When a errno maps to the wrong class.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqStr( "FileNotFoundError", classifyErrno( 2 ), "ENOENT maps to FileNotFoundError" )
+		assertEqStr( "PermissionError", classifyErrno( 13 ), "EACCES maps to PermissionError" )
+		assertEqStr( "FileExistsError", classifyErrno( 17 ), "EEXIST maps to FileExistsError" )
+		assertEqStr( "NotADirectoryError", classifyErrno( 20 ), "ENOTDIR maps to NotADirectoryError" )
+		assertEqStr( "IsADirectoryError", classifyErrno( 21 ), "EISDIR maps to IsADirectoryError" )
+		assertEqStr( "BrokenPipeError", classifyErrno( 32 ), "EPIPE maps to BrokenPipeError" )
+		assertEqStr( "DirectoryNotEmptyError", classifyErrno( 39 ), "ENOTEMPTY maps to DirectoryNotEmptyError" )
+		assertEqStr( "IOError", classifyErrno( 5 ), "EIO maps to base IOError" )
+
+	public function testBaseExceptCatchesEverySubclass( self ) -> Void:
+
+		"""
+		Verify a single typed except IOError clause catches each subclass
+		and preserves the errno-specific message and code.
+
+		Raises:
+			AssertionError: When base-class catching fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		I64 errnoIndex = 0
+		while errnoIndex < 8:
+			I64 currentErrno = 2
+			if errnoIndex == 1:
+				currentErrno = 13
+			elif errnoIndex == 2:
+				currentErrno = 17
+			elif errnoIndex == 3:
+				currentErrno = 20
+			elif errnoIndex == 4:
+				currentErrno = 21
+			elif errnoIndex == 5:
+				currentErrno = 32
+			elif errnoIndex == 6:
+				currentErrno = 39
+			elif errnoIndex == 7:
+				currentErrno = 5
+			String message = ""
+			I64 code = 0
+			try:
+				raiseFromErrno( currentErrno, "base catch probe" )
+			except IOError as caught:
+				message = caught.getMessage()
+				code = caught.getCode()
+			assertEqStr( "base catch probe", message, "except IOError catches errno message" )
+			assertEqI64( currentErrno, code, "except IOError preserves errno code" )
+			errnoIndex = errnoIndex + 1
+
+	public function testFormatThrowableChainedIOErrors( self ) -> Void:
+
+		"""
+		Verify formatThrowable renders both a standalone IOError and a
+		cause chain built from io error subclasses.
+
+		Raises:
+			AssertionError: When the formatted diagnostic is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		IOError root = new IOError( "disk offline", 5, None )
+		BrokenPipeError outer = new BrokenPipeError( "write aborted", 32, root )
+		String standalone = formatThrowable( root, "IOError" )
+		String chain = formatThrowable( outer, "BrokenPipeError" )
+		assertTrue( standalone.contains( "disk offline" ), "standalone format includes message" )
+		assertTrue( chain.contains( "write aborted" ), "chain format includes outer message" )
+		assertTrue( chain.contains( "disk offline" ), "chain format includes cause message" )
+
+	public function testManualRaiseOfSubclasses( self ) -> Void:
+
+		"""
+		Verify manually raised subclass instances are catchable by their
+		own type with intact fields, including after a finally block runs.
+
+		Raises:
+			AssertionError: When a manually raised subclass is lost.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		I64 caughtCode = 0
+		I64 finallyCount = 0
+		try:
+			try:
+				raise new DirectoryNotEmptyError( "still populated", 39, None )
+			finally:
+				finallyCount = finallyCount + 1
+		except DirectoryNotEmptyError as error:
+			caughtCode = error.getCode()
+		assertEqI64( 39, caughtCode, "manually raised DirectoryNotEmptyError code" )
+		assertEqI64( 1, finallyCount, "finally runs during exception unwinding" )
 
 public function main() -> I32:
-    putsln( "IO Error Tests" )
-    IOError e1 = new IOError( "general io error", 5, None )
-    assertEqualStr( "general io error", e1.getMessage(), "IOError message" )
-    assertEqualI64( 5, e1.getCode(), "IOError code" )
-    FileNotFoundError e2 = new FileNotFoundError( "file not found", 2, None )
-    assertEqualStr( "file not found", e2.getMessage(), "FileNotFoundError message" )
-    assertEqualI64( 2, e2.getCode(), "FileNotFoundError code" )
-    PermissionError e3 = new PermissionError( "permission denied", 13, None )
-    assertEqualI64( 13, e3.getCode(), "PermissionError code" )
-    FileExistsError e4 = new FileExistsError( "file exists", 17, None )
-    assertEqualI64( 17, e4.getCode(), "FileExistsError code" )
-    IsADirectoryError e5 = new IsADirectoryError( "is a directory", 21, None )
-    assertEqualI64( 21, e5.getCode(), "IsADirectoryError code" )
-    NotADirectoryError e6 = new NotADirectoryError( "not a directory", 20, None )
-    assertEqualI64( 20, e6.getCode(), "NotADirectoryError code" )
-    DirectoryNotEmptyError e7 = new DirectoryNotEmptyError( "dir not empty", 39, None )
-    assertEqualI64( 39, e7.getCode(), "DirectoryNotEmptyError code" )
-    BrokenPipeError e8 = new BrokenPipeError( "broken pipe", 32, None )
-    assertEqualI64( 32, e8.getCode(), "BrokenPipeError code" )
-    putsln( "all error types OK" )
-    putsln( "All IO error tests passed" )
-    return 0
+
+	"""
+	Run every io errors test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	IoErrorsTest test = new IoErrorsTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "IOError base accessors and cause chain", test, test.testBaseIOErrorAccessors )
+	suite.runCase( "specialized subclass constructors", test, test.testSpecializedSubclassConstructors )
+	suite.runCase( "errno to subclass dispatch", test, test.testErrnoToSubclassDispatch )
+	suite.runCase( "base except catches every subclass", test, test.testBaseExceptCatchesEverySubclass )
+	suite.runCase( "formatThrowable chained IOErrors", test, test.testFormatThrowableChainedIOErrors )
+	suite.runCase( "manual raise of subclasses", test, test.testManualRaiseOfSubclasses )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-errors.IoErrorsTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
