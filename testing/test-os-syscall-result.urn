@@ -1,0 +1,173 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-syscall-result.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/syscall/result.urn (SyscallResult wrapper over
+# raw syscall return values).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-syscall-result
+
+from uranite.os.syscall.result import SyscallResult
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyscallResultTest extends TestCase:
+
+	"""
+	Fixture tests for the SyscallResult wrapper.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyscallResultTest( self ) -> Void:
+
+		"""
+		Create the result test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each result test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each result test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testSuccessResult( self ) -> Void:
+
+		"""
+		Verify a non-negative raw value is Ok with matching value and
+		raw accessors.
+
+		Raises:
+			AssertionError: When the success flags, value, or raw value is wrong.
+		"""
+
+		SyscallResult result = new SyscallResult( 5 )
+		assertTrue( result.isOk(), "a non-negative raw value is Ok" )
+		assertFalse( result.isError(), "a non-negative raw value is not an error" )
+		assertEqI64( 5, result.value(), "value returns the raw success value" )
+		assertEqI64( 5, result.rawValue(), "rawValue returns the raw success value" )
+		assertEqI64( -5, result.errorCode(), "errorCode returns 0 minus raw even for successful results" )
+
+	public function testZeroResult( self ) -> Void:
+
+		"""
+		Verify a raw value of zero is Ok with zero value and error code.
+
+		Raises:
+			AssertionError: When the zero result flags or values are wrong.
+		"""
+
+		SyscallResult result = new SyscallResult( 0 )
+		assertTrue( result.isOk(), "zero is Ok" )
+		assertFalse( result.isError(), "zero is not an error" )
+		assertEqI64( 0, result.value(), "value is zero" )
+		assertEqI64( 0, result.errorCode(), "errorCode is zero" )
+
+	public function testErrorResult( self ) -> Void:
+
+		"""
+		Verify a negative raw value is an error with the negated raw
+		value as the error code.
+
+		Raises:
+			AssertionError: When the error flags or the error code are wrong.
+		"""
+
+		SyscallResult result = new SyscallResult( -7 )
+		assertFalse( result.isOk(), "a negative raw value is not Ok" )
+		assertTrue( result.isError(), "a negative raw value is an error" )
+		assertEqI64( -7, result.value(), "value still returns the raw value" )
+		assertEqI64( 7, result.errorCode(), "errorCode is the negated raw value" )
+		assertEqI64( -7, result.rawValue(), "rawValue returns the raw error value" )
+
+	public function testNegativeFortyEightResult( self ) -> Void:
+
+		"""
+		Verify a raw value of -38 (the ENOSYS error) reports error code
+		38.
+
+		Raises:
+			AssertionError: When the ENOSYS result flags or values are wrong.
+		"""
+
+		SyscallResult result = new SyscallResult( -38 )
+		assertFalse( result.isOk(), "a raw value of -38 is not Ok" )
+		assertTrue( result.isError(), "a raw value of -38 is an error" )
+		assertEqI64( 38, result.errorCode(), "errorCode is 38 for the ENOSYS error" )
+
+public function main() -> I32:
+
+	"""
+	Execute the os/syscall result test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyscallResultTest test = new OsSyscallResultTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "success result", test, test.testSuccessResult )
+	suite.runCase( "zero result", test, test.testZeroResult )
+	suite.runCase( "error result", test, test.testErrorResult )
+	suite.runCase( "negative forty-eight result", test, test.testNegativeFortyEightResult )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-syscall-result.OsSyscallResultTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
