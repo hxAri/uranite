@@ -1,0 +1,182 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-syscall-number.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/syscall/number.urn (SyscallNumber backed I64
+# discriminant table).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-syscall-number
+
+from uranite.os.syscall.number import SyscallNumber
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
+
+public class OsSyscallNumberTest extends TestCase:
+
+	"""
+	Fixture tests for the SyscallNumber enum variants.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyscallNumberTest( self ) -> Void:
+
+		"""
+		Create the number enum test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each number enum test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each number enum test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEnumVariantValues( self ) -> Void:
+
+		"""
+		Verify every SyscallNumber variant carries its declared backing
+		value.
+
+		Raises:
+			AssertionError: When a variant value is wrong.
+		"""
+
+		assertEqI64( 51, SyscallNumber.ClockGet.value, "ClockGet value is 51" )
+		assertEqI64( 52, SyscallNumber.ClockSet.value, "ClockSet value is 52" )
+		assertEqI64( 53, SyscallNumber.DebugLog.value, "DebugLog value is 53" )
+		assertEqI64( 2, SyscallNumber.HandleClose.value, "HandleClose value is 2" )
+		assertEqI64( 1, SyscallNumber.HandleDuplicate.value, "HandleDuplicate value is 1" )
+		assertEqI64( 4, SyscallNumber.HandleInfo.value, "HandleInfo value is 4" )
+		assertEqI64( 3, SyscallNumber.HandleReplace.value, "HandleReplace value is 3" )
+		assertEqI64( 33, SyscallNumber.MemoryInfo.value, "MemoryInfo value is 33" )
+		assertEqI64( 30, SyscallNumber.MemoryMap.value, "MemoryMap value is 30" )
+		assertEqI64( 32, SyscallNumber.MemoryProtect.value, "MemoryProtect value is 32" )
+		assertEqI64( 31, SyscallNumber.MemoryUnmap.value, "MemoryUnmap value is 31" )
+		assertEqI64( 15, SyscallNumber.ObjectInfo.value, "ObjectInfo value is 15" )
+		assertEqI64( 12, SyscallNumber.ObjectIoctl.value, "ObjectIoctl value is 12" )
+		assertEqI64( 10, SyscallNumber.ObjectRead.value, "ObjectRead value is 10" )
+		assertEqI64( 14, SyscallNumber.ObjectSignal.value, "ObjectSignal value is 14" )
+		assertEqI64( 13, SyscallNumber.ObjectWait.value, "ObjectWait value is 13" )
+		assertEqI64( 11, SyscallNumber.ObjectWrite.value, "ObjectWrite value is 11" )
+		assertEqI64( 43, SyscallNumber.PortClose.value, "PortClose value is 43" )
+		assertEqI64( 40, SyscallNumber.PortCreate.value, "PortCreate value is 40" )
+		assertEqI64( 42, SyscallNumber.PortReceive.value, "PortReceive value is 42" )
+		assertEqI64( 41, SyscallNumber.PortSend.value, "PortSend value is 41" )
+		assertEqI64( 50, SyscallNumber.SystemInfo.value, "SystemInfo value is 50" )
+		assertEqI64( 20, SyscallNumber.TaskCreate.value, "TaskCreate value is 20" )
+		assertEqI64( 21, SyscallNumber.TaskExit.value, "TaskExit value is 21" )
+		assertEqI64( 22, SyscallNumber.TaskKill.value, "TaskKill value is 22" )
+		assertEqI64( 24, SyscallNumber.TaskResume.value, "TaskResume value is 24" )
+		assertEqI64( 23, SyscallNumber.TaskSuspend.value, "TaskSuspend value is 23" )
+		assertEqI64( 26, SyscallNumber.TaskYield.value, "TaskYield value is 26" )
+
+	public function testEnumVariantNames( self ) -> Void:
+
+		"""
+		Verify every SyscallNumber variant exposes its own name.
+
+		Raises:
+			AssertionError: When a variant name is wrong.
+		"""
+
+		assertEqStr( "ClockGet", SyscallNumber.ClockGet.name, "ClockGet name" )
+		assertEqStr( "ClockSet", SyscallNumber.ClockSet.name, "ClockSet name" )
+		assertEqStr( "DebugLog", SyscallNumber.DebugLog.name, "DebugLog name" )
+		assertEqStr( "HandleClose", SyscallNumber.HandleClose.name, "HandleClose name" )
+		assertEqStr( "HandleDuplicate", SyscallNumber.HandleDuplicate.name, "HandleDuplicate name" )
+		assertEqStr( "HandleInfo", SyscallNumber.HandleInfo.name, "HandleInfo name" )
+		assertEqStr( "HandleReplace", SyscallNumber.HandleReplace.name, "HandleReplace name" )
+		assertEqStr( "MemoryInfo", SyscallNumber.MemoryInfo.name, "MemoryInfo name" )
+		assertEqStr( "MemoryMap", SyscallNumber.MemoryMap.name, "MemoryMap name" )
+		assertEqStr( "MemoryProtect", SyscallNumber.MemoryProtect.name, "MemoryProtect name" )
+		assertEqStr( "MemoryUnmap", SyscallNumber.MemoryUnmap.name, "MemoryUnmap name" )
+		assertEqStr( "ObjectInfo", SyscallNumber.ObjectInfo.name, "ObjectInfo name" )
+		assertEqStr( "ObjectIoctl", SyscallNumber.ObjectIoctl.name, "ObjectIoctl name" )
+		assertEqStr( "ObjectRead", SyscallNumber.ObjectRead.name, "ObjectRead name" )
+		assertEqStr( "ObjectSignal", SyscallNumber.ObjectSignal.name, "ObjectSignal name" )
+		assertEqStr( "ObjectWait", SyscallNumber.ObjectWait.name, "ObjectWait name" )
+		assertEqStr( "ObjectWrite", SyscallNumber.ObjectWrite.name, "ObjectWrite name" )
+		assertEqStr( "PortClose", SyscallNumber.PortClose.name, "PortClose name" )
+		assertEqStr( "PortCreate", SyscallNumber.PortCreate.name, "PortCreate name" )
+		assertEqStr( "PortReceive", SyscallNumber.PortReceive.name, "PortReceive name" )
+		assertEqStr( "PortSend", SyscallNumber.PortSend.name, "PortSend name" )
+		assertEqStr( "SystemInfo", SyscallNumber.SystemInfo.name, "SystemInfo name" )
+		assertEqStr( "TaskCreate", SyscallNumber.TaskCreate.name, "TaskCreate name" )
+		assertEqStr( "TaskExit", SyscallNumber.TaskExit.name, "TaskExit name" )
+		assertEqStr( "TaskKill", SyscallNumber.TaskKill.name, "TaskKill name" )
+		assertEqStr( "TaskResume", SyscallNumber.TaskResume.name, "TaskResume name" )
+		assertEqStr( "TaskSuspend", SyscallNumber.TaskSuspend.name, "TaskSuspend name" )
+		assertEqStr( "TaskYield", SyscallNumber.TaskYield.name, "TaskYield name" )
+
+public function main() -> I32:
+
+	"""
+	Execute the os/syscall number enum test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyscallNumberTest test = new OsSyscallNumberTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "enum variant values", test, test.testEnumVariantValues )
+	suite.runCase( "enum variant names", test, test.testEnumVariantNames )
+
+	assertEqI64( 2, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 2, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-syscall-number.OsSyscallNumberTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
