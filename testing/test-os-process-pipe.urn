@@ -1,0 +1,323 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-28 14:47
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-pipe.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/pipe.urn: pipe2 descriptor setup, bounded
+# reads, byte-count reporting, incremental and large payload transfers, EOF
+# after closeWrite, closeRead/closeWrite/closeAll behavior, IOError errno
+# propagation on invalid operations, and the companion PipeError type.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-pipe
+
+from uranite.io.errors import IOError
+from uranite.io.syscall import stringLen
+from uranite.os.process.errors import PipeError
+from uranite.os.process.pipe import Pipe
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsProcessPipeTest extends TestCase:
+
+	"""
+	Fixture tests for the os/process/pipe module and PipeError.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessPipeTest( self ) -> Void:
+
+		"""
+		Create the pipe test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testPipeDescriptorSetup( self ) -> Void:
+
+		"""
+		Verify Pipe construction allocates two distinct valid descriptors
+		and that separate pipes receive distinct descriptor pairs.
+
+		Raises:
+			AssertionError: When descriptors are invalid or reused.
+		"""
+
+		Pipe first = new Pipe()
+		assertTrue( first.readFd >= 0, "first pipe read descriptor valid" )
+		assertTrue( first.writeFd >= 0, "first pipe write descriptor valid" )
+		assertTrue( first.readFd != first.writeFd, "first pipe ends are distinct" )
+
+		Pipe second = new Pipe()
+		assertTrue( second.readFd >= 0, "second pipe read descriptor valid" )
+		assertTrue( second.writeFd >= 0, "second pipe write descriptor valid" )
+		assertTrue( second.readFd != first.readFd, "read descriptors are distinct across pipes" )
+		assertTrue( second.writeFd != first.writeFd, "write descriptors are distinct across pipes" )
+
+		first.closeAll()
+		second.closeAll()
+
+	public function testPipeWriteReadAndEof( self ) -> Void:
+
+		"""
+		Verify Pipe transfers bytes between its write and read ends,
+		honors bounded reads, and signals EOF when the write end closes.
+
+		Raises:
+			AssertionError: When byte counts, chunks, or EOF differ.
+		"""
+
+		Pipe pipe = new Pipe()
+		I64 written = pipe.write( "stream-data" )
+		assertEqI64( 11, written, "pipe write byte count" )
+		assertEqStr( "stream", pipe.read( 6 ), "first bounded pipe read" )
+		assertEqStr( "-data", pipe.read( 32 ), "remaining pipe data" )
+		pipe.closeWrite()
+		assertEqStr( "", pipe.read( 16 ), "pipe read at EOF" )
+		pipe.closeRead()
+
+	public function testPipeEmptyWriteAndZeroLengthRead( self ) -> Void:
+
+		"""
+		Verify zero-length writes and reads return zero bytes without
+		blocking or corrupting subsequent transfers.
+
+		Raises:
+			AssertionError: When zero-length operations return data.
+		"""
+
+		Pipe pipe = new Pipe()
+		assertEqI64( 0, pipe.write( "" ), "empty write returns zero" )
+		assertEqStr( "", pipe.read( 0 ), "zero-length read returns empty string" )
+		assertEqI64( 4, pipe.write( "tail" ), "write after empty operations" )
+		assertEqStr( "tail", pipe.read( 16 ), "data after empty operations" )
+		pipe.closeWrite()
+		assertEqStr( "", pipe.read( 16 ), "EOF after draining" )
+		pipe.closeRead()
+
+	public function testPipeIncrementalWritesAndReads( self ) -> Void:
+
+		"""
+		Verify multiple writes accumulate in FIFO order and buffered bytes
+		remain readable after closeWrite until exhausted.
+
+		Raises:
+			AssertionError: When accumulated data or ordering differs.
+		"""
+
+		Pipe pipe = new Pipe()
+		assertEqI64( 3, pipe.write( "abc" ), "first incremental write" )
+		assertEqI64( 3, pipe.write( "def" ), "second incremental write" )
+		assertEqI64( 2, pipe.write( "gh" ), "third incremental write" )
+		assertEqStr( "abcd", pipe.read( 4 ), "first chunk spans two writes" )
+		pipe.closeWrite()
+		assertEqStr( "efgh", pipe.read( 16 ), "buffered bytes before EOF" )
+		assertEqStr( "", pipe.read( 16 ), "EOF after buffered bytes" )
+		pipe.closeRead()
+
+	public function testPipeLargePayloadRoundTrip( self ) -> Void:
+
+		"""
+		Verify a 4 KiB payload written in one call is transferred intact
+		when drained in smaller chunks.
+
+		Raises:
+			AssertionError: When any byte is lost or reordered.
+		"""
+
+		Pipe pipe = new Pipe()
+		String payload = ""
+		I64 chunkIndex = 0
+		while chunkIndex < 256:
+			payload = payload + "abcdefghijklmnop"
+			chunkIndex = chunkIndex + 1
+		assertEqI64( 4096, pipe.write( payload ), "4 KiB write byte count" )
+
+		String received = ""
+		I64 totalBytes = 0
+		while totalBytes < 4096:
+			String chunk = pipe.read( 1024 )
+			assertFalse( chunk == "", "chunk before completion is non-empty" )
+			received = received + chunk
+			totalBytes = totalBytes + stringLen( chunk )
+		assertEqI64( 4096, totalBytes, "drained byte count" )
+		assertEqStr( payload, received, "large payload round-trips intact" )
+		pipe.closeWrite()
+		assertEqStr( "", pipe.read( 16 ), "EOF after large payload" )
+		pipe.closeRead()
+
+	public function testPipeCloseAllAndCloseWriteTwice( self ) -> Void:
+
+		"""
+		Verify closeAll releases both ends of an unused pipe and that a
+		second closeWrite raises a catchable IOError with EBADF.
+
+		Raises:
+			AssertionError: When the double close does not raise EBADF.
+		"""
+
+		Pipe unused = new Pipe()
+		unused.closeAll()
+
+		Pipe doubleClosed = new Pipe()
+		doubleClosed.closeWrite()
+		I64 caughtCode = 0
+		String caughtMessage = ""
+		try:
+			doubleClosed.closeWrite()
+		except IOError as caught:
+			caughtCode = caught.getCode()
+			caughtMessage = caught.getMessage()
+		assertEqI64( 9, caughtCode, "second closeWrite raises EBADF" )
+		assertEqStr( "close failed", caughtMessage, "close failure context" )
+		doubleClosed.closeRead()
+
+	public function testPipeWriteAfterCloseWriteRaisesIOError( self ) -> Void:
+
+		"""
+		Verify writing after closeWrite raises a catchable IOError with
+		EBADF and the "write failed" context.
+
+		Raises:
+			AssertionError: When the write does not raise EBADF.
+		"""
+
+		Pipe pipe = new Pipe()
+		pipe.closeWrite()
+		I64 caughtCode = 0
+		String caughtMessage = ""
+		try:
+			pipe.write( "after-close" )
+		except IOError as caught:
+			caughtCode = caught.getCode()
+			caughtMessage = caught.getMessage()
+		assertEqI64( 9, caughtCode, "write after closeWrite raises EBADF" )
+		assertEqStr( "write failed", caughtMessage, "write failure context" )
+		pipe.closeRead()
+
+	public function testPipeReadAfterCloseReadRaisesIOError( self ) -> Void:
+
+		"""
+		Verify reading after closeRead raises a catchable IOError with
+		EBADF and the "read failed" context.
+
+		Raises:
+			AssertionError: When the read does not raise EBADF.
+		"""
+
+		Pipe pipe = new Pipe()
+		pipe.closeRead()
+		I64 caughtCode = 0
+		String caughtMessage = ""
+		try:
+			pipe.read( 8 )
+		except IOError as caught:
+			caughtCode = caught.getCode()
+			caughtMessage = caught.getMessage()
+		assertEqI64( 9, caughtCode, "read after closeRead raises EBADF" )
+		assertEqStr( "read failed", caughtMessage, "read failure context" )
+		pipe.closeWrite()
+
+	public function testPipeErrorMetadataAndCause( self ) -> Void:
+
+		"""
+		Verify PipeError preserves message, code, and optional cause chain.
+
+		Raises:
+			AssertionError: When error metadata or cause chain differs.
+		"""
+
+		PipeError root = new PipeError( "broken pipe", 32, None )
+		assertEqStr( "broken pipe", root.getMessage(), "PipeError message" )
+		assertEqI64( 32, root.getCode(), "PipeError code" )
+		assertTrue( root.getPrevious() == None, "PipeError without cause" )
+
+		PipeError chained = new PipeError( "pipe failed", 9, root )
+		assertEqStr( "pipe failed", chained.getMessage(), "chained PipeError message" )
+		assertEqI64( 9, chained.getCode(), "chained PipeError code" )
+		assertTrue( chained.getPrevious() != None, "chained cause present" )
+		assertEqStr( "broken pipe", chained.getPrevious().getMessage(), "cause message" )
+		assertEqI64( 32, chained.getPrevious().getCode(), "cause code" )
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/pipe test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessPipeTest test = new OsProcessPipeTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "pipe descriptor setup", test, test.testPipeDescriptorSetup )
+	suite.runCase( "pipe write read and eof", test, test.testPipeWriteReadAndEof )
+	suite.runCase( "pipe empty write and zero length read", test, test.testPipeEmptyWriteAndZeroLengthRead )
+	suite.runCase( "pipe incremental writes and reads", test, test.testPipeIncrementalWritesAndReads )
+	suite.runCase( "pipe large payload round trip", test, test.testPipeLargePayloadRoundTrip )
+	suite.runCase( "pipe close all and close write twice", test, test.testPipeCloseAllAndCloseWriteTwice )
+	suite.runCase( "pipe write after close write raises IOError", test, test.testPipeWriteAfterCloseWriteRaisesIOError )
+	suite.runCase( "pipe read after close read raises IOError", test, test.testPipeReadAfterCloseReadRaisesIOError )
+	suite.runCase( "pipe error metadata and cause", test, test.testPipeErrorMetadataAndCause )
+	assertEqI64( 9, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 9, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-pipe.OsProcessPipeTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
