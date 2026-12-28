@@ -104,11 +104,19 @@ public class CoroutineScheduler implements Scheduler:
             Space: O(1)
         """
 
-        I64 extractedAddr = 0
+        I64 cellAddr = 0
         asm volatile:
-            x86-64 "movq ($1), $0" : output( "=r" extractedAddr ) : input( "r" entryFn ) : clobber()
-            aarch64 "ldr $0, [$1]" : output( "=r" extractedAddr ) : input( "r" entryFn ) : clobber()
-        return self.spawn( extractedAddr )
+            x86-64 "movq $1, $0" : output( "=r" cellAddr ) : input( "r" entryFn ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" cellAddr ) : input( "r" entryFn ) : clobber()
+        if cellAddr == 0:
+            raise new SchedulerError( "cannot spawn null callable" )
+        I64 fnPtr = readI64At( cellAddr, 0 )
+        I64 envPtr = readI64At( cellAddr, 8 )
+        if envPtr != 0:
+            raise new SchedulerError( "cannot spawn capturing callable" )
+        if fnPtr == 0:
+            raise new SchedulerError( "cannot spawn null callable target" )
+        return self.spawn( fnPtr )
 
     public function spawn( self, I64 entryFn ) -> I64:
         if self.count >= MAX_COROUTINES:
