@@ -1,24 +1,386 @@
-package testing
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-console.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/console.urn (variadic puts/putsln/putserr/putserrln/
+# putsI64 output with separators, endlines, stdout/stderr descriptor targets,
+# stream override behavior, plus stdin input and getpass on redirected
+# descriptors).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-console
 
 from uranite.io.console import {
-	puts, 
-	putserr, 
-	putserrln, 
-	putsI64, 
+	getpass,
+	input,
+	puts,
+	putsI64,
+	putserr,
+	putserrln,
 	putsln
 }
+from uranite.io.directory import mkdir, removetree
+from uranite.io.errors import IOError
+from uranite.io.file import File, createFile, readFileString
+from uranite.io.path import exists, join
+from uranite.io.stream import Stream
+from uranite.io.syscall import {
+	stringLen,
+	stringToPtr,
+	sysClose,
+	sysPipe2,
+	sysWrite
+}
+from uranite.memory.memory import Memory
+from uranite.os.arch.native.memory import {
+	memoryToPtr,
+	readI32At
+}
+from uranite.os.arch.native.syscall import scDup2
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
+
+private function scratchRoot() -> String:
+
+	"""
+	Return and create the scratch directory for console fixtures.
+
+	Returns:
+		String: Absolute scratch directory path.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	String root = "/tmp/opencode/io-console-scratch"
+	if exists( root ) == False:
+		mkdir( root )
+	return root
+
+public class ConsoleTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io console helpers.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function ConsoleTest( self ) -> Void:
+
+		"""
+		Create the console test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testPutsWithSeparatorAndEndline( self ) -> Void:
+
+		"""
+		Verify puts writes variadic arguments to stdout with the given
+		separator and endline while fd 1 is redirected to a scratch file.
+
+		Raises:
+			AssertionError: When formatted output differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "puts.txt" )
+		File handle = createFile( path )
+		I64 savedStdout = scDup2( 1, 11 ).value()
+		scDup2( handle.getFd(), 1 )
+		puts( "alpha", "beta", "gamma", separator="|", endline="!" )
+		scDup2( savedStdout, 1 )
+		sysClose( savedStdout )
+		handle.close()
+		assertEqStr( "alpha|beta|gamma!", readFileString( path ), "puts separator and endline" )
+		removetree( root )
+
+	public function testPutslnPutserrAndPutserrlnTargets( self ) -> Void:
+
+		"""
+		Verify putsln targets stdout, putserr targets stderr, and
+		putserrln appends a newline to stderr output.
+
+		Raises:
+			AssertionError: When output lands on the wrong descriptor.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String stdoutPath = join( root, "stdout.txt" )
+		String stderrPath = join( root, "stderr.txt" )
+		File stdoutFile = createFile( stdoutPath )
+		File stderrFile = createFile( stderrPath )
+		I64 savedStdout = scDup2( 1, 11 ).value()
+		I64 savedStderr = scDup2( 2, 12 ).value()
+		scDup2( stdoutFile.getFd(), 1 )
+		scDup2( stderrFile.getFd(), 2 )
+		putsln( "out-line" )
+		putserr( "err-a", "err-b", separator="/", endline="" )
+		putserrln( "err-last" )
+		scDup2( savedStdout, 1 )
+		scDup2( savedStderr, 2 )
+		sysClose( savedStdout )
+		sysClose( savedStderr )
+		stdoutFile.close()
+		stderrFile.close()
+		assertEqStr( "out-line\n", readFileString( stdoutPath ), "putsln writes to stdout" )
+		assertEqStr( "err-a/err-berr-last\n", readFileString( stderrPath ), "putserr helpers write to stderr with empty endline" )
+		removetree( root )
+
+	public function testPutsI64DecimalFormatting( self ) -> Void:
+
+		"""
+		Verify putsI64 converts signed integers to decimal strings with
+		the requested separator and endline.
+
+		Raises:
+			AssertionError: When integer formatting differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "ints.txt" )
+		File handle = createFile( path )
+		I64 savedStdout = scDup2( 1, 11 ).value()
+		scDup2( handle.getFd(), 1 )
+		putsI64( 0, -42, 123456, separator=",", endline=";" )
+		scDup2( savedStdout, 1 )
+		sysClose( savedStdout )
+		handle.close()
+		assertEqStr( "0,-42,123456;", readFileString( path ), "putsI64 decimal output" )
+		removetree( root )
+
+	public function testNoneSeparatorAndEndline( self ) -> Void:
+
+		"""
+		Verify None separator suppresses separators and None endline
+		suppresses the trailing newline.
+
+		Raises:
+			AssertionError: When suppression does not happen.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "suppressed.txt" )
+		File handle = createFile( path )
+		I64 savedStdout = scDup2( 1, 11 ).value()
+		scDup2( handle.getFd(), 1 )
+		puts( "one", "two", "three", separator=None, endline=None )
+		scDup2( savedStdout, 1 )
+		sysClose( savedStdout )
+		handle.close()
+		assertEqStr( "onetwothree", readFileString( path ), "None separator and endline" )
+		removetree( root )
+
+	public function testStreamOverrideRaisesIOErrorOnKeywordArgument( self ) -> Void:
+
+		"""
+		Document the observed failure when a Stream override is passed to
+		puts via the optional keyword argument: the resolved descriptor is
+		invalid and sysWrite raises IOError with code 9 (EBADF).
+
+		Raises:
+			AssertionError: When the observed failure changes.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "override.txt" )
+		File handle = createFile( path )
+		Stream target = new Stream( handle.getFd() )
+		String errorMessage = ""
+		I64 errorCode = 0
+		try:
+			puts( "alpha", separator="|", endline="!", stream=target )
+		except IOError as error:
+			errorMessage = error.getMessage()
+			errorCode = error.getCode()
+		assertEqStr( "write failed", errorMessage, "stream override raises IOError" )
+		assertEqI64( 9, errorCode, "stream override fails with EBADF" )
+		handle.close()
+		removetree( root )
+
+	public function testInputReadsLineAndWritesPrompt( self ) -> Void:
+
+		"""
+		Verify input writes its prompt to stdout, reads from stdin, and
+		strips the trailing newline. Stdin and stdout are temporarily
+		redirected to a pipe and a scratch file using descriptor duplication.
+
+		Raises:
+			AssertionError: When prompt or returned line differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String promptPath = join( root, "prompt.txt" )
+		File promptFile = createFile( promptPath )
+		Memory<I64> pipeFds = new Memory<I64>( 2 )
+		sysPipe2( memoryToPtr( pipeFds ), 0 )
+		I64 pipeReadFd = readI32At( memoryToPtr( pipeFds ), 0 )
+		I64 pipeWriteFd = readI32At( memoryToPtr( pipeFds ), 4 )
+		String pipedLine = "console-line\n"
+		sysWrite( pipeWriteFd, stringToPtr( pipedLine ), stringLen( pipedLine ) )
+		sysClose( pipeWriteFd )
+
+		I64 savedStdin = scDup2( 0, 10 ).value()
+		I64 savedStdout = scDup2( 1, 11 ).value()
+		scDup2( pipeReadFd, 0 )
+		scDup2( promptFile.getFd(), 1 )
+		String entered = input( "entry> " )
+		scDup2( savedStdin, 0 )
+		scDup2( savedStdout, 1 )
+
+		assertEqStr( "console-line", entered, "input strips trailing newline" )
+		assertEqStr( "entry> ", readFileString( promptPath ), "input writes its prompt to stdout" )
+		sysClose( pipeReadFd )
+		sysClose( savedStdin )
+		sysClose( savedStdout )
+		promptFile.close()
+		removetree( root )
+
+	public function testGetpassOnNonTtyRaisesIOError( self ) -> Void:
+
+		"""
+		Verify getpass raises IOError when stdin is redirected to a pipe
+		because the TCGETS ioctl fails on a non-terminal descriptor.
+
+		Raises:
+			AssertionError: When the ioctl failure is not reported.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String promptPath = join( root, "pass-prompt.txt" )
+		File promptFile = createFile( promptPath )
+		Memory<I64> pipeFds = new Memory<I64>( 2 )
+		sysPipe2( memoryToPtr( pipeFds ), 0 )
+		I64 pipeReadFd = readI32At( memoryToPtr( pipeFds ), 0 )
+		I64 pipeWriteFd = readI32At( memoryToPtr( pipeFds ), 4 )
+		String pipedSecret = "secret\n"
+		sysWrite( pipeWriteFd, stringToPtr( pipedSecret ), stringLen( pipedSecret ) )
+		sysClose( pipeWriteFd )
+
+		I64 savedStdin = scDup2( 0, 10 ).value()
+		I64 savedStdout = scDup2( 1, 11 ).value()
+		scDup2( pipeReadFd, 0 )
+		scDup2( promptFile.getFd(), 1 )
+		String errorMessage = ""
+		try:
+			String secret = getpass( "password: " )
+		except IOError as error:
+			errorMessage = error.getMessage()
+		scDup2( savedStdin, 0 )
+		scDup2( savedStdout, 1 )
+
+		assertEqStr( "ioctl failed", errorMessage, "getpass on pipe stdin raises IOError" )
+		assertEqStr( "password: ", readFileString( promptPath ), "getpass writes its prompt before ioctl" )
+		sysClose( pipeReadFd )
+		sysClose( savedStdin )
+		sysClose( savedStdout )
+		promptFile.close()
+		removetree( root )
 
 public function main() -> I32:
-    putsln( "Console Tests" )
-    puts( "print test " )
-    putsln( "putsln test" )
-    putserr( "putserr test " )
-    putserrln( "putserrln test" )
-    putsI64( 12345 )
-    puts( "\n" )
-    putsI64( -99 )
-    puts( "\n" )
-    putsI64( 0 )
-    puts( "\n" )
-    putsln( "All console tests passed" )
-    return 0
+
+	"""
+	Run every console test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	ConsoleTest test = new ConsoleTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "puts with separator and endline", test, test.testPutsWithSeparatorAndEndline )
+	suite.runCase( "putsln putserr and putserrln targets", test, test.testPutslnPutserrAndPutserrlnTargets )
+	suite.runCase( "putsI64 decimal formatting", test, test.testPutsI64DecimalFormatting )
+	suite.runCase( "None separator and endline", test, test.testNoneSeparatorAndEndline )
+	suite.runCase( "stream override raises IOError on keyword argument", test, test.testStreamOverrideRaisesIOErrorOnKeywordArgument )
+	suite.runCase( "input reads line and writes prompt", test, test.testInputReadsLineAndWritesPrompt )
+	suite.runCase( "getpass on non-tty raises IOError", test, test.testGetpassOnNonTtyRaisesIOError )
+	assertEqI64( 7, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 7, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-console.ConsoleTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
