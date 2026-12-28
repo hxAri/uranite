@@ -1,20 +1,305 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-line-iterator.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/line-iterator.urn (lazy line-by-line file iteration
+# over BufferedReader, has/next properties, multi-chunk lines, EOF handling,
+# and missing-file error propagation).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-line-iterator
+
+from uranite.io.directory import mkdir, removetree
+from uranite.io.errors import FileNotFoundError
 from uranite.io.file import writeFileString
 from uranite.io.line-iterator import LineIterator
-from uranite.testing.assertions import assertEqualI64, assertEqualStr
+from uranite.io.path import exists, join
+from uranite.io.syscall import stringLen
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+private function prepareLineFile( String path, String content ) -> Void:
+
+	"""
+	Create a scratch file for line iteration fixtures.
+
+	Parameters:
+		path (String):
+			Destination file path.
+		content (String):
+			Exact bytes to write.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	String root = "/tmp/opencode/io-line-iterator"
+	if exists( root ) == False:
+		mkdir( root )
+	writeFileString( path, content )
+
+public class LineIteratorTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io line iterator.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function LineIteratorTest( self ) -> Void:
+
+		"""
+		Create the line iterator test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testMultipleLinesLfAndCrLf( self ) -> Void:
+
+		"""
+		Verify has/next yield each line in order with LF and CRLF stripped,
+		then report exhaustion.
+
+		Raises:
+			AssertionError: When lines or exhaustion disagree.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-line-iterator"
+		if exists( root ):
+			removetree( root )
+		String path = join( root, "mixed.txt" )
+		prepareLineFile( path, "one\ntwo\r\nthree\n" )
+		LineIterator iterator = new LineIterator( path )
+		assertTrue( iterator.has, "first line available" )
+		assertEqStr( "one", iterator.next, "first line" )
+		assertTrue( iterator.has, "second line available" )
+		assertEqStr( "two", iterator.next, "second line strips CR" )
+		assertTrue( iterator.has, "third line available" )
+		assertEqStr( "three", iterator.next, "third line" )
+		assertFalse( iterator.has, "iterator exhausted" )
+		iterator.close()
+		removetree( root )
+
+	public function testEmptyFile( self ) -> Void:
+
+		"""
+		Verify an empty file yields no lines and that close/destroy are
+		idempotent on an exhausted iterator.
+
+		Raises:
+			AssertionError: When an empty file reports a line.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-line-iterator"
+		if exists( root ):
+			removetree( root )
+		String path = join( root, "empty.txt" )
+		prepareLineFile( path, "" )
+		LineIterator iterator = new LineIterator( path )
+		assertFalse( iterator.has, "empty file has no lines" )
+		iterator.close()
+		iterator.close()
+		iterator.destroy()
+		removetree( root )
+
+	public function testSingleUnterminatedLine( self ) -> Void:
+
+		"""
+		Verify a file whose last line has no trailing newline still yields
+		the full line before exhaustion.
+
+		Raises:
+			AssertionError: When the final unterminated line is lost.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-line-iterator"
+		if exists( root ):
+			removetree( root )
+		String path = join( root, "single.txt" )
+		prepareLineFile( path, "only-line" )
+		LineIterator iterator = new LineIterator( path )
+		assertTrue( iterator.has, "unterminated line available" )
+		assertEqStr( "only-line", iterator.next, "unterminated line content" )
+		assertFalse( iterator.has, "no lines remain" )
+		iterator.close()
+		removetree( root )
+
+	public function testLinesSpanningMultipleChunks( self ) -> Void:
+
+		"""
+		Verify long lines spanning the 4096-byte read-ahead buffer are
+		reassembled without clipping or cross-line contamination.
+
+		Raises:
+			AssertionError: When a chunk-spanning line is corrupted.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = "/tmp/opencode/io-line-iterator"
+		if exists( root ):
+			removetree( root )
+		String longLine = ""
+		I64 index = 0
+		while index < 5000:
+			longLine = longLine + "q"
+			index = index + 1
+		String path = join( root, "chunks.txt" )
+		prepareLineFile( path, longLine + "\ntail\n" )
+		LineIterator iterator = new LineIterator( path )
+		assertTrue( iterator.has, "long line available" )
+		String yielded = iterator.next
+		assertEqI64( 5000, stringLen( yielded ), "long line retains full length across chunks" )
+		assertEqStr( longLine, yielded, "long line content intact" )
+		assertEqStr( "tail", iterator.next, "line after chunk boundary intact" )
+		assertFalse( iterator.has, "exhausted after tail" )
+		iterator.close()
+		removetree( root )
+
+	public function testMissingFileRaisesFileNotFoundError( self ) -> Void:
+
+		"""
+		Verify constructing a LineIterator for a nonexistent path raises
+		FileNotFoundError with the syscall context message.
+
+		Raises:
+			AssertionError: When the missing file error is not reported.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-line-iterator"
+		if exists( root ):
+			removetree( root )
+		String errorMessage = ""
+		try:
+			LineIterator iterator = new LineIterator( join( root, "absent.txt" ) )
+		except FileNotFoundError as error:
+			errorMessage = error.getMessage()
+		assertEqStr( "open failed", errorMessage, "missing path raises FileNotFoundError" )
+
+	public function testBlankLinesAndTrailingNewline( self ) -> Void:
+
+		"""
+		Verify blank lines are yielded as empty strings and a trailing
+		newline does not produce a spurious extra line.
+
+		Raises:
+			AssertionError: When blank line handling is wrong.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-line-iterator"
+		if exists( root ):
+			removetree( root )
+		String path = join( root, "blanks.txt" )
+		prepareLineFile( path, "a\n\nb\n\n" )
+		LineIterator iterator = new LineIterator( path )
+		assertEqStr( "a", iterator.next, "first non-blank line" )
+		assertTrue( iterator.has, "blank line available" )
+		assertEqStr( "", iterator.next, "blank line yielded" )
+		assertEqStr( "b", iterator.next, "second non-blank line" )
+		assertEqStr( "", iterator.next, "trailing blank line yielded" )
+		assertFalse( iterator.has, "no extra line after trailing newline" )
+		iterator.close()
+		removetree( root )
 
 public function main() -> I32:
-    putsln( "IO Line Iterator Tests" )
-    writeFileString( "/tmp/uranite-test-lines.txt", "alpha\nbeta\ngamma\ndelta\n" )
-    LineIterator iter = new LineIterator( "/tmp/uranite-test-lines.txt" )
-    I64 lineCount = 0
-    while iter.has:
-        String line = iter.next
-        lineCount = lineCount + 1
-    iter.close()
-    assertEqualI64( 4, lineCount, "line count" )
-    putsln( "line iterator OK" )
-    putsln( "All IO line iterator tests passed" )
-    return 0
+
+	"""
+	Run every line iterator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	LineIteratorTest test = new LineIteratorTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "multiple lines LF and CRLF", test, test.testMultipleLinesLfAndCrLf )
+	suite.runCase( "empty file", test, test.testEmptyFile )
+	suite.runCase( "single unterminated line", test, test.testSingleUnterminatedLine )
+	suite.runCase( "lines spanning multiple chunks", test, test.testLinesSpanningMultipleChunks )
+	suite.runCase( "missing file raises FileNotFoundError", test, test.testMissingFileRaisesFileNotFoundError )
+	suite.runCase( "blank lines and trailing newline", test, test.testBlankLinesAndTrailingNewline )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-line-iterator.LineIteratorTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
