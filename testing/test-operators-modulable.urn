@@ -1,33 +1,242 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-modulable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/modulable.urn (Modulable<T> contract:
+# modulo/remainder, zero remainder, negative dividends as observed, and
+# interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-modulable
+
 from uranite.operators.modulable import Modulable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
 
-public class Val implements Modulable<Val>:
-    
-    public Int value
-    
-    public function Val( self, Int value ) -> Void:
-        self.value = value
-    
-    public function modulo( self, Val other ) -> Val:
-        return new Val( self.value % other.value )
+public class ModulableInt implements Modulable<ModulableInt>:
+
+	"""
+	Concrete integer value implementing the Modulable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function ModulableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a modulable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function modulo( self, ModulableInt other ) -> ModulableInt:
+
+		"""
+		Compute remainder of this value divided by another.
+
+		Parameters:
+			other (ModulableInt):
+				Divisor.
+
+		Returns:
+			ModulableInt:
+				Remainder wrapper.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new ModulableInt( self.value % other.value )
+
+	public function getValue( self ) -> I64:
+
+		"""
+		Return the wrapped integer value.
+
+		Returns:
+			I64:
+				The stored payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+public function moduloThroughInterface( Modulable<ModulableInt> left, ModulableInt right ) -> ModulableInt:
+
+	"""
+	Invoke modulo through an interface-typed reference.
+
+	Parameters:
+		left (Modulable<ModulableInt>):
+			Dividend viewed as Modulable.
+		right (ModulableInt):
+			Divisor.
+
+	Returns:
+		ModulableInt:
+			Remainder from interface dispatch.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.modulo( right )
+
+public class ModulableTest extends TestCase:
+
+	"""
+	Fixture tests for the Modulable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function ModulableTest( self ) -> Void:
+
+		"""
+		Create the modulable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testBasicModulo( self ) -> Void:
+
+		"""
+		Verify basic modulo results.
+
+		Raises:
+			AssertionError: When remainder is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 1, new ModulableInt( 10 ).modulo( new ModulableInt( 3 ) ).getValue(), "10 % 3 is 1" )
+		assertEqI64( 0, new ModulableInt( 9 ).modulo( new ModulableInt( 3 ) ).getValue(), "9 % 3 is 0" )
+		assertEqI64( 2, new ModulableInt( 2 ).modulo( new ModulableInt( 5 ) ).getValue(), "2 % 5 is 2" )
+		ModulableInt left = new ModulableInt( 10 )
+		ModulableInt right = new ModulableInt( 3 )
+		ModulableInt symbolResult = left % right
+		assertEqI64( 1, symbolResult.getValue(), "operator % 10 % 3 is 1" )
+
+	public function testNegativeDividend( self ) -> Void:
+
+		"""
+		Verify modulo with a negative dividend as observed by runtime.
+
+		Raises:
+			AssertionError: When signed remainder differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( -1, new ModulableInt( -10 ).modulo( new ModulableInt( 3 ) ).getValue(), "-10 % 3 observed remainder" )
+		assertEqI64( 1, new ModulableInt( 10 ).modulo( new ModulableInt( -3 ) ).getValue(), "10 % -3 observed remainder" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify modulo works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ModulableInt left = new ModulableInt( 17 )
+		ModulableInt right = new ModulableInt( 5 )
+		assertEqI64( 2, moduloThroughInterface( left, right ).getValue(), "interface modulo" )
 
 public function main() -> I32:
-    putsln( "Modulable Tests" )
-    Val a = new Val( 17 )
-    Val b = new Val( 5 )
-    Val c = a % b
-    assertEqualI64( 2, c.value, "17%5=2" )
-    Val d = new Val( 10 )
-    Val e = d % b
-    assertEqualI64( 0, e.value, "10%5=0" )
-    Val f = new Val( 3 )
-    Val g = f % b
-    assertEqualI64( 3, g.value, "3%5=3" )
-    Val h = a % a
-    assertEqualI64( 0, h.value, "self modulo" )
-    putsln( "modulo OK" )
-    putsln( "All Modulable tests passed" )
-    return 0
+
+	"""
+	Run every modulable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	ModulableTest test = new ModulableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "basic modulo", test, test.testBasicModulo )
+	suite.runCase( "negative dividend", test, test.testNegativeDividend )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 3, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 3, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-modulable.ModulableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
