@@ -1,13 +1,166 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.os.sync.spinlock import Spinlock
-from uranite.testing.assertions import assertFalse
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-sync-spinlock.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/sync/spinlock.urn (atomic spinlock primitives;
+# SpinlockIrq lock paths are excluded because CPU interrupt-state
+# helpers crash at runtime).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-sync-spinlock
+
+from uranite.os.sync.spinlock import Spinlock, SpinlockIrq
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyncSpinlockTest extends TestCase:
+
+	"""
+	Fixture tests for the atomic spinlock primitives.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyncSpinlockTest( self ) -> Void:
+
+		"""
+		Create the spinlock test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each spinlock test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each spinlock test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorState( self ) -> Void:
+
+		"""
+		Verify a new Spinlock is unlocked.
+
+		Raises:
+			AssertionError: When a new spinlock is reported as locked.
+		"""
+
+		Spinlock spinlock = new Spinlock()
+		assertFalse( spinlock.isLocked(), "new Spinlock is unlocked" )
+
+	public function testLockUnlockCycle( self ) -> Void:
+
+		"""
+		Verify lock marks the spinlock held and unlock releases it.
+
+		Raises:
+			AssertionError: When the locked state after lock or unlock is wrong.
+		"""
+
+		Spinlock spinlock = new Spinlock()
+		spinlock.lock()
+		assertTrue( spinlock.isLocked(), "spinlock is locked after lock" )
+		spinlock.unlock()
+		assertFalse( spinlock.isLocked(), "spinlock is unlocked after unlock" )
+
+	public function testRepeatedLockUnlock( self ) -> Void:
+
+		"""
+		Verify a spinlock can be locked, unlocked, and locked again.
+
+		Raises:
+			AssertionError: When re-locking after unlock fails.
+		"""
+
+		Spinlock spinlock = new Spinlock()
+		spinlock.lock()
+		spinlock.unlock()
+		spinlock.lock()
+		assertTrue( spinlock.isLocked(), "spinlock is locked again after unlock" )
+		spinlock.unlock()
+		assertFalse( spinlock.isLocked(), "spinlock is unlocked again" )
+
+	public function testSpinlockIrqConstructorState( self ) -> Void:
+
+		"""
+		Verify a new SpinlockIrq is unlocked.
+
+		Raises:
+			AssertionError: When a new SpinlockIrq is reported as locked.
+		"""
+
+		SpinlockIrq irqSpinlock = new SpinlockIrq()
+		assertFalse( irqSpinlock.isLocked(), "new SpinlockIrq is unlocked" )
 
 public function main() -> I32:
-    putsln( "OS Sync Spinlock Tests" )
-    Spinlock lock = new Spinlock()
-    assertFalse( lock.isLocked(), "not locked" )
-    putsln( "Spinlock OK" )
-    putsln( "All spinlock tests passed" )
-    return 0
+
+	"""
+	Execute the os/sync spinlock test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyncSpinlockTest test = new OsSyncSpinlockTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor state", test, test.testConstructorState )
+	suite.runCase( "lock and unlock cycle", test, test.testLockUnlockCycle )
+	suite.runCase( "repeated lock unlock", test, test.testRepeatedLockUnlock )
+	suite.runCase( "SpinlockIrq constructor state", test, test.testSpinlockIrqConstructorState )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-sync-spinlock.OsSyncSpinlockTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
