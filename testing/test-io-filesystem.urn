@@ -1,39 +1,572 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.io.file import readFileString, writeFileString
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-filesystem.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/filesystem.urn (copy, moveFile, rename, remove,
+# symlink/hardlink, advisory locks, Pipe, terminal ioctl helpers,
+# chmod/fchmod/chown/fchown, FilesystemInfo/statfs, getcwd/chdir,
+# tempFile/tempDir, listDirectory, and makeDirectories).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-filesystem
+
+from uranite.collection.array-list import ArrayList
+from uranite.io.directory import mkdir, removetree
+from uranite.io.errors import IOError
+from uranite.io.file import File, createFile, openFile, readFileString, writeFileString
 from uranite.io.filesystem import {
-    FilesystemInfo,
-    copy,
-    getcwd,
-    remove,
-    rename,
-    statfs
+	FilesystemInfo,
+	Pipe,
+	chdir,
+	chmod,
+	chown,
+	copy,
+	fchmod,
+	fchown,
+	getTerminalCols,
+	getTerminalRows,
+	getTerminalSize,
+	getcwd,
+	hardlink,
+	listDirectory,
+	lockExclusive,
+	lockShared,
+	makeDirectories,
+	moveFile,
+	remove,
+	rename,
+	restoreMode,
+	setRawMode,
+	statfs,
+	symlink,
+	tempDir,
+	tempFile,
+	tryLockExclusive,
+	unlock
 }
-from uranite.io.path import exists
-from uranite.testing.assertions import assertEqualStr, assertFalse, assertGreaterThan, assertTrue
+from uranite.io.path import exists, isDir, isFile, join, readlink
+from uranite.io.stat import statPath
+from uranite.io.syscall import stringLen
+from uranite.memory.memory import Memory
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+private function scratchRoot() -> String:
+
+	"""
+	Return and create the scratch directory for filesystem fixtures.
+
+	Returns:
+		String: Absolute scratch directory path.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	String root = "/tmp/opencode/io-filesystem-scratch"
+	if exists( root ) == False:
+		mkdir( root )
+	return root
+
+public class FilesystemTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io filesystem module.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function FilesystemTest( self ) -> Void:
+
+		"""
+		Create the filesystem test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testCopySmallChunkedAndOverwrite( self ) -> Void:
+
+		"""
+		Verify copy duplicates small files, files larger than the 4096-byte
+		chunk buffer, and truncates an existing destination file.
+
+		Raises:
+			AssertionError: When copied bytes differ.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = scratchRoot()
+		String source = join( root, "source.txt" )
+		String dest = join( root, "dest.txt" )
+		writeFileString( source, "short payload" )
+		writeFileString( dest, "stale destination content that must be truncated" )
+		copy( source, dest )
+		assertEqStr( "short payload", readFileString( dest ), "copy truncates existing destination" )
+
+		String large = ""
+		I64 index = 0
+		while index < 10000:
+			large = large + "0123456789"
+			index = index + 1
+		writeFileString( source, large )
+		copy( source, dest )
+		String copied = readFileString( dest )
+		assertEqI64( 100000, stringLen( copied ), "copy preserves large payload length" )
+		assertEqStr( large, copied, "copy preserves multi-chunk payload" )
+		removetree( root )
+
+	public function testMoveRenameRemoveAndErrors( self ) -> Void:
+
+		"""
+		Verify moveFile, rename, and remove, plus IOError on missing paths.
+
+		Raises:
+			AssertionError: When move/rename/remove or error paths differ.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String first = join( root, "first.txt" )
+		String second = join( root, "second.txt" )
+		String third = join( root, "third.txt" )
+		writeFileString( first, "one" )
+		moveFile( first, second )
+		assertFalse( exists( first ), "moveFile unlinks source" )
+		assertEqStr( "one", readFileString( second ), "moveFile preserves content" )
+		rename( second, third )
+		assertFalse( exists( second ), "rename removes old path" )
+		assertEqStr( "one", readFileString( third ), "rename preserves content" )
+		remove( third )
+		assertFalse( exists( third ), "remove deletes file" )
+
+		String missingError = ""
+		try:
+			remove( third )
+		except IOError as error:
+			missingError = error.getMessage()
+		assertEqStr( "unlink failed", missingError, "remove on missing path raises IOError" )
+		String moveError = ""
+		try:
+			moveFile( third, second )
+		except IOError as error:
+			moveError = error.getMessage()
+		assertEqStr( "open failed", moveError, "moveFile on missing path raises IOError" )
+		removetree( root )
+
+	public function testSymlinkAndHardlink( self ) -> Void:
+
+		"""
+		Verify symlink/readlink and hardlink share inode identity.
+
+		Raises:
+			AssertionError: When link targets or inode numbers differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String target = join( root, "target.txt" )
+		String soft = join( root, "soft-link" )
+		String hard = join( root, "hard-link" )
+		writeFileString( target, "linked content" )
+		symlink( target, soft )
+		hardlink( target, hard )
+		assertEqStr( target, readlink( soft ), "readlink returns symlink target" )
+		assertEqStr( "linked content", readFileString( soft ), "symlink read follows target" )
+		assertEqStr( "linked content", readFileString( hard ), "hardlink read follows inode" )
+		FileStat targetStat = statPath( target )
+		FileStat hardStat = statPath( hard )
+		assertEqI64( targetStat.getInodeNumber(), hardStat.getInodeNumber(), "hardlink shares target inode" )
+		assertEqI64( 2, hardStat.getLinkCount(), "hardlink increments link count" )
+		removetree( root )
+
+	public function testPipeRoundTripAndLifecycle( self ) -> Void:
+
+		"""
+		Verify Pipe transfers string and Memory byte payloads, honours
+		partial reads, and closes its descriptors idempotently.
+
+		Raises:
+			AssertionError: When pipe byte transfer differs.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		Pipe pipe = new Pipe()
+		assertTrue( pipe.getReadFd() >= 0, "pipe read fd valid" )
+		assertTrue( pipe.getWriteFd() >= 0, "pipe write fd valid" )
+		assertEqI64( 10, pipe.writeString( "hello pipe" ), "writeString returns byte count" )
+		Memory<I64> dest = new Memory<I64>( 16 )
+		assertEqI64( 10, pipe.readBytes( dest, 10 ), "readBytes returns exact byte count" )
+		assertEqI64( 104, dest.get( 0 ), "first byte h" )
+		assertEqI64( 101, dest.get( 9 ), "last byte e" )
+
+		Memory<I64> source = new Memory<I64>( 3 )
+		source.set( 0, 65 )
+		source.set( 1, 66 )
+		source.set( 2, 67 )
+		assertEqI64( 3, pipe.writeBytes( source, 3 ), "writeBytes returns byte count" )
+		assertEqI64( 3, pipe.readBytes( dest, 3 ), "readBytes reads Memory payload" )
+		assertEqI64( 65, dest.get( 0 ), "Memory payload first byte" )
+		assertEqI64( 67, dest.get( 2 ), "Memory payload last byte" )
+		dest.free()
+		source.free()
+		pipe.close()
+		pipe.close()
+		pipe.destroy()
+
+	public function testPermissionsAndOwnership( self ) -> Void:
+
+		"""
+		Verify chmod, fchmod, chown, and fchown update descriptor and
+		path metadata consistently.
+
+		Raises:
+			AssertionError: When permission or owner bits differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "mode.txt" )
+		File handle = createFile( path )
+		chmod( path, 384 )
+		assertEqI64( 384, statPath( path ).getMode() & 511, "chmod updates path mode" )
+		fchmod( handle.getFd(), 448 )
+		assertEqI64( 448, statPath( path ).getMode() & 511, "fchmod updates descriptor mode" )
+		I64 currentUid = statPath( path ).getUid()
+		I64 currentGid = statPath( path ).getGid()
+		chown( path, currentUid, currentGid )
+		fchown( handle.getFd(), currentUid, currentGid )
+		FileStat after = statPath( path )
+		assertEqI64( currentUid, after.getUid(), "chown and fchown preserve uid" )
+		assertEqI64( currentGid, after.getGid(), "chown and fchown preserve gid" )
+		handle.close()
+		removetree( root )
+
+	public function testAdvisoryLocksOnDescriptor( self ) -> Void:
+
+		"""
+		Verify lockShared, lockExclusive, tryLockExclusive, and unlock on
+		an open file descriptor.
+
+		Raises:
+			AssertionError: When lock acquisition disagrees.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "lock.txt" )
+		File handle = createFile( path )
+		lockShared( handle.getFd() )
+		unlock( handle.getFd() )
+		lockExclusive( handle.getFd() )
+		unlock( handle.getFd() )
+		assertTrue( tryLockExclusive( handle.getFd() ), "tryLockExclusive acquires unlocked fd" )
+		unlock( handle.getFd() )
+		handle.close()
+		removetree( root )
+
+	public function testFilesystemInfoAndStatfs( self ) -> Void:
+
+		"""
+		Verify FilesystemInfo constructed values, derived space accessors,
+		and live statfs results for the scratch filesystem.
+
+		Raises:
+			AssertionError: When statfs or derived values disagree.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		FilesystemInfo snapshot = new FilesystemInfo( 61267, 4096, 1000, 400, 350, 800, 300 )
+		assertEqI64( 61267, snapshot.getFsType(), "getFsType" )
+		assertEqI64( 4096, snapshot.getBlockSize(), "getBlockSize" )
+		assertEqI64( 1000, snapshot.getTotalBlocks(), "getTotalBlocks" )
+		assertEqI64( 400, snapshot.getFreeBlocks(), "getFreeBlocks" )
+		assertEqI64( 350, snapshot.getAvailableBlocks(), "getAvailableBlocks" )
+		assertEqI64( 800, snapshot.getTotalFiles(), "getTotalFiles" )
+		assertEqI64( 300, snapshot.getFreeFiles(), "getFreeFiles" )
+		assertEqI64( 4096000, snapshot.getTotalSpace(), "getTotalSpace" )
+		assertEqI64( 1638400, snapshot.getFreeSpace(), "getFreeSpace" )
+		assertEqI64( 1433600, snapshot.getAvailableSpace(), "getAvailableSpace" )
+
+		String root = scratchRoot()
+		FilesystemInfo live = statfs( root )
+		assertTrue( live.getBlockSize() > 0, "live statfs block size positive" )
+		assertTrue( live.getTotalBlocks() > 0, "live statfs total blocks positive" )
+		assertTrue( live.getTotalSpace() > 0, "live statfs total space positive" )
+		assertTrue( live.getFreeSpace() >= 0, "live statfs free space non-negative" )
+		assertTrue( live.getTotalFiles() > 0, "live statfs inode count positive" )
+		removetree( root )
+
+	public function testGetcwdAndChdir( self ) -> Void:
+
+		"""
+		Verify getcwd returns an absolute path, chdir changes into a scratch
+		directory, and restoring the original working directory succeeds.
+
+		Raises:
+			AssertionError: When working directory tracking fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String originalCwd = getcwd()
+		assertTrue( originalCwd.startsWith( "/" ), "getcwd returns absolute path" )
+		String root = scratchRoot()
+		chdir( root )
+		assertEqStr( root, getcwd(), "chdir updates working directory" )
+		chdir( originalCwd )
+		assertEqStr( originalCwd, getcwd(), "chdir restores original directory" )
+		removetree( root )
+
+	public function testTempFileTempDirAndListDirectory( self ) -> Void:
+
+		"""
+		Verify tempFile creates a writable /tmp file, tempDir creates a
+		/tmp directory, and listDirectory returns fixture entry names
+		without dot entries.
+
+		Raises:
+			AssertionError: When temp creation or directory listing differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		File temporary = tempFile( "uranite-fs-test-" )
+		assertEqI64( 9, temporary.writeString( "temporary" ), "tempFile opened writable" )
+		temporary.flush()
+		String temporaryPath = temporary.getPath()
+		assertTrue( temporaryPath.startsWith( "/tmp/uranite-fs-test-" ), "tempFile path uses prefix" )
+		temporary.close()
+		remove( temporaryPath )
+
+		String tempFolder = tempDir( "uranite-fs-dir-" )
+		assertTrue( tempFolder.startsWith( "/tmp/uranite-fs-dir-" ), "tempDir path uses prefix" )
+		assertTrue( isDir( tempFolder ), "tempDir creates a directory" )
+		writeFileString( join( tempFolder, "alpha" ), "a" )
+		ArrayList<String> names = listDirectory( tempFolder )
+		assertEqI64( 1, names.size, "listDirectory excludes dot entries" )
+		assertEqStr( "alpha", names.get( 0 ), "listDirectory returns entry name" )
+		names.destroy()
+		removetree( tempFolder )
+
+	public function testMakeDirectoriesRecursive( self ) -> Void:
+
+		"""
+		Verify makeDirectories creates nested parent components and
+		succeeds when called again on an existing tree.
+
+		Raises:
+			AssertionError: When any directory component is missing.
+
+		Complexity:
+			Time: O(d)
+			Space: O(d)
+		"""
+
+		String root = "/tmp/opencode/io-filesystem-nested"
+		if exists( root ):
+			removetree( root )
+		String deepest = join( root, "level1/level2/level3" )
+		makeDirectories( deepest, 493 )
+		assertTrue( isDir( root ), "makeDirectories creates root component" )
+		assertTrue( isDir( join( root, "level1/level2" ) ), "makeDirectories creates intermediate component" )
+		assertTrue( isDir( deepest ), "makeDirectories creates deepest component" )
+		makeDirectories( deepest, 493 )
+		assertTrue( isDir( deepest ), "makeDirectories on existing tree is a no-op" )
+		removetree( root )
+
+	public function testTerminalHelpersOnNonTtyRaiseIOError( self ) -> Void:
+
+		"""
+		Verify getTerminalSize, getTerminalRows, getTerminalCols, and
+		setRawMode raise IOError (ENOTTY) when stdout is a non-terminal
+		file descriptor.
+
+		Raises:
+			AssertionError: When non-terminal ioctl failures are not reported.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String sizeError = ""
+		String rowsError = ""
+		String colsError = ""
+		String rawError = ""
+		I64 sizeCode = 0
+		try:
+			I64 packed = getTerminalSize()
+		except IOError as error:
+			sizeError = error.getMessage()
+			sizeCode = error.getCode()
+		try:
+			I64 rows = getTerminalRows()
+		except IOError as error:
+			rowsError = error.getMessage()
+		try:
+			I64 cols = getTerminalCols()
+		except IOError as error:
+			colsError = error.getMessage()
+		try:
+			Memory<I64> saved = setRawMode( 1 )
+			restoreMode( 1, saved )
+		except IOError as error:
+			rawError = error.getMessage()
+		assertEqStr( "ioctl failed", sizeError, "getTerminalSize raises IOError on non-tty" )
+		assertEqI64( 25, sizeCode, "getTerminalSize fails with ENOTTY" )
+		assertEqStr( "ioctl failed", rowsError, "getTerminalRows raises IOError on non-tty" )
+		assertEqStr( "ioctl failed", colsError, "getTerminalCols raises IOError on non-tty" )
+		assertEqStr( "ioctl failed", rawError, "setRawMode raises IOError on non-tty" )
+
+	public function testMissingPathErrors( self ) -> Void:
+
+		"""
+		Verify copy, chmod, rename, and statfs report IOError on missing paths.
+
+		Raises:
+			AssertionError: When an expected IOError is missing.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String missing = join( root, "absent" )
+		String copyError = ""
+		String chmodError = ""
+		String renameError = ""
+		String statfsError = ""
+		try:
+			copy( missing, join( root, "dest" ) )
+		except IOError as error:
+			copyError = error.getMessage()
+		try:
+			chmod( missing, 420 )
+		except IOError as error:
+			chmodError = error.getMessage()
+		try:
+			rename( missing, join( root, "new" ) )
+		except IOError as error:
+			renameError = error.getMessage()
+		try:
+			FilesystemInfo info = statfs( missing )
+		except IOError as error:
+			statfsError = error.getMessage()
+		assertEqStr( "open failed", copyError, "copy missing source raises IOError" )
+		assertEqStr( "chmod failed", chmodError, "chmod missing path raises IOError" )
+		assertEqStr( "rename failed", renameError, "rename missing path raises IOError" )
+		assertEqStr( "statfs failed", statfsError, "statfs missing path raises IOError" )
+		removetree( root )
 
 public function main() -> I32:
-    putsln( "IO Filesystem Tests" )
-    writeFileString( "/tmp/uranite-test-fs-src.txt", "filesystem test" )
-    copy( "/tmp/uranite-test-fs-src.txt", "/tmp/uranite-test-fs-dst.txt" )
-    String copied = readFileString( "/tmp/uranite-test-fs-dst.txt" )
-    assertEqualStr( "filesystem test", copied, "copy content" )
-    putsln( "copy OK" )
-    rename( "/tmp/uranite-test-fs-dst.txt", "/tmp/uranite-test-fs-ren.txt" )
-    assertTrue( exists( "/tmp/uranite-test-fs-ren.txt" ), "renamed exists" )
-    assertFalse( exists( "/tmp/uranite-test-fs-dst.txt" ), "old name gone" )
-    putsln( "rename OK" )
-    remove( "/tmp/uranite-test-fs-ren.txt" )
-    remove( "/tmp/uranite-test-fs-src.txt" )
-    assertFalse( exists( "/tmp/uranite-test-fs-ren.txt" ), "removed" )
-    putsln( "remove OK" )
-    String cwd = getcwd()
-    assertGreaterThan( cwd.length(), 0, "cwd not empty" )
-    putsln( "getcwd OK" )
-    FilesystemInfo info = statfs( "/" )
-    assertGreaterThan( info.getBlockSize(), 0, "block size > 0" )
-    assertGreaterThan( info.getTotalBlocks(), 0, "total blocks > 0" )
-    putsln( "statfs OK" )
-    putsln( "All IO filesystem tests passed" )
-    return 0
+
+	"""
+	Run every filesystem test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	FilesystemTest test = new FilesystemTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "copy small chunked and overwrite", test, test.testCopySmallChunkedAndOverwrite )
+	suite.runCase( "move rename remove and errors", test, test.testMoveRenameRemoveAndErrors )
+	suite.runCase( "symlink and hardlink", test, test.testSymlinkAndHardlink )
+	suite.runCase( "pipe round trip and lifecycle", test, test.testPipeRoundTripAndLifecycle )
+	suite.runCase( "permissions and ownership", test, test.testPermissionsAndOwnership )
+	suite.runCase( "advisory locks on descriptor", test, test.testAdvisoryLocksOnDescriptor )
+	suite.runCase( "FilesystemInfo and statfs", test, test.testFilesystemInfoAndStatfs )
+	suite.runCase( "getcwd and chdir", test, test.testGetcwdAndChdir )
+	suite.runCase( "tempFile tempDir and listDirectory", test, test.testTempFileTempDirAndListDirectory )
+	suite.runCase( "makeDirectories recursive", test, test.testMakeDirectoriesRecursive )
+	suite.runCase( "terminal helpers on non-tty raise IOError", test, test.testTerminalHelpersOnNonTtyRaiseIOError )
+	suite.runCase( "missing path errors", test, test.testMissingPathErrors )
+	assertEqI64( 12, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 12, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-filesystem.FilesystemTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
