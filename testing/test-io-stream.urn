@@ -1,0 +1,193 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-stream.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/stream.urn (stream interfaces, Stream class, and in-memory implementations).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-stream
+
+from uranite.io.stream import InputStream, OutputStream
+from uranite.io.string-reader import StringReader
+from uranite.io.string-writer import StringWriter
+from uranite.memory.memory import Memory
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
+
+public class StreamTest extends TestCase:
+
+	"""
+	Fixture tests for the stream interfaces and Stream class.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function StreamTest( self ) -> Void:
+
+		"""
+		Create the stream test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each stream test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Restore fixture state after each stream test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testStreamConstructor( self ) -> Void:
+
+		"""
+		Verify the Stream class stores the given file descriptor.
+
+		Raises:
+			AssertionError: When the stored descriptor differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Stream stream = new Stream( 1 )
+		assertEqI64( 1, stream.fileDescriptor, "Stream stores the given file descriptor" )
+
+	public function testInputStreamImplementation( self ) -> Void:
+
+		"""
+		Verify StringReader satisfies the InputStream interface and
+		provides sequential byte reads until the string is exhausted.
+
+		Raises:
+			AssertionError: When interface dispatch or byte values are wrong.
+
+		Complexity:
+			Time: O(n) where n is the bytes read.
+			Space: O(n) where n is the read buffer size.
+		"""
+
+		InputStream reader = new StringReader( "Hi" )
+		Memory<I64> buffer = new Memory<I64>( 4 )
+		I64 count = reader.read( buffer, 0, 2 )
+		assertEqI64( 2, count, "interface read returns the available byte count" )
+		assertEqI64( 72, buffer.get( 0 ), "first byte read is H" )
+		assertEqI64( 105, buffer.get( 1 ), "second byte read is i" )
+		I64 exhausted = reader.read( buffer, 0, 4 )
+		assertEqI64( 0, exhausted, "read past end of stream returns 0" )
+		reader.close()
+		buffer.free()
+
+	public function testOutputStreamImplementation( self ) -> Void:
+
+		"""
+		Verify StringWriter satisfies the OutputStream interface and
+		writes requested byte count from a source buffer.
+
+		Raises:
+			AssertionError: When the write count or flush/close is wrong.
+
+		Complexity:
+			Time: O(n) where n is the bytes written.
+			Space: O(n) where n is the source buffer size.
+		"""
+
+		OutputStream writer = new StringWriter()
+		Memory<I64> data = new Memory<I64>( 3 )
+		data.set( 0, 65 )
+		data.set( 1, 66 )
+		data.set( 2, 67 )
+		I64 written = writer.write( data, 0, 3 )
+		assertEqI64( 3, written, "write returns the requested length" )
+		writer.flush()
+		writer.close()
+		data.free()
+
+	public function testStreamCloseOnStringReader( self ) -> Void:
+
+		"""
+		Verify closing a StringReader through the interface is a no-op
+		but leaves the reader usable for position queries.
+
+		Raises:
+			AssertionError: When close or position queries misbehave.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringReader reader = new StringReader( "Hi" )
+		reader.close()
+		assertEqI64( 0, reader.getPosition(), "close does not advance the read position" )
+
+public function main() -> I32:
+
+	"""
+	Execute the io/stream test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	StreamTest test = new StreamTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "stream constructor", test, test.testStreamConstructor )
+	suite.runCase( "input stream implementation", test, test.testInputStreamImplementation )
+	suite.runCase( "output stream implementation", test, test.testOutputStreamImplementation )
+	suite.runCase( "close on string reader", test, test.testStreamCloseOnStringReader )
+
+	assertEqI64( 4, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-io-stream.StreamTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
