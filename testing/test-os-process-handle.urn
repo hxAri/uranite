@@ -1,0 +1,287 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-handle.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/handle.urn: ProcessHandle construction,
+# process id passthrough, finished-state delegation, successful join after
+# process completion, join-after-join and join-after-crash error paths, and
+# detach/double-detach behavior.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-handle
+
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.process.errors import ProcessCrashedError, ProcessError
+from uranite.os.process.handle import ProcessHandle
+from uranite.os.process.process import {
+	DEFAULT_PROCESS_PRIORITY,
+	Process,
+	ProcessRuntime
+}
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsProcessHandleTest extends TestCase:
+
+	"""
+	Fixture tests for ProcessHandle join and detach semantics.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessHandleTest( self ) -> Void:
+
+		"""
+		Create the handle fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function makeRuntime( self ) -> ProcessRuntime:
+
+		"""
+		Create an isolated runtime for handle tests.
+
+		Returns:
+			ProcessRuntime: Fresh runtime with scheduler, pmm, and clock.
+
+		Complexity:
+			Time: O(n) where n is the runtime process capacity.
+			Space: O(n)
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		PhysicalMemoryManager memoryManager = new PhysicalMemoryManager( 1048576 )
+		SystemClock clock = new SystemClock( 1000 )
+		return new ProcessRuntime( scheduler, memoryManager, clock, 32 )
+
+	public function testHandleDelegatesIdentityAndState( self ) -> Void:
+
+		"""
+		Verify a handle exposes the wrapped process id and finished state.
+
+		Raises:
+			AssertionError: When delegation differs from the process state.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 501, 2, DEFAULT_PROCESS_PRIORITY )
+		ProcessHandle handle = new ProcessHandle( process, runtime )
+		assertEqI64( 501, handle.getProcessId(), "handle returns process id" )
+		assertFalse( handle.isFinished(), "unfinished process is reported unfinished" )
+		process.markFinished()
+		assertTrue( handle.isFinished(), "finished process is reported finished" )
+		process.cleanup()
+		runtime.destroy()
+
+	public function testJoinReturnsResultAndCleansUp( self ) -> Void:
+
+		"""
+		Verify joining a finished process returns its result and leaves the
+		process in a terminal state.
+
+		Raises:
+			AssertionError: When join result or terminal state is wrong.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 502, 2, DEFAULT_PROCESS_PRIORITY )
+		ProcessHandle handle = new ProcessHandle( process, runtime )
+		process.setResult( 31415 )
+		process.markFinished()
+		I64 result = handle.join()
+		assertEqI64( 31415, result, "join returns stored process result" )
+		assertTrue( handle.isFinished(), "handle reports finished after join" )
+		assertTrue( process.isFinished(), "process remains terminal after join" )
+		runtime.destroy()
+
+	public function testJoinAfterJoinRaisesProcessError( self ) -> Void:
+
+		"""
+		Verify a second join on an already-joined handle raises ProcessError
+		with the expected code.
+
+		Raises:
+			AssertionError: When the second join does not raise as expected.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 503, 2, DEFAULT_PROCESS_PRIORITY )
+		ProcessHandle handle = new ProcessHandle( process, runtime )
+		process.setResult( 7 )
+		process.markFinished()
+		I64 firstJoin = handle.join()
+		assertEqI64( 7, firstJoin, "first join returns result" )
+		I64 secondJoinCode = 0
+		String secondJoinMessage = ""
+		try:
+			handle.join()
+		except ProcessError as processError:
+			secondJoinCode = processError.getCode()
+			secondJoinMessage = processError.getMessage()
+		assertEqI64( 1, secondJoinCode, "second join raises ProcessError code 1" )
+		assertEqStr( "Process already joined", secondJoinMessage, "second join message" )
+		runtime.destroy()
+
+	public function testJoinCrashedProcessRaisesProcessCrashedError( self ) -> Void:
+
+		"""
+		Verify joining a crashed process raises ProcessCrashedError and still
+		cleans up the process.
+
+		Raises:
+			AssertionError: When crash propagation or cleanup differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 504, 2, DEFAULT_PROCESS_PRIORITY )
+		ProcessHandle handle = new ProcessHandle( process, runtime )
+		process.markCrashed()
+		I64 crashedCode = 0
+		String crashedMessage = ""
+		try:
+			handle.join()
+		except ProcessCrashedError as crashedError:
+			crashedCode = crashedError.getCode()
+			crashedMessage = crashedError.getMessage()
+		assertEqI64( 2, crashedCode, "crashed process join raises code 2" )
+		assertEqStr( "Process crashed", crashedMessage, "crashed process join message" )
+		assertTrue( process.hasCrashed(), "process crash flag preserved" )
+		assertTrue( handle.isFinished(), "crashed process is terminal after join" )
+		runtime.destroy()
+
+	public function testDetachMarksProcessAndPreventsSecondDetach( self ) -> Void:
+
+		"""
+		Verify detach marks the process detached and a repeated detach raises
+		ProcessError.
+
+		Raises:
+			AssertionError: When detach state or repeated detach differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 505, 2, DEFAULT_PROCESS_PRIORITY )
+		ProcessHandle handle = new ProcessHandle( process, runtime )
+		handle.detach()
+		assertTrue( process.isDetached(), "detach marks process detached" )
+		assertTrue( handle.isFinished(), "detached process is terminal" )
+		I64 detachCode = 0
+		String detachMessage = ""
+		try:
+			handle.detach()
+		except ProcessError as processError:
+			detachCode = processError.getCode()
+			detachMessage = processError.getMessage()
+		assertEqI64( 3, detachCode, "second detach raises ProcessError code 3" )
+		assertEqStr( "Process already joined, cannot detach", detachMessage, "second detach message" )
+		process.cleanup()
+		runtime.destroy()
+
+	public function testJoinAfterDetachRaisesProcessError( self ) -> Void:
+
+		"""
+		Verify joining a detached handle is rejected with the already-detached
+		ProcessError path.
+
+		Raises:
+			AssertionError: When detached-handle join does not raise.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 506, 2, DEFAULT_PROCESS_PRIORITY )
+		ProcessHandle handle = new ProcessHandle( process, runtime )
+		handle.detach()
+		I64 joinCode = 0
+		String joinMessage = ""
+		try:
+			handle.join()
+		except ProcessError as processError:
+			joinCode = processError.getCode()
+			joinMessage = processError.getMessage()
+		assertEqI64( 1, joinCode, "join after detach raises code 1 because detach marks handle joined" )
+		assertEqStr( "Process already joined", joinMessage, "join after detach message" )
+		process.cleanup()
+		runtime.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/handle test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessHandleTest test = new OsProcessHandleTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "handle delegates identity and state", test, test.testHandleDelegatesIdentityAndState )
+	suite.runCase( "join returns result and cleans up", test, test.testJoinReturnsResultAndCleansUp )
+	suite.runCase( "join after join raises process error", test, test.testJoinAfterJoinRaisesProcessError )
+	suite.runCase( "join crashed process raises process crashed error", test, test.testJoinCrashedProcessRaisesProcessCrashedError )
+	suite.runCase( "detach marks process and prevents second detach", test, test.testDetachMarksProcessAndPreventsSecondDetach )
+	suite.runCase( "join after detach raises process error", test, test.testJoinAfterDetachRaisesProcessError )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-handle.OsProcessHandleTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
