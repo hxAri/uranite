@@ -1,74 +1,501 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.regexp.match import Match
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-regexp.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/regexp (RegExp, Match, noMatch, errors): construction and
+# anchored detection, test/find/matches/findFrom, match positions and group
+# extraction, literal and dot matching, quantifiers on literals/dot/escapes,
+# anchors, escape classes (\d \w \s and negations), character classes and
+# ranges, top-level alternation, replaceFirst/replaceAll, findAll, split, and
+# regexp literal syntax (/pattern/).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-regexp
+
+from uranite.collection.array-list import ArrayList
+from uranite.regexp.errors import RegexSyntaxError
+from uranite.regexp.match import Match, noMatch
 from uranite.regexp.regexp import RegExp
-from uranite.testing.assertions import assertEqualI64, assertEqualStr, assertFalse, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class RegExpTest extends TestCase:
+
+	"""
+	Fixture tests for the RegExp engine, Match values, and regexp errors.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function RegExpTest( self ) -> Void:
+
+		"""
+		Create the regexp fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testMatchAndNoMatchBasics( self ) -> Void:
+
+		"""
+		Verify Match stores text/positions/matched and exposes group/length,
+		and noMatch returns an empty unmatched result.
+
+		Raises:
+			AssertionError: When Match/noMatch behavior differs.
+		"""
+
+		Match manual = new Match( "hello world", 6, 11, True )
+		assertTrue( manual.matched, "manual match is matched" )
+		assertEqI64( 6, manual.start, "manual start" )
+		assertEqI64( 11, manual.end, "manual end" )
+		assertEqI64( 5, manual.length(), "manual length is end-start" )
+		assertEqStr( "world", manual.group(), "manual group extracts substring" )
+		Match empty = noMatch()
+		assertFalse( empty.matched, "noMatch is not matched" )
+		assertEqI64( 0, empty.start, "noMatch start is zero" )
+		assertEqI64( 0, empty.end, "noMatch end is zero" )
+		assertEqI64( 0, empty.length(), "noMatch length is zero" )
+		assertEqStr( "", empty.group(), "noMatch group is empty" )
+
+	public function testConstructionAndAnchoredFlag( self ) -> Void:
+
+		"""
+		Verify RegExp stores pattern metadata and detects start-anchor.
+
+		Raises:
+			AssertionError: When constructor state differs.
+		"""
+
+		RegExp plain = new RegExp( "hello" )
+		assertEqStr( "hello", plain.pattern, "pattern stored" )
+		assertEqI64( 5, plain.patternLen, "pattern length stored" )
+		assertFalse( plain.anchored, "plain pattern is not anchored" )
+		RegExp anchored = new RegExp( "^hello" )
+		assertTrue( anchored.anchored, "caret prefix marks anchored" )
+		assertEqI64( 6, anchored.patternLen, "anchored pattern length includes caret" )
+		RegExp empty = new RegExp( "" )
+		assertEqI64( 0, empty.patternLen, "empty pattern length is zero" )
+		assertFalse( empty.anchored, "empty pattern is not anchored" )
+
+	public function testLiteralFindTestAndMatches( self ) -> Void:
+
+		"""
+		Verify literal patterns support find/test/matches with correct
+		positions and whole-string semantics.
+
+		Raises:
+			AssertionError: When literal matching differs.
+		"""
+
+		RegExp hello = new RegExp( "hello" )
+		Match found = hello.find( "say hello world" )
+		assertTrue( found.matched, "literal find matched" )
+		assertEqI64( 4, found.start, "literal match start" )
+		assertEqI64( 9, found.end, "literal match end" )
+		assertEqStr( "hello", found.group(), "literal group" )
+		assertTrue( hello.test( "say hello world" ), "test true for present literal" )
+		assertFalse( hello.test( "say goodbye" ), "test false for absent literal" )
+		assertFalse( hello.matches( "say hello world" ), "matches requires whole input" )
+		assertTrue( hello.matches( "hello" ), "matches whole input" )
+		Match missing = hello.find( "goodbye" )
+		assertFalse( missing.matched, "missing literal not matched" )
+		assertEqStr( "", missing.group(), "missing literal group empty" )
+
+	public function testDotAndQuantifiers( self ) -> Void:
+
+		"""
+		Verify dot wildcard and *, +, ? quantifiers on literals and dot.
+
+		Raises:
+			AssertionError: When wildcard/quantifier matching differs.
+		"""
+
+		RegExp dot = new RegExp( "a.c" )
+		Match dotMatch = dot.find( "xxabcxx" )
+		assertTrue( dotMatch.matched, "dot matches any char" )
+		assertEqStr( "abc", dotMatch.group(), "dot group" )
+		assertFalse( dot.test( "ac" ), "dot requires one char" )
+
+		RegExp star = new RegExp( "ab*c" )
+		assertTrue( star.test( "ac" ), "star allows zero" )
+		assertEqStr( "abc", star.find( "zabc").group(), "star matches one" )
+		assertEqStr( "abbbc", star.find( "abbbc" ).group(), "star matches many" )
+
+		RegExp plus = new RegExp( "ab+c" )
+		assertFalse( plus.test( "ac" ), "plus requires one" )
+		assertEqStr( "abc", plus.find( "abc" ).group(), "plus matches one" )
+		assertEqStr( "abbbbc", plus.find( "abbbbc" ).group(), "plus matches many" )
+
+		RegExp question = new RegExp( "ab?c" )
+		assertEqStr( "ac", question.find( "ac" ).group(), "question allows zero" )
+		assertEqStr( "abc", question.find( "abc" ).group(), "question matches one" )
+		assertFalse( question.matches( "abbc" ), "question does not match two" )
+
+		RegExp dotStar = new RegExp( "a.*d" )
+		assertEqStr( "abcd", dotStar.find( "abcd" ).group(), "dot star greedy simple" )
+		assertEqStr( "abxxd", dotStar.find( "abxxdzz" ).group(), "dot star consumes middle" )
+
+	public function testAnchors( self ) -> Void:
+
+		"""
+		Verify ^ start anchor and $ end anchor behavior.
+
+		Raises:
+			AssertionError: When anchor semantics differ.
+		"""
+
+		RegExp start = new RegExp( "^hello" )
+		assertTrue( start.test( "hello world" ), "start anchor matches prefix" )
+		assertFalse( start.test( "say hello" ), "start anchor rejects non-prefix" )
+		Match startMatch = start.find( "hello world" )
+		assertEqI64( 0, startMatch.start, "anchored match starts at zero" )
+		assertEqI64( 5, startMatch.end, "anchored match end" )
+
+		RegExp end = new RegExp( "world$" )
+		assertTrue( end.test( "hello world" ), "end anchor matches suffix" )
+		assertFalse( end.test( "world hello" ), "end anchor rejects non-suffix" )
+		Match endMatch = end.find( "hello world" )
+		assertEqStr( "world", endMatch.group(), "end anchor group" )
+		assertEqI64( 11, endMatch.end, "end anchor ends at subject length" )
+
+		RegExp both = new RegExp( "^abc$" )
+		assertTrue( both.matches( "abc" ), "anchored exact pattern matches whole" )
+		assertFalse( both.test( "zabc" ), "start anchor blocks leading text" )
+		assertFalse( both.test( "abcd" ), "end anchor blocks trailing text" )
+
+	public function testEscapeClasses( self ) -> Void:
+
+		"""
+		Verify digit, word, whitespace escape classes and their negations.
+
+		Raises:
+			AssertionError: When escape class matching differs.
+		"""
+
+		RegExp digits = new RegExp( "\\d+" )
+		Match digitMatch = digits.find( "abc123def456" )
+		assertTrue( digitMatch.matched, "digit sequence found" )
+		assertEqI64( 3, digitMatch.start, "digit start" )
+		assertEqI64( 6, digitMatch.end, "digit end" )
+		assertEqStr( "123", digitMatch.group(), "digit group" )
+		assertFalse( digits.test( "no digits" ), "digits absent" )
+
+		RegExp nonDigits = new RegExp( "\\D+" )
+		assertEqStr( "abc", nonDigits.find( "abc123" ).group(), "non-digit group" )
+
+		RegExp word = new RegExp( "\\w+" )
+		assertEqStr( "hello_123", word.find( " hello_123!" ).group(), "word chars include underscore and digits" )
+
+		RegExp nonWord = new RegExp( "\\W+" )
+		assertEqStr( " !-", nonWord.find( "ab !-cd" ).group(), "non-word group" )
+
+		RegExp space = new RegExp( "\\s+" )
+		Match spaceMatch = space.find( "ab \t\ncd" )
+		assertEqStr( " \t\n", spaceMatch.group(), "whitespace group" )
+
+		RegExp nonSpace = new RegExp( "\\S+" )
+		assertEqStr( "ab", nonSpace.find( " \t ab cd" ).group(), "non-whitespace group" )
+
+	public function testCharacterClasses( self ) -> Void:
+
+		"""
+		Verify character classes, ranges, and negated classes for single-char
+		matches.
+
+		Raises:
+			AssertionError: When character class matching differs.
+		"""
+
+		RegExp vowel = new RegExp( "[aeiou]" )
+		Match vowelMatch = vowel.find( "rhythm and blues" )
+		assertTrue( vowelMatch.matched, "vowel found" )
+		assertEqStr( "a", vowelMatch.group(), "first vowel match" )
+		assertEqI64( 7, vowelMatch.start, "vowel position" )
+
+		RegExp lower = new RegExp( "[a-z]" )
+		assertEqStr( "a", lower.find( "123abc456" ).group(), "range matches lowercase" )
+
+		RegExp upper = new RegExp( "[A-Z]" )
+		assertEqStr( "H", upper.find( "hello Hello" ).group(), "range matches uppercase" )
+
+		RegExp negated = new RegExp( "[^0-9]" )
+		assertEqStr( "a", negated.find( "123abc" ).group(), "negated class matches non-digit" )
+
+		RegExp literalClass = new RegExp( "[xyz]" )
+		assertFalse( literalClass.test( "abc" ), "literal class rejects non-members" )
+		assertTrue( literalClass.test( "axy" ), "literal class accepts member" )
+
+	public function testAlternation( self ) -> Void:
+
+		"""
+		Verify top-level alternation selects the first matching branch.
+
+		Raises:
+			AssertionError: When alternation matching differs.
+		"""
+
+		RegExp pet = new RegExp( "cat|dog|bird" )
+		assertEqStr( "dog", pet.find( "I have a dog" ).group(), "alternation finds dog" )
+		assertEqStr( "cat", pet.find( "cat and dog" ).group(), "alternation picks leftmost matching branch by scan order" )
+		assertFalse( pet.test( "no pets here" ), "alternation misses" )
+
+		RegExp anchoredAlt = new RegExp( "^foo|bar" )
+		assertTrue( anchoredAlt.test( "foobar" ), "anchored alternation first branch at start" )
+		Match barAtStart = anchoredAlt.find( "barista" )
+		assertTrue( barAtStart.matched, "anchored alternation second branch matches at start" )
+		assertEqStr( "bar", barAtStart.group(), "anchored alternation second branch group" )
+		Match barLater = anchoredAlt.find( "xxbar" )
+		assertFalse( barLater.matched, "anchored alternation does not scan past start" )
+
+	public function testFindFrom( self ) -> Void:
+
+		"""
+		Verify findFrom starts searching at or after a given offset.
+
+		Raises:
+			AssertionError: When offset-based search differs.
+		"""
+
+		RegExp digits = new RegExp( "\\d+" )
+		String subject = "a12b34c56"
+		Match first = digits.findFrom( subject, 0 )
+		assertEqStr( "12", first.group(), "first from zero" )
+		assertEqI64( 1, first.start, "first start" )
+		Match second = digits.findFrom( subject, first.end )
+		assertEqStr( "34", second.group(), "second from first end" )
+		assertEqI64( 4, second.start, "second start" )
+		Match third = digits.findFrom( subject, second.end )
+		assertEqStr( "56", third.group(), "third from second end" )
+		Match none = digits.findFrom( subject, third.end )
+		assertFalse( none.matched, "no match after last" )
+
+	public function testFindAll( self ) -> Void:
+
+		"""
+		Verify findAll returns all non-overlapping matches in order.
+
+		Raises:
+			AssertionError: When findAll results differ.
+		"""
+
+		RegExp digits = new RegExp( "\\d+" )
+		ArrayList<Match> matches = digits.findAll( "a12b345c6dd78" )
+		assertEqI64( 4, matches.length, "findAll count" )
+		assertEqStr( "12", matches[0].group(), "first findAll group" )
+		assertEqStr( "345", matches[1].group(), "second findAll group" )
+		assertEqStr( "6", matches[2].group(), "third findAll group" )
+		assertEqStr( "78", matches[3].group(), "fourth findAll group" )
+		assertEqI64( 1, matches[0].start, "first findAll start" )
+		assertEqI64( 4, matches[1].start, "second findAll start" )
+
+		RegExp none = new RegExp( "xyz" )
+		ArrayList<Match> empty = none.findAll( "abc" )
+		assertEqI64( 0, empty.length, "findAll empty when no match" )
+
+	public function testReplaceFirstAndAll( self ) -> Void:
+
+		"""
+		Verify replaceFirst replaces only the first match and replaceAll
+		replaces all non-overlapping matches.
+
+		Raises:
+			AssertionError: When replacement behavior differs.
+		"""
+
+		RegExp digits = new RegExp( "\\d+" )
+		assertEqStr( "a#b34c56", digits.replaceFirst( "a12b34c56", "#" ), "replaceFirst replaces one" )
+		assertEqStr( "a#b#c#", digits.replaceAll( "a12b34c56", "#" ), "replaceAll replaces all" )
+		assertEqStr( "nope", digits.replaceFirst( "nope", "#" ), "replaceFirst no match returns original" )
+		assertEqStr( "nope", digits.replaceAll( "nope", "#" ), "replaceAll no match returns original" )
+
+		RegExp word = new RegExp( "\\w+" )
+		assertEqStr( "[hello] world", word.replaceFirst( "hello world", "[hello]" ), "replaceFirst word" )
+
+	public function testSplit( self ) -> Void:
+
+		"""
+		Verify split returns segments around matches and handles no-match and
+		edge-adjacent matches.
+
+		Raises:
+			AssertionError: When split results differ.
+		"""
+
+		RegExp comma = new RegExp( "," )
+		ArrayList<String> parts = comma.split( "a,b,c" )
+		assertEqI64( 3, parts.length, "split count" )
+		assertEqStr( "a", parts[0], "split part 0" )
+		assertEqStr( "b", parts[1], "split part 1" )
+		assertEqStr( "c", parts[2], "split part 2" )
+
+		RegExp digits = new RegExp( "\\d+" )
+		ArrayList<String> mixed = digits.split( "a12b34c" )
+		assertEqI64( 3, mixed.length, "split by digits count" )
+		assertEqStr( "a", mixed[0], "mixed part 0" )
+		assertEqStr( "b", mixed[1], "mixed part 1" )
+		assertEqStr( "c", mixed[2], "mixed part 2" )
+
+		RegExp none = new RegExp( "xyz" )
+		ArrayList<String> whole = none.split( "hello" )
+		assertEqI64( 1, whole.length, "no-match split returns one segment" )
+		assertEqStr( "hello", whole[0], "no-match split keeps whole input" )
+
+	public function testEscapedLiteralAndEmptyPattern( self ) -> Void:
+
+		"""
+		Verify escaped literal metacharacters match literally and empty pattern
+		behavior is stable.
+
+		Raises:
+			AssertionError: When escaped literal or empty pattern behavior differs.
+		"""
+
+		RegExp dot = new RegExp( "\\." )
+		Match dotMatch = dot.find( "a.b" )
+		assertTrue( dotMatch.matched, "escaped dot matches literal dot" )
+		assertEqStr( ".", dotMatch.group(), "escaped dot group" )
+		assertEqI64( 1, dotMatch.start, "escaped dot position" )
+
+		RegExp plus = new RegExp( "\\+" )
+		assertEqStr( "+", plus.find( "a+b" ).group(), "escaped plus matches literal plus" )
+
+		RegExp empty = new RegExp( "" )
+		Match emptyMatch = empty.find( "abc" )
+		assertTrue( emptyMatch.matched, "empty pattern matches" )
+		assertEqI64( 0, emptyMatch.start, "empty pattern matches at start" )
+		assertEqI64( 0, emptyMatch.end, "empty pattern is zero-length" )
+
+	public function testRegexpLiteralCreatesRegExpForTest( self ) -> Void:
+
+		"""
+		Verify a regexp literal can be assigned to RegExp and used with test().
+
+		Raises:
+			AssertionError: When literal RegExp behavior differs.
+		"""
+
+		RegExp hello = /hello/
+		assertTrue( hello.test( "say hello world" ), "literal regexp matches contained text" )
+		assertFalse( hello.test( "goodbye" ), "literal regexp rejects missing text" )
+
+	public function testRegexpLiteralFindAndGroup( self ) -> Void:
+
+		"""
+		Verify a regexp literal supports find() and Match group extraction.
+
+		Raises:
+			AssertionError: When literal find/group behavior differs.
+		"""
+
+		RegExp digits = /\d+/
+		Match found = digits.find( "abc123def" )
+		assertTrue( found.matched, "literal digit pattern matches" )
+		assertEqStr( "123", found.group(), "literal digit group" )
+		assertEqI64( 3, found.start, "literal digit start" )
+		assertEqI64( 6, found.end, "literal digit end" )
+
+	public function testRegexpLiteralMatchesAndReplace( self ) -> Void:
+
+		"""
+		Verify regexp literals support matches() and replacement operations.
+
+		Raises:
+			AssertionError: When literal replacement behavior differs.
+		"""
+
+		RegExp whole = /^abc$/
+		assertTrue( whole.matches( "abc" ), "anchored literal matches whole string" )
+		assertFalse( whole.matches( "abcd" ), "anchored literal rejects extra text" )
+		RegExp word = /world/
+		assertEqStr( "hello uranite", word.replaceFirst( "hello world", "uranite" ), "literal replaceFirst" )
 
 public function main() -> I32:
-    putsln( "RegExp Tests" )
-    RegExp r1 = new RegExp( "hello" )
-    assertTrue( r1.test( "hello world" ), "literal match" )
-    assertFalse( r1.test( "goodbye" ), "literal no match" )
-    putsln( "literal match OK" )
-    RegExp r2 = new RegExp( "h.llo" )
-    assertTrue( r2.test( "hello" ), "dot hello" )
-    assertTrue( r2.test( "hallo" ), "dot hallo" )
-    assertFalse( r2.test( "hllo" ), "dot no match" )
-    putsln( "dot wildcard OK" )
-    RegExp r3 = new RegExp( "ab*c" )
-    assertTrue( r3.test( "ac" ), "star zero" )
-    assertTrue( r3.test( "abc" ), "star one" )
-    assertTrue( r3.test( "abbbbc" ), "star many" )
-    putsln( "star quantifier OK" )
-    RegExp r4 = new RegExp( "ab+c" )
-    assertTrue( r4.test( "abc" ), "plus one" )
-    assertTrue( r4.test( "abbc" ), "plus two" )
-    assertFalse( r4.test( "ac" ), "plus zero" )
-    putsln( "plus quantifier OK" )
-    RegExp r5 = new RegExp( "ab?c" )
-    assertTrue( r5.test( "ac" ), "question zero" )
-    assertTrue( r5.test( "abc" ), "question one" )
-    assertFalse( r5.test( "abbc" ), "question two" )
-    putsln( "question mark OK" )
-    RegExp r6 = new RegExp( "[abc]" )
-    assertTrue( r6.test( "a" ), "charclass a" )
-    assertFalse( r6.test( "d" ), "charclass d" )
-    putsln( "character class OK" )
-    RegExp r7 = new RegExp( "[^abc]" )
-    assertTrue( r7.test( "d" ), "negated d" )
-    assertFalse( r7.test( "a" ), "negated a" )
-    putsln( "negated class OK" )
-    RegExp r8 = new RegExp( "\\d+" )
-    assertTrue( r8.test( "123" ), "digit match" )
-    assertFalse( r8.test( "abc" ), "digit no match" )
-    putsln( "digit shorthand OK" )
-    RegExp r9 = new RegExp( "\\w+" )
-    assertTrue( r9.test( "hello_123" ), "word match" )
-    putsln( "word shorthand OK" )
-    RegExp r10 = new RegExp( "^hello$" )
-    assertTrue( r10.test( "hello" ), "anchor exact" )
-    assertFalse( r10.test( "hello world" ), "anchor no match" )
-    putsln( "anchors OK" )
-    RegExp r11 = new RegExp( "cat|dog" )
-    assertTrue( r11.test( "cat" ), "alt cat" )
-    assertTrue( r11.test( "dog" ), "alt dog" )
-    assertFalse( r11.test( "bird" ), "alt bird" )
-    putsln( "alternation OK" )
-    RegExp r12 = new RegExp( "\\d+" )
-    Match m = r12.find( "abc 123 def" )
-    assertTrue( m.matched, "find matched" )
-    putsln( "find OK" )
-    RegExp r13 = new RegExp( "\\d+" )
-    String rep = r13.replaceFirst( "abc 123 def 456", "NUM" )
-    assertEqualStr( "abc NUM def 456", rep, "replaceFirst" )
-    putsln( "replaceFirst OK" )
-    String repAll = r13.replaceAll( "abc 123 def 456", "NUM" )
-    assertEqualStr( "abc NUM def NUM", repAll, "replaceAll" )
-    putsln( "replaceAll OK" )
-    RegExp r14 = new RegExp( "^\\d+$" )
-    assertTrue( r14.matches( "12345" ), "matches digits" )
-    assertFalse( r14.matches( "123abc" ), "matches mixed" )
-    putsln( "matches OK" )
-    putsln( "All RegExp tests passed" )
-    return 0
+
+	"""
+	Run every regexp test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	RegExpTest test = new RegExpTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "match and noMatch basics", test, test.testMatchAndNoMatchBasics )
+	suite.runCase( "construction and anchored flag", test, test.testConstructionAndAnchoredFlag )
+	suite.runCase( "literal find test and matches", test, test.testLiteralFindTestAndMatches )
+	suite.runCase( "dot and quantifiers", test, test.testDotAndQuantifiers )
+	suite.runCase( "anchors", test, test.testAnchors )
+	suite.runCase( "escape classes", test, test.testEscapeClasses )
+	suite.runCase( "character classes", test, test.testCharacterClasses )
+	suite.runCase( "alternation", test, test.testAlternation )
+	suite.runCase( "find from", test, test.testFindFrom )
+	suite.runCase( "find all", test, test.testFindAll )
+	suite.runCase( "replace first and all", test, test.testReplaceFirstAndAll )
+	suite.runCase( "split", test, test.testSplit )
+	suite.runCase( "escaped literal and empty pattern", test, test.testEscapedLiteralAndEmptyPattern )
+	suite.runCase( "regexp literal creates RegExp for test", test, test.testRegexpLiteralCreatesRegExpForTest )
+	suite.runCase( "regexp literal find and group", test, test.testRegexpLiteralFindAndGroup )
+	suite.runCase( "regexp literal matches and replace", test, test.testRegexpLiteralMatchesAndReplace )
+	assertEqI64( 16, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 16, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-regexp.RegExpTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
