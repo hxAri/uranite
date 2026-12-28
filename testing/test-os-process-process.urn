@@ -1,0 +1,411 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-process.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/process.urn: ProcessRuntime subsystem wiring,
+# process id and stack allocation, task pointer registration, address space
+# and shared region management, and the full Process lifecycle from start
+# through result storage, completion signaling, crash, detach, and cleanup.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-process
+
+from uranite.os.ipc.shared-memory import SharedRegion
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.process.process import {
+	DEFAULT_PROCESS_PRIORITY,
+	PAGE_SIZE,
+	Process,
+	ProcessRuntime,
+	SHARED_MEM_FLAGS_RW
+}
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public function emptyProcessEntry() -> Void:
+
+	"""
+	Minimal process entry point used to verify entry point installation.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return
+
+public class OsProcessProcessTest extends TestCase:
+
+	"""
+	Fixture tests for ProcessRuntime and Process lifecycle operations.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessProcessTest( self ) -> Void:
+
+		"""
+		Create the process fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function makeRuntime( self ) -> ProcessRuntime:
+
+		"""
+		Create an isolated runtime with fresh kernel subsystems for a case.
+
+		Returns:
+			ProcessRuntime: Newly constructed runtime ready for process work.
+
+		Complexity:
+			Time: O(n) where n is the runtime process capacity.
+			Space: O(n)
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		PhysicalMemoryManager memoryManager = new PhysicalMemoryManager( 1048576 )
+		SystemClock clock = new SystemClock( 1000 )
+		return new ProcessRuntime( scheduler, memoryManager, clock, 32 )
+
+	public function testRuntimeSubsystemAccessAndProcessIds( self ) -> Void:
+
+		"""
+		Verify a runtime exposes its subsystems and allocates monotonic ids.
+
+		Raises:
+			AssertionError: When subsystem wiring or id ordering is wrong.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		PhysicalMemoryManager memoryManager = new PhysicalMemoryManager( 1048576 )
+		SystemClock clock = new SystemClock( 1000 )
+		ProcessRuntime runtime = new ProcessRuntime( scheduler, memoryManager, clock, 32 )
+		assertEqI64( 0, scheduler.getTaskCount(), "scheduler starts empty" )
+		assertEqI64( 256, memoryManager.totalCount(), "pmm starts with 256 frames" )
+		assertEqI64( 1000, clock.getFrequency(), "clock frequency preserved" )
+		assertEqI64( 0, runtime.getSharedRegistry().getCount(), "shared registry starts empty" )
+		assertEqI64( 0, runtime.getScheduler().getTaskCount(), "same scheduler exposed" )
+		assertEqI64( 256, runtime.getPmm().totalCount(), "same pmm exposed" )
+		assertEqI64( 1000, runtime.getClock().getFrequency(), "same clock exposed" )
+		I64 firstId = runtime.allocateProcessId()
+		I64 secondId = runtime.allocateProcessId()
+		I64 thirdId = runtime.allocateProcessId()
+		assertEqI64( 1, firstId, "first process id starts at one" )
+		assertEqI64( 2, secondId, "second process id increments" )
+		assertEqI64( 3, thirdId, "third process id increments" )
+		runtime.destroy()
+
+	public function testRuntimeStackAllocationAccounting( self ) -> Void:
+
+		"""
+		Verify stack allocation accounts for a guard page and freeing it
+		returns the physical frames to the manager.
+
+		Raises:
+			AssertionError: When stack page accounting is inconsistent.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		PhysicalMemoryManager memoryManager = runtime.getPmm()
+		assertEqI64( 0, memoryManager.usedCount(), "no frames used before allocation" )
+		I64 stackBase = runtime.allocateStack( 3 )
+		assertTrue( stackBase > 0, "stack base is a valid physical address" )
+		assertEqI64( 4, memoryManager.usedCount(), "three stack pages plus guard page allocated" )
+		I64 secondStack = runtime.allocateStack( 2 )
+		assertTrue( secondStack != stackBase, "separate allocations receive distinct bases" )
+		assertEqI64( 7, memoryManager.usedCount(), "second stack adds three frames" )
+		runtime.freeStack( stackBase, 3 )
+		assertEqI64( 3, memoryManager.usedCount(), "first stack freed" )
+		runtime.freeStack( secondStack, 2 )
+		assertEqI64( 0, memoryManager.usedCount(), "all frames returned to pmm" )
+		runtime.destroy()
+
+	public function testRuntimeTaskPointerRegistrationBounds( self ) -> Void:
+
+		"""
+		Verify task pointer registration, lookup, overwrite, unregister, and
+		out-of-range id protection.
+
+		Raises:
+			AssertionError: When task pointer table behavior differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		assertEqI64( 0, runtime.lookupTaskPointer( 0 ), "zero id is not registered" )
+		assertEqI64( 0, runtime.lookupTaskPointer( -5 ), "negative id is not registered" )
+		assertEqI64( 0, runtime.lookupTaskPointer( 32 ), "capacity boundary id is rejected" )
+		assertEqI64( 0, runtime.lookupTaskPointer( 100 ), "out of range id is rejected" )
+		runtime.registerTask( 0, 1234 )
+		runtime.registerTask( -1, 1234 )
+		runtime.registerTask( 32, 1234 )
+		assertEqI64( 0, runtime.lookupTaskPointer( 0 ), "invalid register at zero ignored" )
+		assertEqI64( 0, runtime.lookupTaskPointer( 32 ), "invalid register at boundary ignored" )
+		runtime.registerTask( 7, 12345 )
+		assertEqI64( 12345, runtime.lookupTaskPointer( 7 ), "registered pointer retrievable" )
+		runtime.registerTask( 7, 67890 )
+		assertEqI64( 67890, runtime.lookupTaskPointer( 7 ), "registration overwrites previous value" )
+		runtime.registerTask( 31, 4242 )
+		assertEqI64( 4242, runtime.lookupTaskPointer( 31 ), "last in-range slot is usable" )
+		runtime.unregisterTask( 7 )
+		assertEqI64( 0, runtime.lookupTaskPointer( 7 ), "unregister clears slot" )
+		assertEqI64( 4242, runtime.lookupTaskPointer( 31 ), "unregister does not disturb other slots" )
+		runtime.unregisterTask( 31 )
+		assertEqI64( 0, runtime.lookupTaskPointer( 31 ), "last slot cleared" )
+		runtime.destroy()
+
+	public function testRuntimeSharedRegionCreateAndMap( self ) -> Void:
+
+		"""
+		Verify shared region allocation, registry bookkeeping, flags, and
+		mapping into an address space with reference count updates.
+
+		Raises:
+			AssertionError: When region metadata or mapping results differ.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		PhysicalMemoryManager memoryManager = runtime.getPmm()
+		SharedRegion region = runtime.createSharedRegion( 11, 2 )
+		assertEqI64( 1, region.getRegionId(), "first region id is one" )
+		assertEqI64( 11, region.getOwnerTaskId(), "owner task id preserved" )
+		assertEqI64( 2, region.getPageCount(), "page count preserved" )
+		assertEqI64( 8192, region.getSize(), "region size is pages times 4096" )
+		assertEqI64( SHARED_MEM_FLAGS_RW, region.getFlags(), "region has read-write flags" )
+		assertTrue( region.isWritable(), "region is writable" )
+		assertFalse( region.isExecutable(), "region is not executable" )
+		assertEqI64( 1, region.getRefCount(), "new region has one reference" )
+		assertEqI64( 2, memoryManager.usedCount(), "two physical frames consumed" )
+		assertEqI64( 1, runtime.getSharedRegistry().getCount(), "region registered once" )
+		assertTrue( runtime.getSharedRegistry().findRegion( 1 ) > 0, "registry resolves region id" )
+		AddressSpace addressSpace = runtime.createAddressSpace()
+		assertFalse( addressSpace.isMapped( 4096 ), "fresh address space is unmapped" )
+		Boolean mapped = runtime.mapSharedRegion( addressSpace, region, 4096 )
+		assertTrue( mapped, "shared region maps successfully" )
+		assertEqI64( 2, region.getRefCount(), "mapping retains region" )
+		assertTrue( addressSpace.isMapped( 4096 ), "virtual page is mapped" )
+		I64 pageAlignedBase = region.getPhysicalBase() & ( 0 - 4096 )
+		assertEqI64( pageAlignedBase, addressSpace.translate( 4096 ), "translation maps to page-aligned physical base" )
+		assertEqI64( region.getPhysicalBase(), addressSpace.translate( 4096 + ( region.getPhysicalBase() & 4095 ) ), "base offset translates consistently" )
+		assertTrue( addressSpace.isMapped( 8192 ), "second page also mapped" )
+		assertEqI64( pageAlignedBase + 4096, addressSpace.translate( 8192 ), "second virtual page maps to next physical page" )
+		addressSpace.destroy()
+		region.release()
+		assertEqI64( 1, region.getRefCount(), "owner reference remains after release" )
+		runtime.destroy()
+
+	public function testProcessConstructionInitialState( self ) -> Void:
+
+		"""
+		Verify a freshly constructed Process has the expected identity,
+		address space, task, event, and zeroed result.
+
+		Raises:
+			AssertionError: When initial process state is unexpected.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 17, 4, DEFAULT_PROCESS_PRIORITY )
+		assertEqI64( 17, process.getProcessId(), "process id preserved" )
+		assertFalse( process.isFinished(), "new process is not finished" )
+		assertFalse( process.hasCrashed(), "new process has not crashed" )
+		assertFalse( process.isDetached(), "new process is not detached" )
+		assertEqI64( 0, process.getResult(), "result slot starts zeroed" )
+		assertEqI64( 0, process.getCompletionEvent().getSignaled(), "event starts unsignaled" )
+		assertEqI64( 0, runtime.lookupTaskPointer( process.getTask().id ), "task registered with zero task pointer until runtime updates it" )
+		assertEqI64( DEFAULT_PROCESS_PRIORITY, process.getTask().priority, "priority applied to task" )
+		assertEqI64( ( 4 + 1 ) * PAGE_SIZE, process.getTask().stackSize, "stack includes guard page" )
+		assertEqI64( 0, process.getTask().registers.rip, "entry point initially zero" )
+		assertTrue( process.getAddressSpace().getRootAddress() > 0, "private address space allocated" )
+		process.cleanup()
+		assertEqI64( 0, runtime.lookupTaskPointer( process.getTask().id ), "cleanup unregisters task" )
+		assertEqI64( 1, runtime.getPmm().usedCount(), "cleanup frees stack frames but leaves address space root frame allocated" )
+		runtime.destroy()
+
+	public function testProcessStartSetsEntryAndArgument( self ) -> Void:
+
+		"""
+		Verify start installs the callable entry address, passes the process
+		id in rdi, marks the task running, and enqueues it in the scheduler.
+
+		Raises:
+			AssertionError: When start does not configure the task as expected.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 23, 3, DEFAULT_PROCESS_PRIORITY )
+		I64 previousStackPointer = process.getTask().registers.rsp
+		assertEqI64( 0, runtime.getScheduler().getTaskCount(), "no task enqueued before start" )
+		process.start( emptyProcessEntry )
+		I64 installedRip = process.getTask().registers.rip
+		assertTrue( installedRip != 0, "entry address installed" )
+		assertFalse( installedRip == addressof emptyProcessEntry, "start stores callable entry address distinct from function symbol address" )
+		assertEqI64( 23, process.getTask().registers.rdi, "process id passed as first argument" )
+		assertEqI64( previousStackPointer, process.getTask().registers.rsp, "stack pointer retained" )
+		assertEqI64( 1, runtime.getScheduler().getTaskCount(), "backing task enqueued" )
+		assertFalse( process.isFinished(), "started process is still unfinished" )
+		process.cleanup()
+		runtime.destroy()
+
+	public function testProcessResultAndFinishSignalsCompletion( self ) -> Void:
+
+		"""
+		Verify setResult/getResult and markFinished transition state and
+		signal the completion event.
+
+		Raises:
+			AssertionError: When result storage or completion signaling fails.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 31, 2, DEFAULT_PROCESS_PRIORITY )
+		process.setResult( 9001 )
+		assertEqI64( 9001, process.getResult(), "result stored verbatim" )
+		process.setResult( -77 )
+		assertEqI64( -77, process.getResult(), "result overwritten with negative value" )
+		assertEqI64( 0, process.getCompletionEvent().getSignaled(), "event unsignaled before finish" )
+		process.markFinished()
+		assertTrue( process.isFinished(), "process is finished" )
+		assertFalse( process.isDetached(), "finished process is not detached" )
+		assertFalse( process.hasCrashed(), "normal finish does not set crashed" )
+		assertEqI64( 1, process.getCompletionEvent().getSignaled(), "completion event signaled" )
+		assertEqI64( -77, process.getResult(), "result persists after finish" )
+		process.cleanup()
+		runtime.destroy()
+
+	public function testProcessCrashMarksFinishedAndSignals( self ) -> Void:
+
+		"""
+		Verify markCrashed records the crash flag, transitions to finished,
+		and signals waiters.
+
+		Raises:
+			AssertionError: When crash bookkeeping or signaling fails.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 41, 2, DEFAULT_PROCESS_PRIORITY )
+		process.markCrashed()
+		assertTrue( process.hasCrashed(), "crashed flag set" )
+		assertTrue( process.isFinished(), "crashed process is finished" )
+		assertEqI64( 1, process.getCompletionEvent().getSignaled(), "crash signals completion event" )
+		process.cleanup()
+		runtime.destroy()
+
+	public function testProcessDetachAndMultipleProcesses( self ) -> Void:
+
+		"""
+		Verify detaching a process marks it terminal and that multiple
+		processes in one runtime have independent state and result slots.
+
+		Raises:
+			AssertionError: When process isolation or detach state diverges.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process first = new Process( runtime, 51, 2, DEFAULT_PROCESS_PRIORITY )
+		Process second = new Process( runtime, 52, 3, DEFAULT_PROCESS_PRIORITY )
+		assertTrue( first.getTask().id != second.getTask().id, "distinct task ids assigned" )
+		assertEqI64( 9, runtime.getPmm().usedCount(), "both address spaces and stacks allocated in pmm" )
+		first.setResult( 111 )
+		second.setResult( 222 )
+		first.detach()
+		assertTrue( first.isDetached(), "detach marks process detached" )
+		assertTrue( first.isFinished(), "detached process is terminal" )
+		assertFalse( second.isFinished(), "second process remains active" )
+		assertEqI64( 0, first.getCompletionEvent().getSignaled(), "detach does not signal completion event" )
+		assertEqI64( 111, first.getResult(), "first result unaffected" )
+		assertEqI64( 222, second.getResult(), "second result unaffected" )
+		second.markFinished()
+		assertTrue( second.isFinished(), "second process finished" )
+		assertEqI64( 0, first.getCompletionEvent().poll( 1 ), "detached process event remains unsignaled" )
+		assertEqI64( 1, second.getCompletionEvent().poll( 1 ), "finished process event signaled" )
+		first.cleanup()
+		second.cleanup()
+		assertEqI64( 2, runtime.getPmm().usedCount(), "cleanup returns stacks but leaves both address space root frames allocated" )
+		runtime.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/process test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessProcessTest test = new OsProcessProcessTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "runtime subsystem access and process ids", test, test.testRuntimeSubsystemAccessAndProcessIds )
+	suite.runCase( "runtime stack allocation accounting", test, test.testRuntimeStackAllocationAccounting )
+	suite.runCase( "runtime task pointer registration bounds", test, test.testRuntimeTaskPointerRegistrationBounds )
+	suite.runCase( "runtime shared region create and map", test, test.testRuntimeSharedRegionCreateAndMap )
+	suite.runCase( "process construction initial state", test, test.testProcessConstructionInitialState )
+	suite.runCase( "process start sets entry and argument", test, test.testProcessStartSetsEntryAndArgument )
+	suite.runCase( "process result and finish signals completion", test, test.testProcessResultAndFinishSignalsCompletion )
+	suite.runCase( "process crash marks finished and signals", test, test.testProcessCrashMarksFinishedAndSignals )
+	suite.runCase( "process detach and multiple processes", test, test.testProcessDetachAndMultipleProcesses )
+	assertEqI64( 9, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 9, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-process.OsProcessProcessTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
