@@ -23,7 +23,7 @@
 package uranite.io.string-writer
 
 from uranite.io.stream import OutputStream
-from uranite.io.syscall import stringLen
+from uranite.io.syscall import readI64At, stringLen
 from uranite.os.arch.native.memory import {
     memoryToPtr,
     readByteAt,
