@@ -1,0 +1,213 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-writer.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/writer.urn (writeFd, writeLineFd,
+# writeNewlineFd, writeRawFd, and standard fd constants).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-writer
+
+from uranite.io.errors import IOError
+from uranite.io.writer import {
+	STDIN_FD,
+	STDERR_FD,
+	STDOUT_FD,
+	writeFd,
+	writeLineFd,
+	writeNewlineFd,
+	writeRawFd
+}
+from uranite.os.arch.native.memory import stringToPtr
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue
+}
+
+public class WriterTest extends TestCase:
+
+	"""
+	Fixture tests for the centralized file-descriptor write helpers.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function WriterTest( self ) -> Void:
+
+		"""
+		Create the writer test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each writer test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Restore fixture state after each writer test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstants( self ) -> Void:
+
+		"""
+		Verify the standard descriptor constants are 0, 1, and 2.
+
+		Raises:
+			AssertionError: When a descriptor constant is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 0, STDIN_FD, "STDIN_FD is 0" )
+		assertEqI64( 1, STDOUT_FD, "STDOUT_FD is 1" )
+		assertEqI64( 2, STDERR_FD, "STDERR_FD is 2" )
+
+	public function testWriteNewlineFd( self ) -> Void:
+
+		"""
+		Verify writeNewlineFd writes a single newline byte to the
+		given descriptor without hanging.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		writeNewlineFd( STDOUT_FD )
+
+	public function testWriteLineFd( self ) -> Void:
+
+		"""
+		Verify writeLineFd writes the text followed by a newline to
+		the given descriptor.
+
+		Complexity:
+			Time: O(n) where n is the text length.
+			Space: O(n) where n is the text length.
+		"""
+
+		writeLineFd( STDOUT_FD, "line" )
+
+	public function testWriteFd( self ) -> Void:
+
+		"""
+		Verify writeFd writes all bytes of a string to the given
+		descriptor.
+
+		Complexity:
+			Time: O(n) where n is the string length.
+			Space: O(1)
+		"""
+
+		writeFd( STDOUT_FD, "hello" )
+
+	public function testWriteRawFd( self ) -> Void:
+
+		"""
+		Verify writeRawFd writes raw bytes from a memory pointer to
+		the given descriptor.
+
+		Complexity:
+			Time: O(length)
+			Space: O(1)
+		"""
+
+		writeRawFd( STDOUT_FD, stringToPtr( "Z" ), 1 )
+
+	public function testWriteFdInvalidFdRaises( self ) -> Void:
+
+		"""
+		Verify writeFd with an invalid descriptor raises IOError
+		from the failed syscall instead of hanging or silently
+		returning.
+
+		Raises:
+			IOError: When the invalid descriptor does not raise.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Boolean caught = False
+		try:
+			writeFd( -1, "x" )
+		except IOError as raisedError:
+			caught = True
+			assertEqStr( "write failed", raisedError.getMessage(), "IOError preserves the write context" )
+		assertTrue( caught, "writeFd with an invalid descriptor raises IOError" )
+
+public function main() -> I32:
+
+	"""
+	Execute the io/writer test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		IOError: When a test raises an unexpected IOError.
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	WriterTest test = new WriterTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constants", test, test.testConstants )
+	suite.runCase( "writeNewlineFd", test, test.testWriteNewlineFd )
+	suite.runCase( "writeLineFd", test, test.testWriteLineFd )
+	suite.runCase( "writeFd", test, test.testWriteFd )
+	suite.runCase( "writeRawFd", test, test.testWriteRawFd )
+	suite.runCase( "writeFd invalid fd", test, test.testWriteFdInvalidFdRaises )
+
+	assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-io-writer.WriterTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
