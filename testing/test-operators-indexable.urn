@@ -1,50 +1,366 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.language.boolean import Boolean
-from uranite.memory.memory import Memory
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-indexable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/indexable.urn (Indexable<K,V> contract:
+# get/set, overwrite, remove, contains, and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-indexable
+
+from uranite.collection.array-list import ArrayList
 from uranite.operators.indexable import Indexable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
 
-public class IntArray implements Indexable<Int, Int>:
-    
-    private Memory<Int> data
-    private Int size
-    
-    public function IntArray( self, Int size ) -> Void:
-        self.size = size
-        self.data = new Memory<Int>( size )
-    
-    public function get( self, Int key ) -> Int:
-        return self.data.get( key )
-    
-    public function set( self, Int key, Int value ) -> Void:
-        self.data.set( key, value )
-    
-    public function remove( self, Int key ) -> Void:
-        self.data.set( key, 0 )
-    
-    public function contains( self, Int key ) -> Boolean:
-        return key >= 0 and key < self.size
+public class IntStore implements Indexable<I64, I64>:
+
+	"""
+	Simple sparse integer-keyed store implementing Indexable.
+	"""
+
+	public ArrayList<I64> keys
+	""" Stored keys. """
+
+	public ArrayList<I64> values
+	""" Stored values parallel to keys. """
+
+	public function IntStore( self ) -> Void:
+
+		"""
+		Create an empty integer store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.keys = new ArrayList<I64>()
+		self.values = new ArrayList<I64>()
+
+	public function indexOf( self, I64 key ) -> I64:
+
+		"""
+		Find the index of a key.
+
+		Parameters:
+			key (I64):
+				Key to locate.
+
+		Returns:
+			I64:
+				Index when found, otherwise -1.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		I64 index = 0
+		while index < self.keys.size:
+			if self.keys.get( index ) == key:
+				return index
+			index = index + 1
+		return -1
+
+	public function get( self, I64 key ) -> I64:
+
+		"""
+		Return the value associated with a key.
+
+		Parameters:
+			key (I64):
+				Key to look up.
+
+		Returns:
+			I64:
+				Associated value, or -1 when missing.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		I64 index = self.indexOf( key )
+		if index < 0:
+			return -1
+		return self.values.get( index )
+
+	public function set( self, I64 key, I64 value ) -> Void:
+
+		"""
+		Store or replace a value for a key.
+
+		Parameters:
+			key (I64):
+				Key to store under.
+			value (I64):
+				Value to associate.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		I64 index = self.indexOf( key )
+		if index < 0:
+			self.keys.add( key )
+			self.values.add( value )
+		else:
+			self.values.set( index, value )
+
+	public function remove( self, I64 key ) -> Void:
+
+		"""
+		Remove a key association when present.
+
+		Parameters:
+			key (I64):
+				Key to remove.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		I64 index = self.indexOf( key )
+		if index >= 0:
+			self.keys.removeAt( index )
+			self.values.removeAt( index )
+
+	public function contains( self, I64 key ) -> Boolean:
+
+		"""
+		Check whether a key exists.
+
+		Parameters:
+			key (I64):
+				Key to test.
+
+		Returns:
+			Boolean:
+				True when present.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		return self.indexOf( key ) >= 0
+
+	public function destroy( self ) -> Void:
+
+		"""
+		Release backing lists.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.keys.destroy()
+		self.values.destroy()
+
+public function getThroughInterface( Indexable<I64, I64> store, I64 key ) -> I64:
+
+	"""
+	Read a value through an Indexable-typed reference.
+
+	Parameters:
+		store (Indexable<I64, I64>):
+			Store to query.
+		key (I64):
+			Key to read.
+
+	Returns:
+		I64:
+			Stored value.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	return store.get( key )
+
+public class IndexableTest extends TestCase:
+
+	"""
+	Fixture tests for the Indexable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function IndexableTest( self ) -> Void:
+
+		"""
+		Create the indexable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testSetGetAndContains( self ) -> Void:
+
+		"""
+		Verify set stores values retrievable by get and contains.
+
+		Raises:
+			AssertionError: When stored values are not retrievable.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		IntStore store = new IntStore()
+		store.set( 10, 100 )
+		store.set( 20, 200 )
+		assertTrue( store.contains( 10 ), "contains key 10" )
+		assertTrue( store.contains( 20 ), "contains key 20" )
+		assertFalse( store.contains( 30 ), "missing key 30" )
+		assertEqI64( 100, store.get( 10 ), "get key 10" )
+		assertEqI64( 200, store.get( 20 ), "get key 20" )
+		assertEqI64( 100, store[10], "operator [] get key 10" )
+		assertEqI64( 200, store[20], "operator [] get key 20" )
+		store[30] = 300
+		assertEqI64( 300, store[30], "operator []= set then get key 30" )
+		assertTrue( 30 in store, "operator in contains key 30" )
+		assertFalse( 40 in store, "operator in missing key 40" )
+		store.destroy()
+
+	public function testOverwrite( self ) -> Void:
+
+		"""
+		Verify setting an existing key replaces its value.
+
+		Raises:
+			AssertionError: When overwrite fails.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		IntStore store = new IntStore()
+		store.set( 7, 1 )
+		store.set( 7, 99 )
+		assertEqI64( 99, store.get( 7 ), "overwrite keeps latest value" )
+		store.destroy()
+
+	public function testRemove( self ) -> Void:
+
+		"""
+		Verify remove deletes an association.
+
+		Raises:
+			AssertionError: When removal fails.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		IntStore store = new IntStore()
+		store.set( 1, 11 )
+		store.set( 2, 22 )
+		store.remove( 1 )
+		assertFalse( store.contains( 1 ), "removed key missing" )
+		assertTrue( store.contains( 2 ), "other key remains" )
+		assertEqI64( 22, store.get( 2 ), "remaining value intact" )
+		store.destroy()
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify get works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		IntStore store = new IntStore()
+		store.set( 5, 55 )
+		assertEqI64( 55, getThroughInterface( store, 5 ), "interface get" )
+		store.destroy()
 
 public function main() -> I32:
-    putsln( "Indexable Tests" )
-    IntArray arr = new IntArray( 5 )
-    arr.set( 0, 10 )
-    arr.set( 1, 20 )
-    arr.set( 2, 30 )
-    arr.set( 3, 40 )
-    arr.set( 4, 50 )
-    assertEqualI64( 10, arr.get( 0 ), "arr[0]" )
-    assertEqualI64( 20, arr.get( 1 ), "arr[1]" )
-    assertEqualI64( 30, arr.get( 2 ), "arr[2]" )
-    assertEqualI64( 40, arr.get( 3 ), "arr[3]" )
-    assertEqualI64( 50, arr.get( 4 ), "arr[4]" )
-    putsln( "get/set OK" )
-    arr.set( 0, 999 )
-    assertEqualI64( 999, arr.get( 0 ), "overwrite arr[0]" )
-    arr.set( 1, -100 )
-    assertEqualI64( -100, arr.get( 1 ), "negative arr[1]" )
-    putsln( "overwrite OK" )
-    putsln( "All Indexable tests passed" )
-    return 0
+
+	"""
+	Run every indexable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	IndexableTest test = new IndexableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "set get and contains", test, test.testSetGetAndContains )
+	suite.runCase( "overwrite", test, test.testOverwrite )
+	suite.runCase( "remove", test, test.testRemove )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 4, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-indexable.IndexableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
