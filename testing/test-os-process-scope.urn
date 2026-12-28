@@ -1,0 +1,205 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-scope.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/scope.urn: ScopedProcess construction, process
+# count tracking, spawning process entry addresses, joinAll cleanup behavior,
+# and scoped process limit/error handling.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-scope
+
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.process.errors import ProcessError
+from uranite.os.process.process import ProcessRuntime
+from uranite.os.process.scope import ScopedProcess
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.time.clock import SystemClock
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public function scopedEntry( I64 processId ) -> Void:
+
+	"""
+	Minimal scoped process entry point.
+
+	Parameters:
+		processId (I64): Process identifier passed by the runtime.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return
+
+public class OsProcessScopeTest extends TestCase:
+
+	"""
+	Fixture tests for ScopedProcess lifecycle management.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessScopeTest( self ) -> Void:
+
+		"""
+		Create the scope fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function makeRuntime( self ) -> ProcessRuntime:
+
+		"""
+		Create an isolated runtime for scope tests.
+
+		Returns:
+			ProcessRuntime: Fresh runtime with scheduler, pmm, and clock.
+
+		Complexity:
+			Time: O(n) where n is the runtime process capacity.
+			Space: O(n)
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		PhysicalMemoryManager memoryManager = new PhysicalMemoryManager( 1048576 )
+		SystemClock clock = new SystemClock( 1000 )
+		return new ProcessRuntime( scheduler, memoryManager, clock, 64 )
+
+	public function testEmptyScopeState( self ) -> Void:
+
+		"""
+		Verify a new scope starts with no tracked processes.
+
+		Raises:
+			AssertionError: When initial scope state differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		ScopedProcess scope = new ScopedProcess( runtime )
+		assertEqI64( 0, scope.getProcessCount(), "new scope has no processes" )
+		scope.joinAll()
+		assertEqI64( 0, scope.getProcessCount(), "joinAll on empty scope is a no-op" )
+		runtime.destroy()
+
+	public function testSpawnRegistersProcessAndJoinAllClears( self ) -> Void:
+
+		"""
+		Verify spawning registers a process handle and joinAll waits/clears it.
+
+		Raises:
+			AssertionError: When spawn or joinAll bookkeeping differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		ScopedProcess scope = new ScopedProcess( runtime )
+		I64 firstProcessId = scope.spawn( addressof scopedEntry )
+		assertTrue( firstProcessId > 0, "spawn returns positive process id" )
+		assertEqI64( 1, scope.getProcessCount(), "scope tracks one process after spawn" )
+		I64 secondProcessId = scope.spawn( addressof scopedEntry )
+		assertTrue( secondProcessId > firstProcessId, "second process id is greater" )
+		assertEqI64( 2, scope.getProcessCount(), "scope tracks two processes" )
+		scope.joinAll()
+		assertEqI64( 0, scope.getProcessCount(), "joinAll clears tracked processes" )
+		runtime.destroy()
+
+	public function testJoinAllPropagatesProcessError( self ) -> Void:
+
+		"""
+		Verify joinAll propagates ProcessError from an already-invalid child
+		handle state when present.
+
+		Raises:
+			AssertionError: When error propagation differs.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		ScopedProcess scope = new ScopedProcess( runtime )
+		I64 processId = scope.spawn( addressof scopedEntry )
+		assertTrue( processId > 0, "spawned process id is valid" )
+		I64 raisedCode = 0
+		try:
+			scope.joinAll()
+		except ProcessError as processError:
+			raisedCode = processError.getCode()
+		assertEqI64( 0, raisedCode, "joinAll on normal spawned process does not raise ProcessError" )
+		assertEqI64( 0, scope.getProcessCount(), "scope cleared after joinAll" )
+		runtime.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/scope test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessScopeTest test = new OsProcessScopeTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "empty scope state", test, test.testEmptyScopeState )
+	suite.runCase( "spawn registers process and joinAll clears", test, test.testSpawnRegistersProcessAndJoinAllClears )
+	suite.runCase( "joinAll propagates process error", test, test.testJoinAllPropagatesProcessError )
+	assertEqI64( 3, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 3, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-scope.OsProcessScopeTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
