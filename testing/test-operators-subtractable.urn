@@ -1,32 +1,280 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-subtractable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/subtractable.urn (Subtractable<T> contract:
+# subtraction, identity/zero, negative results, chaining, and interface
+# dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-subtractable
+
 from uranite.operators.subtractable import Subtractable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
 
-public class Val implements Subtractable<Val>:
-    
-    public Int value
-    
-    public function Val( self, Int value ) -> Void:
-        self.value = value
-    
-    public function subtract( self, Val other ) -> Val:
-        return new Val( self.value - other.value )
+public class SubtractableInt implements Subtractable<SubtractableInt>:
+
+	"""
+	Concrete integer value implementing the Subtractable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function SubtractableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a subtractable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function subtract( self, SubtractableInt other ) -> SubtractableInt:
+
+		"""
+		Compute the difference between this value and another.
+
+		Parameters:
+			other (SubtractableInt):
+				Right-hand operand to subtract.
+
+		Returns:
+			SubtractableInt:
+				Difference wrapper.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new SubtractableInt( self.value - other.value )
+
+	public function getValue( self ) -> I64:
+
+		"""
+		Return the wrapped integer value.
+
+		Returns:
+			I64:
+				The stored payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+public function subtractThroughInterface( Subtractable<SubtractableInt> left, SubtractableInt right ) -> SubtractableInt:
+
+	"""
+	Invoke subtract through an interface-typed reference.
+
+	Parameters:
+		left (Subtractable<SubtractableInt>):
+			Left operand viewed as Subtractable.
+		right (SubtractableInt):
+			Right operand.
+
+	Returns:
+		SubtractableInt:
+			Difference from interface dispatch.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.subtract( right )
+
+public class SubtractableTest extends TestCase:
+
+	"""
+	Fixture tests for the Subtractable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function SubtractableTest( self ) -> Void:
+
+		"""
+		Create the subtractable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testDirectSubtraction( self ) -> Void:
+
+		"""
+		Verify direct subtract() returns the difference.
+
+		Raises:
+			AssertionError: When the difference is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		SubtractableInt left = new SubtractableInt( 50 )
+		SubtractableInt right = new SubtractableInt( 8 )
+		assertEqI64( 42, left.subtract( right ).getValue(), "50 - 8 equals 42" )
+		assertEqI64( 50, left.getValue(), "left unchanged" )
+		assertEqI64( 8, right.getValue(), "right unchanged" )
+		SubtractableInt symbolResult = left - right
+		assertEqI64( 42, symbolResult.getValue(), "operator - 50 - 8 equals 42" )
+
+	public function testZeroAndIdentity( self ) -> Void:
+
+		"""
+		Verify subtraction with zero and self.
+
+		Raises:
+			AssertionError: When identity cases fail.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		SubtractableInt value = new SubtractableInt( 77 )
+		SubtractableInt zero = new SubtractableInt( 0 )
+		assertEqI64( 77, value.subtract( zero ).getValue(), "value - 0 preserves value" )
+		assertEqI64( -77, zero.subtract( value ).getValue(), "0 - value negates" )
+		assertEqI64( 0, value.subtract( new SubtractableInt( 77 ) ).getValue(), "value - value is 0" )
+
+	public function testNegativeResults( self ) -> Void:
+
+		"""
+		Verify subtraction producing negative and mixed-sign results.
+
+		Raises:
+			AssertionError: When signed subtraction is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( -5, new SubtractableInt( 3 ).subtract( new SubtractableInt( 8 ) ).getValue(), "3 - 8 equals -5" )
+		assertEqI64( 11, new SubtractableInt( 3 ).subtract( new SubtractableInt( -8 ) ).getValue(), "3 - (-8) equals 11" )
+		assertEqI64( -11, new SubtractableInt( -3 ).subtract( new SubtractableInt( 8 ) ).getValue(), "-3 - 8 equals -11" )
+
+	public function testChainedSubtraction( self ) -> Void:
+
+		"""
+		Verify chained subtract() calls evaluate left to right.
+
+		Raises:
+			AssertionError: When chained difference is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		SubtractableInt result = new SubtractableInt( 100 ).subtract( new SubtractableInt( 20 ) ).subtract( new SubtractableInt( 30 ) ).subtract( new SubtractableInt( 5 ) )
+		assertEqI64( 45, result.getValue(), "100-20-30-5 equals 45" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify subtract works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		SubtractableInt left = new SubtractableInt( 1000 )
+		SubtractableInt right = new SubtractableInt( 1 )
+		assertEqI64( 999, subtractThroughInterface( left, right ).getValue(), "interface subtract" )
 
 public function main() -> I32:
-    putsln( "Subtractable Tests" )
-    Val a = new Val( 100 )
-    Val b = new Val( 30 )
-    Val c = a - b
-    assertEqualI64( 70, c.value, "100-30=70" )
-    Val d = b - a
-    assertEqualI64( -70, d.value, "subtract to negative" )
-    Val zero = new Val( 0 )
-    Val e = a - zero
-    assertEqualI64( 100, e.value, "subtract zero" )
-    Val f = ( a - b ) - b
-    assertEqualI64( 40, f.value, "chain subtract" )
-    putsln( "subtract OK" )
-    putsln( "All Subtractable tests passed" )
-    return 0
+
+	"""
+	Run every subtractable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	SubtractableTest test = new SubtractableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "direct subtraction", test, test.testDirectSubtraction )
+	suite.runCase( "zero and identity", test, test.testZeroAndIdentity )
+	suite.runCase( "negative results", test, test.testNegativeResults )
+	suite.runCase( "chained subtraction", test, test.testChainedSubtraction )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-subtractable.SubtractableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
