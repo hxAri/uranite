@@ -24,10 +24,14 @@ package uranite.os.process.errors
 from uranite.errors.error import Error
 from uranite.errors.throwable import Throwable
 
+public class PipeError extends Error:
+
+	""" Raised when a pipe operation fails """
+
 public class ProcessError extends Error:
     
     """
-    Base error type for all process-related failures.
+    Base error type for all related failures.
     
     Serves as the root of the process error hierarchy. All specific process
     error types extend this class. Can also be raised directly for general
@@ -89,6 +93,7 @@ public class ProcessPoolError extends ProcessError:
     """
 
 export {
+    PipeError,
     ProcessCancellationError,
     ProcessCommunicationError,
     ProcessCrashedError,
