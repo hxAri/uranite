@@ -32,6 +32,8 @@ from uranite.os.arch.native.syscall import {
     scEpollCreate1,
     scEpollCtl,
     scEpollWait,
+    SYS_EPOLL_CREATE1,
+    SYS_EPOLL_CTL,
     SYS_EPOLL_WAIT
 }
 from uranite.os.syscall.invoke import invokeSyscall1, invokeSyscall2, invokeSyscall4
