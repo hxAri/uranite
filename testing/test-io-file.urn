@@ -1,30 +1,441 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-file.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/file.urn (File open/create/append helpers, Memory
+# read/write, readBytes/readAll/readString, writeString, seeking, truncate,
+# stat, readLines/writeLines, copyTo, advisory locks, permissions, and
+# closed/invalid-operation error paths).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-file
+
+from uranite.collection.array-list import ArrayList
+from uranite.io.directory import mkdir, removetree
+from uranite.io.errors import FileNotFoundError, IOError
 from uranite.io.file import {
-    File,
-    createFile,
-    openFile,
-    readFileString,
-    writeFileString
+	File,
+	appendFile,
+	createFile,
+	openFile,
+	openForReadWrite,
+	openOrCreate,
+	readFileString,
+	writeFileString
 }
-from uranite.testing.assertions import assertEqualI64, assertEqualStr
+from uranite.io.path import exists, join
+from uranite.io.stat import FileStat
+from uranite.io.syscall import SEEK_CUR, SEEK_END, SEEK_SET
+from uranite.memory.memory import Memory
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+private function scratchRoot() -> String:
+
+	"""
+	Return and create the scratch directory for file fixtures.
+
+	Returns:
+		String: Absolute scratch root path.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	String root = "/tmp/opencode/io-file-scratch"
+	if exists( root ) == False:
+		mkdir( root )
+	return root
+
+public class FileTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io File module.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function FileTest( self ) -> Void:
+
+		"""
+		Create the file test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testOpenHelpersAndMetadata( self ) -> Void:
+
+		"""
+		Verify createFile, openFile, appendFile, getPath, getFd, isClosed,
+		close/destroy idempotency, and top-level string helpers.
+
+		Raises:
+			AssertionError: When helper semantics differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "meta.txt" )
+		File writer = createFile( path )
+		assertEqStr( path, writer.getPath(), "getPath returns opened path" )
+		assertTrue( writer.getFd() >= 0, "getFd returns valid descriptor" )
+		assertFalse( writer.isClosed(), "new file is open" )
+		assertEqI64( 4, writer.writeString( "seed" ), "writeString returns byte count" )
+		writer.flush()
+		writer.close()
+		writer.close()
+		writer.destroy()
+		assertTrue( writer.isClosed(), "close marks file closed" )
+		assertEqStr( "seed", readFileString( path ), "readFileString reads full file" )
+
+		File appender = appendFile( path )
+		assertEqI64( 5, appender.writeString( "-plus" ), "appendFile writes at end" )
+		appender.close()
+		assertEqStr( "seed-plus", readFileString( path ), "appendFile preserves existing content" )
+
+		writeFileString( path, "replaced" )
+		assertEqStr( "replaced", readFileString( path ), "writeFileString truncates and writes" )
+		removetree( root )
+
+	public function testMemoryReadWriteWithOffsets( self ) -> Void:
+
+		"""
+		Verify File.read and File.write honour buffer offsets and return
+		short read counts at EOF.
+
+		Raises:
+			AssertionError: When offset handling or counts differ.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "memory.bin" )
+		File writer = createFile( path )
+		Memory<I64> source = new Memory<I64>( 6 )
+		source.set( 0, 88 )
+		source.set( 1, 89 )
+		source.set( 2, 90 )
+		source.set( 3, 65 )
+		source.set( 4, 66 )
+		source.set( 5, 67 )
+		assertEqI64( 3, writer.write( source, 3, 3 ), "write returns exact byte count" )
+		writer.close()
+
+		File reader = openFile( path )
+		Memory<I64> dest = new Memory<I64>( 8 )
+		assertEqI64( 3, reader.read( dest, 2, 5 ), "read stops at EOF" )
+		assertEqI64( 65, dest.get( 2 ), "first byte copied at offset 2" )
+		assertEqI64( 67, dest.get( 4 ), "last byte copied at offset 4" )
+		assertEqI64( 0, dest.get( 5 ), "buffer beyond read range untouched" )
+		assertEqI64( 0, reader.read( dest, 0, 3 ), "read at EOF returns zero" )
+		reader.close()
+		source.free()
+		dest.free()
+		removetree( root )
+
+	public function testReadBytesReadAllAndReadString( self ) -> Void:
+
+		"""
+		Verify readBytes caps at the requested count, readAll returns the
+		remaining bytes, and readString returns a null-terminated string.
+
+		Raises:
+			AssertionError: When read sizes or content differ.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "reads.txt" )
+		writeFileString( path, "abcdefghij" )
+		File reader = openFile( path )
+		Memory<I64> first = reader.readBytes( 4 )
+		assertEqI64( 97, first.get( 0 ), "readBytes first byte" )
+		assertEqI64( 100, first.get( 3 ), "readBytes fourth byte" )
+		first.free()
+		assertEqI64( 4, reader.tell(), "tell advances after readBytes" )
+		String rest = reader.readString()
+		assertEqStr( "efghij", rest, "readString returns remaining bytes" )
+		assertEqI64( 10, reader.tell(), "tell at EOF" )
+		assertEqStr( "", reader.readString(), "readString at EOF returns empty" )
+		reader.close()
+
+		File whole = openFile( path )
+		Memory<I64> all = whole.readAll()
+		assertEqI64( 97, all.get( 0 ), "readAll starts at first byte" )
+		assertEqI64( 106, all.get( 9 ), "readAll includes last byte" )
+		all.free()
+		whole.close()
+		removetree( root )
+
+	public function testSeekAndTruncate( self ) -> Void:
+
+		"""
+		Verify seekStart, seekCurrent, seekEnd, tell, and truncate update
+		the file size and read position as expected.
+
+		Raises:
+			AssertionError: When seeking or truncation differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "seek.bin" )
+		File handle = openOrCreate( path, 420 )
+		assertEqI64( 10, handle.writeString( "0123456789" ), "write initial payload" )
+		assertEqI64( 3, handle.seekStart( 3 ), "seekStart returns absolute offset" )
+		assertEqStr( "3456789", handle.readString(), "readString starts at seekStart offset" )
+		assertEqI64( 8, handle.seekEnd( -2 ), "seekEnd with negative offset" )
+		assertEqStr( "89", handle.readString(), "readString after seekEnd" )
+		assertEqI64( 4, handle.seekStart( 4 ), "seekStart again" )
+		assertEqI64( 6, handle.seekCurrent( 2 ), "seekCurrent relative offset" )
+		handle.truncate( 5 )
+		assertEqI64( 5, handle.getSize(), "truncate updates file size" )
+		assertEqI64( 0, handle.seekStart( 0 ), "rewind after truncate" )
+		assertEqStr( "01234", handle.readString(), "truncated content matches" )
+		handle.close()
+		removetree( root )
+
+	public function testStatAndPermissions( self ) -> Void:
+
+		"""
+		Verify File.stat and getSize agree with the parsed stat structure,
+		and setPermissions updates the mode bits.
+
+		Raises:
+			AssertionError: When stat or permissions disagree.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "perms.bin" )
+		File handle = createFile( path )
+		assertEqI64( 3, handle.writeString( "abc" ), "write three bytes" )
+		FileStat info = handle.stat()
+		assertEqI64( 3, info.getSize(), "File.stat size" )
+		assertEqI64( 3, handle.getSize(), "File.getSize matches stat" )
+		assertTrue( info.isFile(), "File.stat reports regular file" )
+		handle.setPermissions( 384 )
+		FileStat updated = handle.stat()
+		assertEqI64( 384, updated.getMode() & 511, "setPermissions updates permission bits" )
+		handle.close()
+		removetree( root )
+
+	public function testReadLinesWriteLinesAndCopyTo( self ) -> Void:
+
+		"""
+		Verify writeLines writes newline-terminated lines, readLines
+		reconstructs the list from the start, and copyTo duplicates content.
+
+		Raises:
+			AssertionError: When line lists or copies differ.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "lines.txt" )
+		String copyPath = join( root, "lines-copy.txt" )
+		ArrayList<String> lines = new ArrayList<String>()
+		lines.add( "first" )
+		lines.add( "second" )
+		lines.add( "third" )
+		File writer = createFile( path )
+		writer.writeLines( lines )
+		writer.close()
+		assertEqStr( "first\nsecond\nthird\n", readFileString( path ), "writeLines newline format" )
+
+		File reader = openFile( path )
+		ArrayList<String> reread = reader.readLines()
+		assertEqI64( 3, reread.size, "readLines returns three lines" )
+		assertEqStr( "first", reread.get( 0 ), "first line" )
+		assertEqStr( "second", reread.get( 1 ), "second line" )
+		assertEqStr( "third", reread.get( 2 ), "third line" )
+		reader.copyTo( copyPath )
+		reader.close()
+		assertEqStr( "first\nsecond\nthird\n", readFileString( copyPath ), "copyTo duplicates content" )
+		reread.destroy()
+		lines.destroy()
+		removetree( root )
+
+	public function testAdvisoryLocks( self ) -> Void:
+
+		"""
+		Verify lockShared, lockExclusive, unlock, and tryLockExclusive on
+		an open file descriptor.
+
+		Raises:
+			AssertionError: When locking operations report unexpected results.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "locks.bin" )
+		File handle = openOrCreate( path, 420 )
+		handle.lockShared()
+		handle.unlock()
+		handle.lockExclusive()
+		handle.unlock()
+		assertTrue( handle.tryLockExclusive(), "tryLockExclusive succeeds after unlock" )
+		handle.unlock()
+		handle.close()
+		removetree( root )
+
+	public function testErrorPaths( self ) -> Void:
+
+		"""
+		Verify missing file open, operations on a closed file, and
+		read/write direction mismatches raise IOError.
+
+		Raises:
+			AssertionError: When an expected error is missing.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		String path = join( root, "errors.bin" )
+		String missingError = ""
+		try:
+			File absent = openFile( join( root, "does-not-exist" ) )
+		except FileNotFoundError as error:
+			missingError = error.getMessage()
+		assertEqStr( "open failed", missingError, "openFile missing path raises FileNotFoundError" )
+
+		File writer = createFile( path )
+		writer.writeString( "data" )
+		Memory<I64> buf = new Memory<I64>( 1 )
+		String readOnlyError = ""
+		try:
+			I64 readOnlyCount = writer.read( buf, 0, 1 )
+		except IOError as error:
+			readOnlyError = error.getMessage()
+		assertEqStr( "read failed", readOnlyError, "read on write-only file raises IOError" )
+		writer.close()
+		String closedReadError = ""
+		try:
+			I64 closedReadCount = writer.read( buf, 0, 1 )
+		except IOError as error:
+			closedReadError = error.getMessage()
+		assertEqStr( "read on closed file", closedReadError, "read after close raises IOError" )
+		String closedWriteError = ""
+		try:
+			I64 closedWriteCount = writer.writeString( "x" )
+		except IOError as error:
+			closedWriteError = error.getMessage()
+		assertEqStr( "writeString on closed file", closedWriteError, "writeString after close raises IOError" )
+
+		File reader = openFile( path )
+		String writeOnlyError = ""
+		try:
+			I64 writeOnlyCount = reader.writeString( "x" )
+		except IOError as error:
+			writeOnlyError = error.getMessage()
+		assertEqStr( "write failed", writeOnlyError, "write on read-only file raises IOError" )
+		reader.close()
+		buf.free()
+		removetree( root )
 
 public function main() -> I32:
-    putsln( "IO File Tests" )
-    writeFileString( "/tmp/uranite-test-io-file.txt", "Hello from Uranite IO!" )
-    String content = readFileString( "/tmp/uranite-test-io-file.txt" )
-    assertEqualStr( "Hello from Uranite IO!", content, "read back content" )
-    putsln( "writeFileString/readFileString OK" )
-    File f = createFile( "/tmp/uranite-test-io-file2.txt", 420 )
-    f.writeString( "Line1\nLine2\nLine3" )
-    f.close()
-    File f2 = openFile( "/tmp/uranite-test-io-file2.txt" )
-    String all = f2.readString()
-    assertEqualStr( "Line1\nLine2\nLine3", all, "file2 content" )
-    I64 sz = f2.getSize()
-    assertEqualI64( 17, sz, "file2 size" )
-    f2.close()
-    putsln( "File read/write OK" )
-    putsln( "All IO file tests passed" )
-    return 0
+
+	"""
+	Run every file test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	FileTest test = new FileTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "open helpers and metadata", test, test.testOpenHelpersAndMetadata )
+	suite.runCase( "memory read write with offsets", test, test.testMemoryReadWriteWithOffsets )
+	suite.runCase( "readBytes readAll and readString", test, test.testReadBytesReadAllAndReadString )
+	suite.runCase( "seek and truncate", test, test.testSeekAndTruncate )
+	suite.runCase( "stat and permissions", test, test.testStatAndPermissions )
+	suite.runCase( "readLines writeLines and copyTo", test, test.testReadLinesWriteLinesAndCopyTo )
+	suite.runCase( "advisory locks", test, test.testAdvisoryLocks )
+	suite.runCase( "error paths", test, test.testErrorPaths )
+	assertEqI64( 8, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 8, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-file.FileTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
