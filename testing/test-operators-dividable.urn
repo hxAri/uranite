@@ -1,34 +1,277 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-dividable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/dividable.urn (Dividable<T> contract:
+# integer division, truncation toward zero behavior as observed, identity
+# division, negative values, and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-dividable
+
 from uranite.operators.dividable import Dividable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
 
-public class Val implements Dividable<Val>:
-    
-    public Int value
-    
-    public function Val( self, Int value ) -> Void:
-        self.value = value
-    
-    public function divide( self, Val other ) -> Val:
-        return new Val( self.value / other.value )
+public class DividableInt implements Dividable<DividableInt>:
+
+	"""
+	Concrete integer value implementing the Dividable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function DividableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a dividable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function divide( self, DividableInt other ) -> DividableInt:
+
+		"""
+		Compute integer division of this value by another value.
+
+		Parameters:
+			other (DividableInt):
+				Divisor.
+
+		Returns:
+			DividableInt:
+				Quotient wrapper.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new DividableInt( self.value / other.value )
+
+	public function getValue( self ) -> I64:
+
+		"""
+		Return the wrapped integer value.
+
+		Returns:
+			I64:
+				The stored payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+public function divideThroughInterface( Dividable<DividableInt> left, DividableInt right ) -> DividableInt:
+
+	"""
+	Invoke divide through an interface-typed reference.
+
+	Parameters:
+		left (Dividable<DividableInt>):
+			Dividend viewed as Dividable.
+		right (DividableInt):
+			Divisor.
+
+	Returns:
+		DividableInt:
+			Quotient produced by interface dispatch.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.divide( right )
+
+public class DividableTest extends TestCase:
+
+	"""
+	Fixture tests for the Dividable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function DividableTest( self ) -> Void:
+
+		"""
+		Create the dividable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testExactDivision( self ) -> Void:
+
+		"""
+		Verify exact integer division.
+
+		Raises:
+			AssertionError: When quotient is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		DividableInt left = new DividableInt( 84 )
+		DividableInt right = new DividableInt( 7 )
+		assertEqI64( 12, left.divide( right ).getValue(), "84 / 7 equals 12" )
+		assertEqI64( 84, left.getValue(), "dividend unchanged" )
+		DividableInt symbolResult = left / right
+		assertEqI64( 12, symbolResult.getValue(), "operator / 84 / 7 equals 12" )
+
+	public function testTruncatingDivision( self ) -> Void:
+
+		"""
+		Verify integer division truncates toward zero as observed.
+
+		Raises:
+			AssertionError: When truncation differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 3, new DividableInt( 10 ).divide( new DividableInt( 3 ) ).getValue(), "10 / 3 truncates to 3" )
+		assertEqI64( -3, new DividableInt( -10 ).divide( new DividableInt( 3 ) ).getValue(), "-10 / 3 truncates toward zero" )
+		assertEqI64( -3, new DividableInt( 10 ).divide( new DividableInt( -3 ) ).getValue(), "10 / -3 truncates toward zero" )
+
+	public function testIdentityAndZeroDividend( self ) -> Void:
+
+		"""
+		Verify division by one and zero dividend behavior.
+
+		Raises:
+			AssertionError: When identity cases fail.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 55, new DividableInt( 55 ).divide( new DividableInt( 1 ) ).getValue(), "value / 1 preserves value" )
+		assertEqI64( 0, new DividableInt( 0 ).divide( new DividableInt( 9 ) ).getValue(), "0 / value is 0" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify divide() works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		DividableInt left = new DividableInt( 144 )
+		DividableInt right = new DividableInt( 12 )
+		assertEqI64( 12, divideThroughInterface( left, right ).getValue(), "interface divide" )
+
+	public function testChainedDivision( self ) -> Void:
+
+		"""
+		Verify chained divide() calls evaluate left to right.
+
+		Raises:
+			AssertionError: When chained division is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		DividableInt value = new DividableInt( 256 )
+		DividableInt result = value.divide( new DividableInt( 2 ) ).divide( new DividableInt( 4 ) ).divide( new DividableInt( 8 ) )
+		assertEqI64( 4, result.getValue(), "256 / 2 / 4 / 8 equals 4" )
 
 public function main() -> I32:
-    putsln( "Dividable Tests" )
-    Val a = new Val( 42 )
-    Val b = new Val( 6 )
-    Val c = a / b
-    assertEqualI64( 7, c.value, "42/6=7" )
-    Val one = new Val( 1 )
-    Val d = a / one
-    assertEqualI64( 42, d.value, "divide by one" )
-    Val e = new Val( 7 )
-    Val f = new Val( 2 )
-    Val g = e / f
-    assertEqualI64( 3, g.value, "7/2=3 truncate" )
-    Val h = a / a
-    assertEqualI64( 1, h.value, "divide self" )
-    putsln( "divide OK" )
-    putsln( "All Dividable tests passed" )
-    return 0
+
+	"""
+	Run every dividable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	DividableTest test = new DividableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "exact division", test, test.testExactDivision )
+	suite.runCase( "truncating division", test, test.testTruncatingDivision )
+	suite.runCase( "identity and zero dividend", test, test.testIdentityAndZeroDividend )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	suite.runCase( "chained division", test, test.testChainedDivision )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-dividable.DividableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
