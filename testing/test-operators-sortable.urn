@@ -1,0 +1,415 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-sortable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/sortable.urn (Sortable<T> contract: sort()
+# returns a sortable view with elements ordered ascending, handles
+# already-sorted/reverse/duplicates/single/empty cases, and works through
+# interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-sortable
+
+from uranite.collection.array-list import ArrayList
+from uranite.operators.sortable import Sortable
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue
+}
+
+public class SortableInts implements Sortable<I64>:
+
+	"""
+	Concrete integer collection implementing the Sortable contract.
+	"""
+
+	public ArrayList<I64> values
+	""" Backing values. """
+
+	public function SortableInts( self ) -> Void:
+
+		"""
+		Create an empty sortable integer collection.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.values = new ArrayList<I64>()
+
+	public function add( self, I64 value ) -> Void:
+
+		"""
+		Append a value to the collection.
+
+		Parameters:
+			value (I64):
+				Value to append.
+
+		Complexity:
+			Time: O(1) amortized
+			Space: O(1)
+		"""
+
+		self.values.add( value )
+
+	public function get( self, I64 index ) -> I64:
+
+		"""
+		Return the value at an index.
+
+		Parameters:
+			index (I64):
+				Zero-based index.
+
+		Returns:
+			I64:
+				Stored value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.values.get( index )
+
+	public function size( self ) -> I64:
+
+		"""
+		Return the number of stored values.
+
+		Returns:
+			I64:
+				Element count.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.values.size
+
+	public function sort( self ) -> Sortable<I64>:
+
+		"""
+		Sort the collection in ascending order and return it.
+
+		Returns:
+			Sortable<I64>:
+				This collection after sorting.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(1)
+		"""
+
+		I64 index = 1
+		while index < self.values.size:
+			I64 current = self.values.get( index )
+			I64 position = index - 1
+			while position >= 0 and self.values.get( position ) > current:
+				self.values.set( position + 1, self.values.get( position ) )
+				position = position - 1
+			self.values.set( position + 1, current )
+			index = index + 1
+		return self
+
+	public function sort( self, Callable<Boolean,<I64,I64>> comparator ) -> Sortable<I64>:
+
+		"""
+		Sort the collection using a comparator and return it.
+
+		Parameters:
+			comparator (Callable<Boolean,<I64,I64>>):
+				Returns true when first should come before second.
+
+		Returns:
+			Sortable<I64>:
+				This collection after sorting.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(1)
+		"""
+
+		I64 index = 1
+		while index < self.values.size:
+			I64 current = self.values.get( index )
+			I64 position = index - 1
+			while position >= 0 and comparator( current, self.values.get( position ) ):
+				self.values.set( position + 1, self.values.get( position ) )
+				position = position - 1
+			self.values.set( position + 1, current )
+			index = index + 1
+		return self
+
+	public function destroy( self ) -> Void:
+
+		"""
+		Release backing storage.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.values.destroy()
+
+public function sortThroughInterface( Sortable<I64> values ) -> Sortable<I64>:
+
+	"""
+	Invoke sort through an interface-typed reference.
+
+	Parameters:
+		values (Sortable<I64>):
+			Sortable collection.
+
+	Returns:
+		Sortable<I64>:
+			Sorted collection.
+
+	Complexity:
+		Time: O(n^2)
+		Space: O(1)
+	"""
+
+	return values.sort()
+
+public class SortableTest extends TestCase:
+
+	"""
+	Fixture tests for the Sortable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function SortableTest( self ) -> Void:
+
+		"""
+		Create the sortable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function assertSorted( self, SortableInts values, I64 expected0, I64 expected1, I64 expected2, I64 expected3, I64 expected4 ) -> Void:
+
+		"""
+		Assert a five-element sortable contains the expected ascending sequence.
+
+		Parameters:
+			values (SortableInts):
+				Sorted collection.
+			expected0 (I64): Expected value at index 0.
+			expected1 (I64): Expected value at index 1.
+			expected2 (I64): Expected value at index 2.
+			expected3 (I64): Expected value at index 3.
+			expected4 (I64): Expected value at index 4.
+
+		Raises:
+			AssertionError: When any element differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( expected0, values.get( 0 ), "sorted[0]" )
+		assertEqI64( expected1, values.get( 1 ), "sorted[1]" )
+		assertEqI64( expected2, values.get( 2 ), "sorted[2]" )
+		assertEqI64( expected3, values.get( 3 ), "sorted[3]" )
+		assertEqI64( expected4, values.get( 4 ), "sorted[4]" )
+
+	public function testSortUnordered( self ) -> Void:
+
+		"""
+		Verify sort orders an unordered collection ascending.
+
+		Raises:
+			AssertionError: When order is wrong.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(n)
+		"""
+
+		SortableInts values = new SortableInts()
+		values.add( 5 )
+		values.add( 1 )
+		values.add( 4 )
+		values.add( 2 )
+		values.add( 3 )
+		values.sort()
+		self.assertSorted( values, 1, 2, 3, 4, 5 )
+		values.destroy()
+
+	public function testSortAlreadySorted( self ) -> Void:
+
+		"""
+		Verify sort preserves an already sorted collection.
+
+		Raises:
+			AssertionError: When sorted input is disturbed.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(n)
+		"""
+
+		SortableInts values = new SortableInts()
+		values.add( 1 )
+		values.add( 2 )
+		values.add( 3 )
+		values.add( 4 )
+		values.add( 5 )
+		values.sort()
+		self.assertSorted( values, 1, 2, 3, 4, 5 )
+		values.destroy()
+
+	public function testSortReverseAndDuplicates( self ) -> Void:
+
+		"""
+		Verify sort handles reverse order and duplicate values.
+
+		Raises:
+			AssertionError: When ordering or duplicates are mishandled.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(n)
+		"""
+
+		SortableInts values = new SortableInts()
+		values.add( 3 )
+		values.add( 1 )
+		values.add( 3 )
+		values.add( 2 )
+		values.add( 1 )
+		values.sort()
+		self.assertSorted( values, 1, 1, 2, 3, 3 )
+		values.destroy()
+
+	public function testSortSingleAndEmpty( self ) -> Void:
+
+		"""
+		Verify sort is safe for single-element and empty collections.
+
+		Raises:
+			AssertionError: When single/empty cases fail.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(n)
+		"""
+
+		SortableInts single = new SortableInts()
+		single.add( 42 )
+		single.sort()
+		assertEqI64( 1, single.size(), "single size" )
+		assertEqI64( 42, single.get( 0 ), "single value unchanged" )
+		single.destroy()
+
+		SortableInts empty = new SortableInts()
+		empty.sort()
+		assertEqI64( 0, empty.size(), "empty size remains zero" )
+		empty.destroy()
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify sort works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch fails.
+
+		Complexity:
+			Time: O(n^2)
+			Space: O(n)
+		"""
+
+		SortableInts values = new SortableInts()
+		values.add( 9 )
+		values.add( 7 )
+		values.add( 8 )
+		values.add( 6 )
+		values.add( 10 )
+		sortThroughInterface( values )
+		assertTrue( values.get( 0 ) == 6 and values.get( 4 ) == 10, "interface sort bounds" )
+		self.assertSorted( values, 6, 7, 8, 9, 10 )
+		values.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every sortable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	SortableTest test = new SortableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "sort unordered", test, test.testSortUnordered )
+	suite.runCase( "sort already sorted", test, test.testSortAlreadySorted )
+	suite.runCase( "sort reverse and duplicates", test, test.testSortReverseAndDuplicates )
+	suite.runCase( "sort single and empty", test, test.testSortSingleAndEmpty )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-sortable.SortableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
