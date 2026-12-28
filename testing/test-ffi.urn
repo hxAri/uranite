@@ -247,30 +247,30 @@ public function testLibcurlFFICalls() -> Void:
     DynamicLibrary curl = new DynamicLibrary( LIBCURL_PATH )
     curl.open()
 
-    Callable<I64, <I64>> globalInit = curl.lookupSymbol( "curl_global_init" ) as Callable<I64, <I64>>
+    extern function(I64) -> I64 globalInit = curl.lookupSymbol( "curl_global_init" ) as extern function(I64) -> I64
     assertEqI64( 0, globalInit( CURL_GLOBAL_DEFAULT ), "curl_global_init succeeds" )
 
-    Callable<String, <>> version = curl.lookupSymbol( "curl_version" ) as Callable<String, <>>
+    extern function() -> String version = curl.lookupSymbol( "curl_version" ) as extern function() -> String
     assertTrue( stringLen( version() ) > 0, "curl_version returns a non-empty version string" )
 
-    Callable<I64, <>> easyInit = curl.lookupSymbol( "curl_easy_init" ) as Callable<I64, <>>
+    extern function() -> I64 easyInit = curl.lookupSymbol( "curl_easy_init" ) as extern function() -> I64
     I64 easyHandle = easyInit()
     assertTrue( easyHandle != 0, "curl_easy_init returns a non-null handle" )
 
-    Callable<I64, <I64, I64, String>> setOptionString = curl.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, String>>
+    extern function(I64, I64, String) -> I64 setOptionString = curl.lookupSymbol( "curl_easy_setopt" ) as extern function(I64, I64, String) -> I64
     assertEqI64( 0, setOptionString( easyHandle, CURLOPT_URL, LOCAL_SOURCE_URL ), "CURLOPT_URL is accepted" )
 
-    Callable<I64, <I64, I64, I64>> setOptionNumber = curl.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, I64>>
+    extern function(I64, I64, I64) -> I64 setOptionNumber = curl.lookupSymbol( "curl_easy_setopt" ) as extern function(I64, I64, I64) -> I64
     assertEqI64( 0, setOptionNumber( easyHandle, CURLOPT_NOBODY, 1 ), "CURLOPT_NOBODY is accepted" )
     assertEqI64( 0, setOptionNumber( easyHandle, CURLOPT_TIMEOUT, 10 ), "CURLOPT_TIMEOUT is accepted" )
 
-    Callable<I64, <I64>> perform = curl.lookupSymbol( "curl_easy_perform" ) as Callable<I64, <I64>>
+    extern function(I64) -> I64 perform = curl.lookupSymbol( "curl_easy_perform" ) as extern function(I64) -> I64
     assertEqI64( 0, perform( easyHandle ), "curl_easy_perform completes without error" )
 
-    Callable<Void, <I64>> easyCleanup = curl.lookupSymbol( "curl_easy_cleanup" ) as Callable<Void, <I64>>
+    extern function(I64) -> Void easyCleanup = curl.lookupSymbol( "curl_easy_cleanup" ) as extern function(I64) -> Void
     easyCleanup( easyHandle )
 
-    Callable<Void, <>> globalCleanup = curl.lookupSymbol( "curl_global_cleanup" ) as Callable<Void, <>>
+    extern function() -> Void globalCleanup = curl.lookupSymbol( "curl_global_cleanup" ) as extern function() -> Void
     globalCleanup()
 
     curl.close()
@@ -289,28 +289,28 @@ public class HttpbinFFITest extends TestCase:
     public DynamicLibrary curlLibrary
     """ Dynamic library handle loaded once per test method. """
 
-    public Callable<I64, <I64>> curlGlobalInit
+    public extern function(I64) -> I64 curlGlobalInit
     """ Typed curl_global_init function pointer. """
 
-    public Callable<I64, <>> curlEasyInit
+    public extern function() -> I64 curlEasyInit
     """ Typed curl_easy_init function pointer. """
 
-    public Callable<I64, <I64, I64, String>> curlSetOptionString
+    public extern function(I64, I64, String) -> I64 curlSetOptionString
     """ Typed curl_easy_setopt function pointer for string options. """
 
-    public Callable<I64, <I64, I64, I64>> curlSetOptionNumber
+    public extern function(I64, I64, I64) -> I64 curlSetOptionNumber
     """ Typed curl_easy_setopt function pointer for numeric options. """
 
-    public Callable<I64, <I64, I64, I64>> curlGetInfo
+    public extern function(I64, I64, I64) -> I64 curlGetInfo
     """ Typed curl_easy_getinfo function pointer using a pointer argument. """
 
-    public Callable<I64, <I64>> curlPerform
+    public extern function(I64) -> I64 curlPerform
     """ Typed curl_easy_perform function pointer. """
 
-    public Callable<Void, <I64>> curlEasyCleanup
+    public extern function(I64) -> Void curlEasyCleanup
     """ Typed curl_easy_cleanup function pointer. """
 
-    public Callable<Void, <>> curlGlobalCleanup
+    public extern function() -> Void curlGlobalCleanup
     """ Typed curl_global_cleanup function pointer. """
 
     public Boolean libraryOpened
@@ -331,14 +331,14 @@ public class HttpbinFFITest extends TestCase:
 
         parent( self.__qualified__ )
         self.curlLibrary = new DynamicLibrary( LIBCURL_PATH )
-        self.curlGlobalInit = 0 as Callable<I64, <I64>>
-        self.curlEasyInit = 0 as Callable<I64, <>>
-        self.curlSetOptionString = 0 as Callable<I64, <I64, I64, String>>
-        self.curlSetOptionNumber = 0 as Callable<I64, <I64, I64, I64>>
-        self.curlGetInfo = 0 as Callable<I64, <I64, I64, I64>>
-        self.curlPerform = 0 as Callable<I64, <I64>>
-        self.curlEasyCleanup = 0 as Callable<Void, <I64>>
-        self.curlGlobalCleanup = 0 as Callable<Void, <>>
+        self.curlGlobalInit = 0 as extern function(I64) -> I64
+        self.curlEasyInit = 0 as extern function() -> I64
+        self.curlSetOptionString = 0 as extern function(I64, I64, String) -> I64
+        self.curlSetOptionNumber = 0 as extern function(I64, I64, I64) -> I64
+        self.curlGetInfo = 0 as extern function(I64, I64, I64) -> I64
+        self.curlPerform = 0 as extern function(I64) -> I64
+        self.curlEasyCleanup = 0 as extern function(I64) -> Void
+        self.curlGlobalCleanup = 0 as extern function() -> Void
         self.libraryOpened = False
 
     private function globalInit( self, I64 flags ) -> I64:
@@ -359,7 +359,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <I64>> initializer = self.curlGlobalInit
+        extern function(I64) -> I64 initializer = self.curlGlobalInit
         return initializer( flags )
 
     private function easyInit( self ) -> I64:
@@ -376,7 +376,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <>> initializer = self.curlEasyInit
+        extern function() -> I64 initializer = self.curlEasyInit
         return initializer()
 
     private function setOptionString( self, I64 handle, I64 option, String value ) -> I64:
@@ -401,7 +401,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <I64, I64, String>> setter = self.curlSetOptionString
+        extern function(I64, I64, String) -> I64 setter = self.curlSetOptionString
         return setter( handle, option, value )
 
     private function setOptionNumber( self, I64 handle, I64 option, I64 value ) -> I64:
@@ -426,7 +426,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <I64, I64, I64>> setter = self.curlSetOptionNumber
+        extern function(I64, I64, I64) -> I64 setter = self.curlSetOptionNumber
         return setter( handle, option, value )
 
     private function getInfo( self, I64 handle, I64 info, I64 valuePointer ) -> I64:
@@ -451,7 +451,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <I64, I64, I64>> reader = self.curlGetInfo
+        extern function(I64, I64, I64) -> I64 reader = self.curlGetInfo
         return reader( handle, info, valuePointer )
 
     private function perform( self, I64 handle ) -> I64:
@@ -472,7 +472,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <I64>> runner = self.curlPerform
+        extern function(I64) -> I64 runner = self.curlPerform
         return runner( handle )
 
     private function easyCleanup( self, I64 handle ) -> Void:
@@ -489,7 +489,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<Void, <I64>> cleanup = self.curlEasyCleanup
+        extern function(I64) -> Void cleanup = self.curlEasyCleanup
         cleanup( handle )
 
     private function globalCleanup( self ) -> Void:
@@ -502,7 +502,7 @@ public class HttpbinFFITest extends TestCase:
             Space: O(1)
         """
 
-        Callable<Void, <>> cleanup = self.curlGlobalCleanup
+        extern function() -> Void cleanup = self.curlGlobalCleanup
         cleanup()
 
     public override function setUp( self ) -> Void:
@@ -524,14 +524,14 @@ public class HttpbinFFITest extends TestCase:
         self.curlLibrary.open()
         self.libraryOpened = True
 
-        self.curlGlobalInit = self.curlLibrary.lookupSymbol( "curl_global_init" ) as Callable<I64, <I64>>
-        self.curlEasyInit = self.curlLibrary.lookupSymbol( "curl_easy_init" ) as Callable<I64, <>>
-        self.curlSetOptionString = self.curlLibrary.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, String>>
-        self.curlSetOptionNumber = self.curlLibrary.lookupSymbol( "curl_easy_setopt" ) as Callable<I64, <I64, I64, I64>>
-        self.curlGetInfo = self.curlLibrary.lookupSymbol( "curl_easy_getinfo" ) as Callable<I64, <I64, I64, I64>>
-        self.curlPerform = self.curlLibrary.lookupSymbol( "curl_easy_perform" ) as Callable<I64, <I64>>
-        self.curlEasyCleanup = self.curlLibrary.lookupSymbol( "curl_easy_cleanup" ) as Callable<Void, <I64>>
-        self.curlGlobalCleanup = self.curlLibrary.lookupSymbol( "curl_global_cleanup" ) as Callable<Void, <>>
+        self.curlGlobalInit = self.curlLibrary.lookupSymbol( "curl_global_init" ) as extern function(I64) -> I64
+        self.curlEasyInit = self.curlLibrary.lookupSymbol( "curl_easy_init" ) as extern function() -> I64
+        self.curlSetOptionString = self.curlLibrary.lookupSymbol( "curl_easy_setopt" ) as extern function(I64, I64, String) -> I64
+        self.curlSetOptionNumber = self.curlLibrary.lookupSymbol( "curl_easy_setopt" ) as extern function(I64, I64, I64) -> I64
+        self.curlGetInfo = self.curlLibrary.lookupSymbol( "curl_easy_getinfo" ) as extern function(I64, I64, I64) -> I64
+        self.curlPerform = self.curlLibrary.lookupSymbol( "curl_easy_perform" ) as extern function(I64) -> I64
+        self.curlEasyCleanup = self.curlLibrary.lookupSymbol( "curl_easy_cleanup" ) as extern function(I64) -> Void
+        self.curlGlobalCleanup = self.curlLibrary.lookupSymbol( "curl_global_cleanup" ) as extern function() -> Void
 
         assertEqI64( 0, self.globalInit( CURL_GLOBAL_DEFAULT ), "curl_global_init succeeds for httpbin tests" )
 
