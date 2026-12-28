@@ -1,34 +1,277 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-multipliable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/multipliable.urn (Multipliable<T> contract:
+# multiplication, identity/zero, negative values, chaining, and interface
+# dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-multipliable
+
 from uranite.operators.multipliable import Multipliable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
 
-public class Val implements Multipliable<Val>:
-    
-    public Int value
-    
-    public function Val( self, Int value ) -> Void:
-        self.value = value
-    
-    public function multiply( self, Val other ) -> Val:
-        return new Val( self.value * other.value )
+public class MultipliableInt implements Multipliable<MultipliableInt>:
+
+	"""
+	Concrete integer value implementing the Multipliable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function MultipliableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a multipliable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function multiply( self, MultipliableInt other ) -> MultipliableInt:
+
+		"""
+		Compute product of this value and another.
+
+		Parameters:
+			other (MultipliableInt):
+				Right-hand operand.
+
+		Returns:
+			MultipliableInt:
+				Product wrapper.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new MultipliableInt( self.value * other.value )
+
+	public function getValue( self ) -> I64:
+
+		"""
+		Return the wrapped integer value.
+
+		Returns:
+			I64:
+				The stored payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+public function multiplyThroughInterface( Multipliable<MultipliableInt> left, MultipliableInt right ) -> MultipliableInt:
+
+	"""
+	Invoke multiply through an interface-typed reference.
+
+	Parameters:
+		left (Multipliable<MultipliableInt>):
+			Left operand viewed as Multipliable.
+		right (MultipliableInt):
+			Right operand.
+
+	Returns:
+		MultipliableInt:
+			Product from interface dispatch.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.multiply( right )
+
+public class MultipliableTest extends TestCase:
+
+	"""
+	Fixture tests for the Multipliable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function MultipliableTest( self ) -> Void:
+
+		"""
+		Create the multipliable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testDirectMultiplication( self ) -> Void:
+
+		"""
+		Verify direct multiply() returns the product.
+
+		Raises:
+			AssertionError: When the product is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		MultipliableInt left = new MultipliableInt( 6 )
+		MultipliableInt right = new MultipliableInt( 7 )
+		assertEqI64( 42, left.multiply( right ).getValue(), "6 * 7 equals 42" )
+		assertEqI64( 6, left.getValue(), "left unchanged" )
+		MultipliableInt symbolResult = left * right
+		assertEqI64( 42, symbolResult.getValue(), "operator * 6 * 7 equals 42" )
+
+	public function testIdentityAndZero( self ) -> Void:
+
+		"""
+		Verify multiplication by one and zero.
+
+		Raises:
+			AssertionError: When identity/zero rules fail.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		MultipliableInt value = new MultipliableInt( 99 )
+		assertEqI64( 99, value.multiply( new MultipliableInt( 1 ) ).getValue(), "value * 1 preserves value" )
+		assertEqI64( 0, value.multiply( new MultipliableInt( 0 ) ).getValue(), "value * 0 is 0" )
+		assertEqI64( 0, new MultipliableInt( 0 ).multiply( value ).getValue(), "0 * value is 0" )
+
+	public function testNegativeValues( self ) -> Void:
+
+		"""
+		Verify multiplication with negative operands.
+
+		Raises:
+			AssertionError: When signed multiplication is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( -12, new MultipliableInt( -3 ).multiply( new MultipliableInt( 4 ) ).getValue(), "-3 * 4" )
+		assertEqI64( 12, new MultipliableInt( -3 ).multiply( new MultipliableInt( -4 ) ).getValue(), "-3 * -4" )
+
+	public function testChainedMultiplication( self ) -> Void:
+
+		"""
+		Verify chained multiply() calls accumulate.
+
+		Raises:
+			AssertionError: When chained product is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		MultipliableInt result = new MultipliableInt( 2 ).multiply( new MultipliableInt( 3 ) ).multiply( new MultipliableInt( 4 ) )
+		assertEqI64( 24, result.getValue(), "2*3*4 equals 24" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify multiply works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		MultipliableInt left = new MultipliableInt( 11 )
+		MultipliableInt right = new MultipliableInt( 9 )
+		assertEqI64( 99, multiplyThroughInterface( left, right ).getValue(), "interface multiply" )
 
 public function main() -> I32:
-    putsln( "Multipliable Tests" )
-    Val a = new Val( 7 )
-    Val b = new Val( 6 )
-    Val c = a * b
-    assertEqualI64( 42, c.value, "7*6=42" )
-    Val zero = new Val( 0 )
-    Val d = a * zero
-    assertEqualI64( 0, d.value, "multiply by zero" )
-    Val one = new Val( 1 )
-    Val e = a * one
-    assertEqualI64( 7, e.value, "multiply by one" )
-    Val neg = new Val( -3 )
-    Val f = a * neg
-    assertEqualI64( -21, f.value, "multiply negative" )
-    putsln( "multiply OK" )
-    putsln( "All Multipliable tests passed" )
-    return 0
+
+	"""
+	Run every multipliable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	MultipliableTest test = new MultipliableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "direct multiplication", test, test.testDirectMultiplication )
+	suite.runCase( "identity and zero", test, test.testIdentityAndZero )
+	suite.runCase( "negative values", test, test.testNegativeValues )
+	suite.runCase( "chained multiplication", test, test.testChainedMultiplication )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-multipliable.MultipliableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
