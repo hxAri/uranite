@@ -25,58 +25,8 @@ from uranite.errors.error import Error
 
 public class SubprocessError extends Error:
 
-	"""
-	Raised when a subprocess operation fails.
-	"""
-
-	public function SubprocessError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Create a subprocess error.
-
-		Parameters:
-			message (String):
-				Human-readable description of the failure.
-			code (I64):
-				Numeric error code.
-			cause (?Error):
-				Optional underlying cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
-
-
-public class PipeError extends Error:
-
-	"""
-	Raised when a pipe operation fails.
-	"""
-
-	public function PipeError( self, String message, I64 code, ?Error cause ) -> Void:
-
-		"""
-		Create a pipe error.
-
-		Parameters:
-			message (String):
-				Human-readable description of the failure.
-			code (I64):
-				Numeric error code.
-			cause (?Error):
-				Optional underlying cause.
-
-		Complexity:
-			Time: O(1)
-			Space: O(1)
-		"""
-
-		parent( message, code, cause )
+	""" Raised when a subprocess operation fails """
 
 export {
-	PipeError,
 	SubprocessError
 }
