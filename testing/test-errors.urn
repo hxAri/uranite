@@ -1,0 +1,1458 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-errors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/errors (Error, Exception, Throwable, Warning, Frame,
+# Traceback) and the complete raise/raises/try/except/finally language
+# scenarios, including raises inside async functions, async methods, async
+# properties, async functions called without await, and errors raised from
+# callables passed into fibers, OS threads, thread pools, and process pools.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-errors
+
+from uranite.errors.error import Error
+from uranite.errors.exception import Exception
+from uranite.errors.throwable import Throwable, formatThrowable, formatter
+from uranite.errors.traceback.frame import Frame
+from uranite.errors.traceback.traceback import Traceback, TracebackIterator
+from uranite.errors.warning import Warning
+from uranite.concurrent.fiber.fiber import Fiber, FiberError, fiberSuspend
+from uranite.concurrent.sync.atomic import AtomicBoolean, AtomicI64
+from uranite.concurrent.thread import {
+	FUTURE_ERROR,
+	FUTURE_PENDING,
+	Future,
+	FutureBase,
+	JoinHandle,
+	PoolHandle,
+	PoolTask,
+	POOL_TASK_FAILED,
+	TaskSubmitter0,
+	Thread,
+	ThreadError,
+	ThreadPoisonError,
+	ThreadPoolExecutor,
+	ThreadRuntime
+}
+from uranite.functions.builtin import contains, endsWith, split
+from uranite.functions.runtime import {
+	uraniteThreadCreate,
+	uraniteThreadDestroy,
+	uraniteThreadId,
+	uraniteThreadJoin
+}
+from uranite.io.syscall import memoryToPtr, writeI64At
+from uranite.memory.memory import Memory
+from uranite.os.ipc.shared-memory import SharedRegion
+from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.process.errors import ProcessError, ProcessPoolError
+from uranite.os.process.executor import ProcessPoolExecutor, ProcessSubmitter0
+from uranite.os.process.future import {
+	ProcessFuture,
+	ProcessFutureBase,
+	ProcessFutureState
+}
+from uranite.os.process.pool import {
+	POOL_PROC_FAILED,
+	ProcessPoolHandle,
+	ProcessPoolTask
+}
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.os.subprocess.errors import SubprocessError
+from uranite.os.time.clock import SystemClock
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public function syncThrower( I64 code ) -> I64 raises Exception | Error:
+
+	"""
+	Raise Exception for a positive code, Error for a negative code, and
+	return the code unchanged when it is zero.
+
+	Parameters:
+		code (I64):
+			Value selecting success, Exception, or Error.
+
+	Returns:
+		I64:
+			The code when it is zero.
+
+	Raises:
+		Exception: When code is positive.
+		Error: When code is negative.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	if code > 0:
+		raise new Exception( "positive code", code )
+	if code < 0:
+		raise new Error( "negative code", code )
+	return code
+
+public function recursiveThrower( I64 depth ) -> I64 raises Exception:
+
+	"""
+	Recurse to the bottom of the call stack and raise an Exception there so
+	the runtime captures multiple traceback frames.
+
+	Parameters:
+		depth (I64):
+			Number of recursive calls before raising.
+
+	Returns:
+		I64:
+			Never returns for non-negative depths that reach the base case.
+
+	Raises:
+		Exception: When depth reaches zero.
+
+	Complexity:
+		Time: O(depth)
+		Space: O(depth)
+	"""
+
+	if depth == 0:
+		raise new Exception( "bottom", 8 )
+	return recursiveThrower( depth - 1 )
+
+async function asyncFunctionThrower() -> Future<I64>:
+
+	"""
+	Raise an Exception from an async function that does not declare a
+	raises clause so it can also be called without await.
+
+	Returns:
+		Future<I64>:
+			Never resolves with a value.
+
+	Raises:
+		Exception: Always, with code 71 when awaited.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	raise new Exception( "async function failure", 71 )
+
+async function asyncVoidThrower() -> Future<Void>:
+
+	"""
+	Raise a Warning from a void async function.
+
+	Returns:
+		Future<Void>:
+			Never resolves normally.
+
+	Raises:
+		Warning: Always, with code 72 when awaited.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	raise new Warning( "async void warning", 72 )
+
+async function asyncSuccess() -> Future<I64>:
+
+	"""
+	Resolve an async function normally so typed except and finally clauses
+	can be exercised on the non-throwing async path.
+
+	Returns:
+		Future<I64>:
+			The resolved value 64.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return 64
+
+async function declaredAsyncThrower() -> Future<I64> raises Exception:
+
+	"""
+	Raise an Exception from an async function with an explicit raises
+	clause.
+
+	Returns:
+		Future<I64>:
+			Never resolves with a value.
+
+	Raises:
+		Exception: Always, with code 73 when awaited.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	raise new Exception( "declared async failure", 73 )
+
+private function fiberErrorEntry() -> I64:
+
+	"""
+	Fiber entry that raises an Error, catches it with a typed except clause,
+	and runs a finally clause before returning a combined marker.
+
+	Returns:
+		I64:
+			The Error code times ten plus the control-flow marker (1021).
+
+	Raises:
+		Error: Raised internally and caught by this entry function.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 marker = 0
+	I64 code = 0
+	try:
+		raise new Error( "fiber error", 101 )
+		marker = 100
+	except Error as errorFailure:
+		code = errorFailure.getCode()
+		marker = marker + 1
+	finally:
+		marker = marker + 10
+	return code * 10 + marker
+
+private function fiberSuspendChainedEntry() -> I64:
+
+	"""
+	Fiber entry that first yields a suspend value, then raises a chained
+	Warning-to-Error cause pair and catches the outer Error.
+
+	Returns:
+		I64:
+			The resume value plus the outer Error code times 100.
+
+	Raises:
+		Warning: Raised internally as the cause of the outer Error.
+		Error: Raised internally and caught by this entry function.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 resumeValue = fiberSuspend( 11 )
+	I64 result = 0
+	try:
+		try:
+			raise new Warning( "fiber cause", 1 )
+		except Warning as warningCause:
+			raise new Error( "fiber effect", 2, warningCause )
+	except Error as errorEffect:
+		result = resumeValue + errorEffect.getCode() * 100
+	return result
+
+private function osThreadCatchesErrorEntry( I64 slotAddr ) -> Void:
+
+	"""
+	OS thread entry that raises an Error, catches it with typed except and
+	finally, and writes the observed code, line, traceback flag, and finally
+	marker into a caller-owned I64 slot.
+
+	Parameters:
+		slotAddr (I64):
+			Address of a four-element I64 buffer owned by the caller.
+
+	Raises:
+		Error: Raised internally and caught by this entry function.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	I64 code = 0
+	I64 line = 0
+	I64 hasTraceback = 0
+	I64 finallyMarker = 0
+	try:
+		raise new Error( "os thread worker boom", 87 )
+	except Error as errorFailure:
+		code = errorFailure.getCode()
+		line = errorFailure.getLine()
+		if errorFailure.getTraceback() != None:
+			hasTraceback = 1
+	finally:
+		finallyMarker = 1
+	writeI64At( slotAddr, 0, code )
+	writeI64At( slotAddr, 8, line )
+	writeI64At( slotAddr, 16, hasTraceback )
+	writeI64At( slotAddr, 24, finallyMarker )
+
+private function threadPoolRaisingEntry() -> I64:
+
+	"""
+	Callable passed to a thread pool executor that always raises an Exception.
+
+	Returns:
+		I64:
+			Never returns a value.
+
+	Raises:
+		Exception: Always, with code 91.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	raise new Exception( "thread worker boom", 91 )
+
+private function processPoolRaisingEntry() -> I64:
+
+	"""
+	Callable passed to a process pool executor that always raises an Exception.
+
+	Returns:
+		I64:
+			Never returns a value.
+
+	Raises:
+		Exception: Always, with code 93.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	raise new Exception( "process worker boom", 93 )
+
+public class ErrorProbe:
+
+	"""
+	Fixture helper exposing sync and async callables that raise throwables.
+	"""
+
+	public I64 threshold
+	""" Threshold above which check raises an Exception. """
+
+	public function ErrorProbe( self, I64 threshold ) -> Void:
+
+		"""
+		Create a probe with the given failure threshold.
+
+		Parameters:
+			threshold (I64):
+				Value at or above which check raises.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.threshold = threshold
+
+	public function check( self, I64 value ) -> I64 raises Exception:
+
+		"""
+		Return the value or raise an Exception when it reaches the
+		threshold.
+
+		Parameters:
+			value (I64):
+				Value to inspect.
+
+		Returns:
+			I64:
+				The value when below the threshold.
+
+		Raises:
+			Exception: When value is at or above the threshold.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		if value >= self.threshold:
+			raise new Exception( "threshold exceeded", value )
+		return value
+
+	public property trap( self ) -> I64 raises Exception:
+
+		"""
+		Sync property that always raises an Exception.
+
+		Returns:
+			I64:
+				Never returns a value.
+
+		Raises:
+			Exception: Always, with code 99.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		raise new Exception( "property trap", 99 )
+
+	public async function asyncFail( self ) -> Future<I64>:
+
+		"""
+		Async method that raises an Error.
+
+		Returns:
+			Future<I64>:
+				Never resolves with a value.
+
+		Raises:
+			Error: Always, with code 81 when awaited.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		raise new Error( "async method failure", 81 )
+
+	public async property asyncTrap( self ) -> Future<I64>:
+
+		"""
+		Async property that raises an Exception.
+
+		Returns:
+			Future<I64>:
+				Never resolves with a value.
+
+		Raises:
+			Exception: Always, with code 82 when awaited.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		raise new Exception( "async property failure", 82 )
+
+public class StdlibErrorsTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlibs/errors modules and exception control flow.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public I64 asyncCaughtCount
+	""" Number of generic async catches recorded by captureAsyncScenarios. """
+
+	public I64 asyncDeclaredCatchCount
+	""" Number of catches of the raises-declared async function. """
+
+	public I64 asyncFinallyCount
+	""" Number of finally executions recorded by captureAsyncScenarios. """
+
+	public I64 asyncSuccessValue
+	""" Value resolved by the non-throwing async path. """
+
+	public I64 asyncSuccessCatchCount
+	""" Number of typed catches on the non-throwing async path. """
+
+	public ErrorProbe probe
+	""" Shared sync/async raising helper owned by this fixture. """
+
+	public function StdlibErrorsTest( self ) -> Void:
+
+		"""
+		Create the errors test fixture with zeroed counters and a probe.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+		self.asyncCaughtCount = 0
+		self.asyncDeclaredCatchCount = 0
+		self.asyncFinallyCount = 0
+		self.asyncSuccessValue = 0
+		self.asyncSuccessCatchCount = 0
+		self.probe = new ErrorProbe( 5 )
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each error test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each error test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public async function captureAsyncScenarios( self ) -> Future<Void>:
+
+		"""
+		Await every async raising callable using generic except clauses and
+		finally blocks, recording the observed catch and finally counts.
+
+		Returns:
+			Future<Void>:
+				Completes after all async scenarios have been observed.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.asyncCaughtCount = 0
+		self.asyncDeclaredCatchCount = 0
+		self.asyncFinallyCount = 0
+		self.asyncSuccessValue = 0
+		self.asyncSuccessCatchCount = 0
+
+		try:
+			I64 functionResult = await asyncFunctionThrower()
+		except as functionFailure:
+			self.asyncCaughtCount++
+		finally:
+			self.asyncFinallyCount++
+
+		try:
+			await asyncVoidThrower()
+		except as voidFailure:
+			self.asyncCaughtCount++
+		finally:
+			self.asyncFinallyCount++
+
+		try:
+			I64 methodResult = await self.probe.asyncFail()
+		except as methodFailure:
+			self.asyncCaughtCount++
+		finally:
+			self.asyncFinallyCount++
+
+		try:
+			I64 propertyResult = await self.probe.asyncTrap
+		except as propertyFailure:
+			self.asyncCaughtCount++
+		finally:
+			self.asyncFinallyCount++
+
+		try:
+			I64 declaredResult = await declaredAsyncThrower()
+		except as declaredFailure:
+			self.asyncDeclaredCatchCount++
+		finally:
+			self.asyncFinallyCount++
+
+		try:
+			I64 resolvedValue = await asyncSuccess()
+			self.asyncSuccessValue = resolvedValue
+		except Exception as successFailure:
+			self.asyncSuccessCatchCount++
+		finally:
+			self.asyncFinallyCount++
+
+	public function testErrorConstructorsAndAccessors( self ) -> Void:
+
+		"""
+		Verify all Error constructors and diagnostic accessors.
+
+		Raises:
+			AssertionError: When an Error accessor returns an unexpected value.
+		"""
+
+		Error minimal = new Error( "minimal" )
+		assertEqStr( "minimal", minimal.getMessage(), "message-only Error message" )
+		assertEqI64( 0, minimal.getCode(), "message-only Error code defaults to zero" )
+		assertEqStr( "<unknown>", minimal.getFile(), "message-only Error file default" )
+		assertEqI64( 0, minimal.getLine(), "message-only Error line default" )
+		assertTrue( minimal.getPrevious() == None, "message-only Error has no cause" )
+		assertTrue( minimal.getTraceback() == None, "message-only Error has no traceback" )
+		assertEqStr( "Error: 0: minimal", minimal.toString(), "message-only Error toString" )
+
+		Error coded = new Error( "coded", 12 )
+		assertEqStr( "coded", coded.getMessage(), "coded Error message" )
+		assertEqI64( 12, coded.getCode(), "coded Error code" )
+		assertEqStr( "Error: 12: coded", coded.toString(), "coded Error toString" )
+
+		Exception cause = new Exception( "root", 3 )
+		Error chained = new Error( "effect", 12, cause )
+		assertEqI64( 12, chained.getCode(), "chained Error code" )
+		assertTrue( chained.getPrevious() != None, "chained Error has a cause" )
+		assertEqStr( "root", chained.getPrevious().getMessage(), "chained Error cause message" )
+		assertEqI64( 3, chained.getPrevious().getCode(), "chained Error cause code" )
+		assertEqStr( "Error: 3: root\n\nThe above exception was the direct cause of the following exception:\n\nError: 12: effect", chained.toString(), "chained Error toString" )
+
+	public function testExceptionConstructorsAndAccessors( self ) -> Void:
+
+		"""
+		Verify all Exception constructors and diagnostic accessors.
+
+		Raises:
+			AssertionError: When an Exception accessor returns an unexpected value.
+		"""
+
+		Exception minimal = new Exception( "minimal" )
+		assertEqStr( "minimal", minimal.getMessage(), "message-only Exception message" )
+		assertEqI64( 0, minimal.getCode(), "message-only Exception code defaults to zero" )
+		assertEqStr( "<unknown>", minimal.getFile(), "message-only Exception file default" )
+		assertEqI64( 0, minimal.getLine(), "message-only Exception line default" )
+		assertTrue( minimal.getPrevious() == None, "message-only Exception has no cause" )
+		assertTrue( minimal.getTraceback() == None, "message-only Exception has no traceback" )
+		assertEqStr( "Exception: 0: minimal", minimal.toString(), "message-only Exception toString" )
+
+		Exception coded = new Exception( "coded", 21 )
+		assertEqI64( 21, coded.getCode(), "coded Exception code" )
+		assertEqStr( "Exception: 21: coded", coded.toString(), "coded Exception toString" )
+
+		Error cause = new Error( "fatal root", 4 )
+		Exception chained = new Exception( "recoverable", 21, cause )
+		assertTrue( chained.getPrevious() != None, "chained Exception has a cause" )
+		assertEqStr( "fatal root", chained.getPrevious().getMessage(), "chained Exception cause message" )
+		assertEqI64( 4, chained.getPrevious().getCode(), "chained Exception cause code" )
+
+	public function testWarningConstructorsAndAccessors( self ) -> Void:
+
+		"""
+		Verify all Warning constructors and diagnostic accessors.
+
+		Raises:
+			AssertionError: When a Warning accessor returns an unexpected value.
+		"""
+
+		Warning minimal = new Warning( "minimal" )
+		assertEqStr( "minimal", minimal.getMessage(), "message-only Warning message" )
+		assertEqI64( 0, minimal.getCode(), "message-only Warning code defaults to zero" )
+		assertEqStr( "<unknown>", minimal.getFile(), "message-only Warning file default" )
+		assertEqI64( 0, minimal.getLine(), "message-only Warning line default" )
+		assertTrue( minimal.getPrevious() == None, "message-only Warning has no cause" )
+		assertTrue( minimal.getTraceback() == None, "message-only Warning has no traceback" )
+		assertEqStr( "Warning: 0: minimal", minimal.toString(), "message-only Warning toString" )
+
+		Warning coded = new Warning( "coded", 33 )
+		assertEqI64( 33, coded.getCode(), "coded Warning code" )
+		assertEqStr( "Warning: 33: coded", coded.toString(), "coded Warning toString" )
+
+		Warning cause = new Warning( "early warning", 1 )
+		Warning chained = new Warning( "later warning", 33, cause )
+		assertTrue( chained.getPrevious() != None, "chained Warning has a cause" )
+		assertEqStr( "early warning", chained.getPrevious().getMessage(), "chained Warning cause message" )
+		assertEqI64( 1, chained.getPrevious().getCode(), "chained Warning cause code" )
+
+	public function testFormatThrowableChainAndNone( self ) -> Void:
+
+		"""
+		Verify formatThrowable on None, single throwables, and multi-level
+		cause chains using the supplied prefix.
+
+		Raises:
+			AssertionError: When a formatted throwable chain differs.
+		"""
+
+		assertEqStr( "", formatThrowable( None, "Error" ), "formatThrowable of None is empty" )
+		Exception single = new Exception( "recover", 8 )
+		assertEqStr( "Prefix: 8: recover", formatThrowable( single, "Prefix" ), "formatThrowable uses the supplied prefix" )
+
+		Warning root = new Warning( "root", 1 )
+		Exception middle = new Exception( "middle", 2, root )
+		Error top = new Error( "top", 3, middle )
+		String expected = "Error: 1: root\n\nThe above exception was the direct cause of the following exception:\n\nError: 2: middle\n\nThe above exception was the direct cause of the following exception:\n\nError: 3: top"
+		assertEqStr( expected, formatThrowable( top, "Error" ), "formatThrowable walks the whole cause chain" )
+		String warningChain = "Warning: 1: root\n\nThe above exception was the direct cause of the following exception:\n\nWarning: 2: middle\n\nThe above exception was the direct cause of the following exception:\n\nWarning: 3: top"
+		assertEqStr( warningChain, formatThrowable( top, "Warning" ), "formatThrowable applies the same prefix to every chain element" )
+
+	public function testFormatterDiagnosticString( self ) -> Void:
+
+		"""
+		Verify formatter emits the exact ANSI-styled diagnostic string.
+
+		Raises:
+			AssertionError: When the formatted diagnostic differs.
+		"""
+
+		String expected = "\x1b[1;38;5;244mfoo.urn on line 42:\x1b[0m\x1b[1;38;5;240m\n  [Error\x1b[1;38;5;240m]: 5:\x1b[0m\x1b[1;38;5;69m bad\x1b[0m\x1b[1;38;5;240m\n    Error: bad in foo.urn on line 42\x1b[0m"
+		assertEqStr( expected, formatter( "Error", 5, "foo.urn", 42, "bad" ), "formatter emits exact ANSI diagnostic" )
+
+	public function testFrameFieldsAndFormatting( self ) -> Void:
+
+		"""
+		Verify Frame stores its four fields and formats the source location.
+
+		Raises:
+			AssertionError: When a frame field or formatted frame differs.
+		"""
+
+		Frame frame = new Frame( "a.urn", 12, "run", "uranite.example" )
+		assertEqStr( "a.urn", frame.filename, "frame filename" )
+		assertEqI64( 12, frame.lineno, "frame line number" )
+		assertEqStr( "run", frame.functionName, "frame function name" )
+		assertEqStr( "uranite.example", frame.moduleName, "frame module name" )
+		assertEqStr( "  File \"a.urn\", line 12, in run", frame.toString(), "frame toString omits module name" )
+
+		Frame second = new Frame( "b.urn", 34, "main", "uranite.example" )
+		assertEqStr( "  File \"b.urn\", line 34, in main", second.toString(), "second frame toString" )
+
+	public function testTracebackBufferIterationAndFormatting( self ) -> Void:
+
+		"""
+		Verify Traceback length, indexed access, iterator traversal, for-in
+		iteration, and rendering over a frame buffer.
+
+		Raises:
+			AssertionError: When a Traceback accessor or rendering differs.
+		"""
+
+		Memory<Frame> buffer = new Memory<Frame>( 3 )
+		buffer.set( 0, new Frame( "one.urn", 1, "alpha", "pkg" ) )
+		buffer.set( 1, new Frame( "two.urn", 2, "beta", "pkg" ) )
+		buffer.set( 2, new Frame( "three.urn", 3, "gamma", "pkg" ) )
+		Traceback traceback = new Traceback( buffer, 3 )
+		assertEqI64( 3, traceback.length, "traceback length matches frame count" )
+		assertEqStr( "two.urn", traceback.get( 1 ).filename, "indexed frame lookup" )
+
+		TracebackIterator iterator = traceback.iterator
+		assertTrue( iterator.has, "iterator starts with frames remaining" )
+		Frame firstFrame = iterator.next
+		assertEqStr( "one.urn", firstFrame.filename, "first iterator frame filename" )
+		assertEqStr( "alpha", firstFrame.functionName, "first iterator frame function" )
+		assertEqI64( 1, firstFrame.lineno, "first iterator frame line" )
+		assertEqStr( "pkg", firstFrame.moduleName, "first iterator frame module" )
+		Frame secondFrame = iterator.next
+		assertEqStr( "two.urn", secondFrame.filename, "second iterator frame filename" )
+		Frame thirdFrame = iterator.next
+		assertEqStr( "three.urn", thirdFrame.filename, "third iterator frame filename" )
+		assertFalse( iterator.has, "iterator is exhausted after three frames" )
+
+		I64 lineSum = 0
+		I64 frameCount = 0
+		for Frame frame in traceback:
+			lineSum = lineSum + frame.lineno
+			frameCount++
+		assertEqI64( 3, frameCount, "for-in iteration visits every frame" )
+		assertEqI64( 6, lineSum, "for-in iteration reads every frame line" )
+		assertEqStr( "  File \"one.urn\", line 1, in alpha\x0a  File \"two.urn\", line 2, in beta\x0a  File \"three.urn\", line 3, in gamma", traceback.toString(), "traceback toString joins frame renderings" )
+
+		Memory<Frame> emptyBuffer = new Memory<Frame>( 0 )
+		Traceback empty = new Traceback( emptyBuffer, 0 )
+		assertEqI64( 0, empty.length, "empty traceback has zero length" )
+		assertEqStr( "", empty.toString(), "empty traceback renders as empty string" )
+		assertFalse( empty.iterator.has, "empty traceback iterator has no frames" )
+
+	public function testLiveTracebackCapturedOnRaise( self ) -> Void:
+
+		"""
+		Verify the runtime attaches source file, line, and a multi-frame
+		traceback when an Exception is raised and caught.
+
+		Raises:
+			AssertionError: When runtime throwable metadata is missing.
+		"""
+
+		try:
+			I64 result = recursiveThrower( 2 )
+		except Exception as error:
+			assertEqI64( 8, error.getCode(), "caught Exception code" )
+			assertEqStr( "bottom", error.getMessage(), "caught Exception message" )
+			assertTrue( endsWith( error.getFile(), "test-errors.urn" ), "caught Exception file is this test file" )
+			assertTrue( error.getLine() > 0, "caught Exception line is positive" )
+			assertTrue( error.getTraceback() != None, "caught Exception has a traceback" )
+			Traceback traceback = error.getTraceback()
+			assertTrue( traceback.length >= 6, "traceback includes callers and recursive frames" )
+			I64 lastIndex = traceback.length - 1
+			assertEqStr( "recursiveThrower", traceback.get( lastIndex ).functionName, "innermost frame is the raise site" )
+			assertTrue( endsWith( traceback.get( lastIndex ).filename, "test-errors.urn" ), "innermost frame belongs to this test file" )
+			assertTrue( traceback.get( lastIndex ).lineno > 0, "innermost frame line is positive" )
+			assertTrue( contains( traceback.toString(), "recursiveThrower" ), "traceback rendering contains the raise function" )
+			assertTrue( contains( error.toString(), "Exception: 8: bottom" ), "Exception toString includes diagnostic header" )
+
+	public function testRaiseTypedExceptDispatch( self ) -> Void:
+
+		"""
+		Verify typed except clauses dispatch to the matching concrete
+		throwable type and interface fallback.
+
+		Raises:
+			AssertionError: When an except clause selects the wrong handler.
+		"""
+
+		String selected = ""
+		try:
+			raise new Warning( "warn", 3 )
+		except Exception as exceptionFailure:
+			selected = "exception:" + exceptionFailure.getMessage()
+		except Error as errorFailure:
+			selected = "error:" + errorFailure.getMessage()
+		except Warning as warningFailure:
+			selected = "warning:" + warningFailure.getMessage()
+		except Throwable as throwableFailure:
+			selected = "throwable:" + throwableFailure.getMessage()
+		assertEqStr( "warning:warn", selected, "Warning selects its own handler" )
+
+		try:
+			raise new Error( "fatal", 4 )
+		except Exception as exceptionFailure:
+			selected = "exception"
+		except Error as errorFailure:
+			selected = "error:" + errorFailure.getMessage()
+		except Warning as warningFailure:
+			selected = "warning"
+		except Throwable as throwableFailure:
+			selected = "throwable"
+		assertEqStr( "error:fatal", selected, "Error skips non-matching Exception clause" )
+
+		try:
+			raise new Exception( "recoverable", 5 )
+		except Throwable as throwableFailure:
+			selected = "throwable:" + throwableFailure.getMessage()
+		assertEqStr( "throwable:recoverable", selected, "Throwable interface handler receives Exception" )
+
+	public function testRaisesClausePropagationThroughFunctionsMethodsProperties( self ) -> Void:
+
+		"""
+		Verify functions, methods, and properties declaring raises clauses
+		propagate their throwables to callers that handle them.
+
+		Raises:
+			AssertionError: When a raises-declared callable behaves incorrectly.
+		"""
+
+		I64 successResult = -1
+		try:
+			successResult = syncThrower( 0 )
+		except Exception as successException:
+			successResult = successException.getCode()
+		except Error as successError:
+			successResult = successError.getCode()
+		assertEqI64( 0, successResult, "syncThrower returns when code is zero" )
+
+		I64 exceptionCode = 0
+		try:
+			I64 firstResult = syncThrower( 4 )
+		except Exception as exceptionFailure:
+			exceptionCode = exceptionFailure.getCode()
+		assertEqI64( 4, exceptionCode, "syncThrower propagates Exception" )
+
+		I64 errorCode = 0
+		try:
+			I64 secondResult = syncThrower( -5 )
+		except Error as errorFailure:
+			errorCode = errorFailure.getCode()
+		assertEqI64( -5, errorCode, "syncThrower propagates Error" )
+
+		I64 methodResult = 0
+		I64 methodCode = 0
+		try:
+			methodResult = self.probe.check( 2 )
+		except Exception as exceptionFailure:
+			methodCode = exceptionFailure.getCode()
+		assertEqI64( 2, methodResult, "method returns value below threshold" )
+		assertEqI64( 0, methodCode, "method does not raise below threshold" )
+
+		try:
+			I64 failingMethodResult = self.probe.check( 7 )
+		except Exception as exceptionFailure:
+			methodCode = exceptionFailure.getCode()
+		assertEqI64( 7, methodCode, "method raises Exception at threshold" )
+
+		I64 propertyCode = 0
+		try:
+			I64 propertyValue = self.probe.trap
+		except Exception as exceptionFailure:
+			propertyCode = exceptionFailure.getCode()
+		assertEqI64( 99, propertyCode, "sync property raises Exception" )
+
+	public function testTryExceptFinallyControlFlow( self ) -> Void:
+
+		"""
+		Verify finally runs on both normal and exceptional paths, and that
+		bare except, typed except without binding, and generic except work.
+
+		Raises:
+			AssertionError: When control-flow markers differ.
+		"""
+
+		I64 marker = 0
+		try:
+			marker = 1
+		finally:
+			marker = marker + 10
+		assertEqI64( 11, marker, "finally runs on the normal path" )
+
+		try:
+			marker = 0
+			raise new Exception( "handled", 6 )
+			marker = 100
+		except Exception as exceptionFailure:
+			marker = marker + exceptionFailure.getCode()
+		finally:
+			marker = marker + 1000
+		assertEqI64( 1006, marker, "except handles raise and finally still runs" )
+
+		try:
+			raise new Exception( "typed without binding", 7 )
+		except Exception:
+			marker = 20
+		except:
+			marker = 30
+		finally:
+			marker = marker + 100
+		assertEqI64( 120, marker, "typed except without binding dispatches first" )
+
+		try:
+			raise new Error( "bare handler", 8 )
+		except:
+			marker = 3
+		finally:
+			marker = marker + 100
+		assertEqI64( 103, marker, "bare except catches any throwable" )
+
+		try:
+			raise new Warning( "generic binding", 9 )
+		except as genericFailure:
+			marker = 4
+		finally:
+			marker = marker + 100
+		assertEqI64( 104, marker, "generic except binding catches Warning" )
+
+	public function testNestedReraiseAndFinallyOverride( self ) -> Void:
+
+		"""
+		Verify nested try/except/finally re-raising and a raise inside
+		finally overriding the original exception.
+
+		Raises:
+			AssertionError: When nested exception markers differ.
+		"""
+
+		I64 marker = 0
+		try:
+			try:
+				raise new Exception( "inner", 3 )
+			except Exception as exceptionFailure:
+				marker = marker + exceptionFailure.getCode()
+				raise new Exception( "outer", 4 )
+			finally:
+				marker = marker + 100
+		except Exception as exceptionFailure:
+			marker = marker + exceptionFailure.getCode() * 1000
+		finally:
+			marker = marker + 10000
+		assertEqI64( 14103, marker, "nested finally executes and re-raised Exception reaches outer handler" )
+
+		marker = 0
+		try:
+			try:
+				raise new Exception( "body", 5 )
+			finally:
+				marker = 100
+				raise new Exception( "from finally", 6 )
+		except Exception as exceptionFailure:
+			marker = marker + exceptionFailure.getCode()
+		assertEqI64( 106, marker, "raise in finally overrides the body exception" )
+
+	public function testDropOnThrowables( self ) -> Void:
+
+		"""
+		Verify calling drop on Error, Exception, and Warning leaves their
+		diagnostic accessors usable.
+
+		Raises:
+			AssertionError: When a throwable changes after drop.
+		"""
+
+		Error error = new Error( "droppable", 1 )
+		Exception exception = new Exception( "droppable", 2 )
+		Warning warning = new Warning( "droppable", 3 )
+		error.drop()
+		exception.drop()
+		warning.drop()
+		assertEqI64( 1, error.getCode(), "Error code survives drop" )
+		assertEqI64( 2, exception.getCode(), "Exception code survives drop" )
+		assertEqI64( 3, warning.getCode(), "Warning code survives drop" )
+		assertEqStr( "Error: 1: droppable", error.toString(), "Error toString survives drop" )
+		assertEqStr( "Exception: 2: droppable", exception.toString(), "Exception toString survives drop" )
+		assertEqStr( "Warning: 3: droppable", warning.toString(), "Warning toString survives drop" )
+
+		try:
+			raise new Exception( "caught droppable", 4 )
+		except Exception as caught:
+			assertTrue( caught.getTraceback() != None, "caught Exception has a traceback before drop" )
+			caught.drop()
+			assertTrue( caught.getTraceback() != None, "caught Exception keeps its traceback after drop" )
+			assertEqStr( "Exception: 4: caught droppable", split( caught.toString(), "\x0a" ).get( 0 ), "caught Exception toString survives drop" )
+
+	public function testAsyncRaiseWithoutAwaitDoesNotEscape( self ) -> Void:
+
+		"""
+		Verify calling an async function, an async method, and an async
+		property that raise throwables without awaiting returns pending
+		futures without propagating the raise to the caller.
+
+		Raises:
+			AssertionError: When a non-awaited async call produces no future
+				or propagates its exception.
+		"""
+
+		Future<I64> functionFuture = asyncFunctionThrower()
+		assertTrue( functionFuture != None, "async function without await yields a future" )
+		Future<I64> methodFuture = self.probe.asyncFail()
+		assertTrue( methodFuture != None, "async method without await yields a future" )
+		Future<I64> propertyFuture = self.probe.asyncTrap
+		assertTrue( propertyFuture != None, "async property without await yields a future" )
+
+		I64 marker = 42
+		Future<I64> guardedFuture = asyncFunctionThrower()
+		assertTrue( guardedFuture != None, "non-awaited raising async call does not escape" )
+		assertEqI64( 42, marker, "statements after a non-awaited raising call execute" )
+
+	public function testAsyncRaiseWithAwaitGenericExceptAndFinally( self ) -> Void:
+
+		"""
+		Verify raising inside an async function, a void async function, an
+		async method, an async property, and a raises-declared async function
+		is catchable with generic except clauses and finally blocks.
+
+		Raises:
+			AssertionError: When async catch or finally counts are wrong.
+		"""
+
+		assertEqI64( 4, self.asyncCaughtCount, "all four generic async raises were caught" )
+		assertEqI64( 1, self.asyncDeclaredCatchCount, "the raises-declared async function raise was caught" )
+		assertEqI64( 64, self.asyncSuccessValue, "typed except and finally allow the async success path to resolve" )
+		assertEqI64( 0, self.asyncSuccessCatchCount, "typed except does not trigger on the async success path" )
+		assertEqI64( 6, self.asyncFinallyCount, "finally ran once per awaited async scenario" )
+
+	public function testFiberPassedFunctionCatchesRaisedError( self ) -> Void:
+
+		"""
+		Verify a callable passed into Fiber can raise, catch with typed except
+		and finally, and return its result to the caller, while fiber
+		lifecycle violations raise catchable FiberError values.
+
+		Raises:
+			AssertionError: When a fiber return value or lifecycle error differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Fiber fiber = new Fiber( fiberErrorEntry )
+		assertEqI64( 0, fiber.start(), "fiber terminating without suspend yields zero from start" )
+		assertEqI64( 1021, fiber.getReturn(), "fiber typed except and finally markers reach caller" )
+
+		String startAgainMessage = ""
+		try:
+			I64 invalidStart = fiber.start()
+		except FiberError as startError:
+			startAgainMessage = startError.getMessage()
+		assertEqStr( "fiber already started", startAgainMessage, "restarting a fiber raises FiberError" )
+
+		Fiber unstarted = new Fiber( fiberErrorEntry )
+		String resumeMessage = ""
+		try:
+			I64 invalidResume = unstarted.resume( 1 )
+		except FiberError as resumeError:
+			resumeMessage = resumeError.getMessage()
+		assertEqStr( "fiber not suspended", resumeMessage, "resuming a created fiber raises FiberError" )
+
+		String returnMessage = ""
+		try:
+			I64 invalidReturn = unstarted.getReturn()
+		except FiberError as returnError:
+			returnMessage = returnError.getMessage()
+		assertEqStr( "fiber not terminated", returnMessage, "reading return before termination raises FiberError" )
+		unstarted.destroy()
+		fiber.destroy()
+
+	public function testFiberSuspendResumeChainedException( self ) -> Void:
+
+		"""
+		Verify a passed fiber callable that suspends, resumes with a caller
+		value, and raises a chained Warning-to-Error pair internally returns
+		the combined code, and that resuming a terminated fiber fails.
+
+		Raises:
+			AssertionError: When the suspend/resume values or lifecycle error differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Fiber suspended = new Fiber( fiberSuspendChainedEntry )
+		assertEqI64( 11, suspended.start(), "fiber yields its suspend value to the caller" )
+		assertEqI64( 205, suspended.resume( 5 ), "resume delivers the caller value and returns the termination result" )
+		assertEqI64( 205, suspended.getReturn(), "chained fiber exception code reaches the caller via getReturn" )
+
+		String resumeAfterEnd = ""
+		try:
+			I64 invalidResume = suspended.resume( 0 )
+		except FiberError as resumeError:
+			resumeAfterEnd = resumeError.getMessage()
+		assertEqStr( "fiber not suspended", resumeAfterEnd, "resuming a terminated fiber raises FiberError" )
+		suspended.destroy()
+
+	public function testOsThreadPassedFunctionCatchesRaisedError( self ) -> Void:
+
+		"""
+		Verify a callable passed to a real OS thread raises an Error, catches
+		it locally with typed except and finally, and reports its code, line,
+		traceback presence, and finally marker through shared memory.
+
+		Raises:
+			AssertionError: When the OS thread does not observe the Error.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Memory<I64> slot = new Memory<I64>( 4 )
+		slot.set( 0, 0 )
+		slot.set( 1, 0 )
+		slot.set( 2, 0 )
+		slot.set( 3, 0 )
+		I64 slotAddr = memoryToPtr( slot )
+		I64 entryAddr = addressof osThreadCatchesErrorEntry
+		I64 handle = uraniteThreadCreate( entryAddr, slotAddr )
+		assertTrue( handle != 0, "OS thread handle is non-zero" )
+		assertTrue( uraniteThreadId( handle ) > 0, "OS thread has a positive identifier" )
+		uraniteThreadJoin( handle )
+		uraniteThreadDestroy( handle )
+		assertEqI64( 87, slot.get( 0 ), "OS thread passed function caught Error code" )
+		assertTrue( slot.get( 1 ) > 0, "OS thread Error carries the raise line" )
+		assertEqI64( 1, slot.get( 2 ), "OS thread Error has a live traceback" )
+		assertEqI64( 1, slot.get( 3 ), "finally ran inside the OS thread" )
+
+	public function testThreadPoolPassedFunctionSubmissionAndFailure( self ) -> Void:
+
+		"""
+		Verify submitting a raising callable to ThreadPoolExecutor does not
+		propagate the raise at submission time, and that the worker failure
+		conversion through FutureBase.failRaw surfaces a ThreadError while
+		discarding the original cause.
+
+		Raises:
+			AssertionError: When future states or converted error details differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ThreadPoolExecutor executor = new ThreadPoolExecutor( 1 )
+		TaskSubmitter0<I64> submitter = new TaskSubmitter0<I64>( executor )
+		Future<I64> pendingFuture = submitter.submit( threadPoolRaisingEntry )
+		assertEqI64( FUTURE_PENDING, pendingFuture.state().value, "raising callable submission leaves future pending" )
+		assertFalse( pendingFuture.isDone(), "raising callable does not execute synchronously on submit" )
+
+		FutureBase base = new FutureBase( new Scheduler() )
+		Exception originalError = new Exception( "original worker error", 55 )
+		I64 originalAddr = addressof originalError
+		base.failRaw( originalAddr )
+		assertEqI64( FUTURE_ERROR, base.getState(), "failRaw transitions future to Error" )
+		assertEqI64( originalAddr, base.getRawException(), "failRaw stores the raw exception pointer" )
+
+		Future<I64> failedFuture = new Future<I64>( base )
+		I64 resultCode = 0
+		String resultMessage = ""
+		try:
+			I64 value = failedFuture.result()
+		except ThreadError as errorFailure:
+			resultCode = errorFailure.getCode()
+			resultMessage = errorFailure.getMessage()
+		assertEqI64( 100, resultCode, "Future.result converts worker failure into ThreadError code 100" )
+		assertEqStr( "Task execution failed", resultMessage, "Future.result reports the generic worker failure message" )
+		assertEqI64( originalAddr, failedFuture.getBase().getRawException(), "raw pointer remains stored after result raises" )
+
+		FutureBase waitBase = new FutureBase( new Scheduler() )
+		waitBase.failRaw( 0 )
+		Future<I64> waitFuture = new Future<I64>( waitBase )
+		I64 waitCode = 0
+		try:
+			waitFuture.wait()
+		except ThreadError as waitFailure:
+			waitCode = waitFailure.getCode()
+		assertEqI64( 100, waitCode, "Future.wait also converts worker failure into ThreadError code 100" )
+
+	public function testThreadPanicAndPoolFailurePropagation( self ) -> Void:
+
+		"""
+		Verify a panicked thread propagates ThreadPoisonError through
+		JoinHandle.join and a failed pool task propagates ThreadError through
+		PoolHandle.awaitResult.
+
+		Raises:
+			AssertionError: When panic or pool failure details differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		PhysicalMemoryManager memoryManager = new PhysicalMemoryManager( 1048576 )
+		SystemClock clock = new SystemClock( 1000 )
+		ThreadRuntime runtime = new ThreadRuntime( scheduler, memoryManager, clock, 16 )
+		Thread panickedThread = new Thread( runtime, runtime.allocateThreadId(), 4, 0 )
+		panickedThread.markPanicked()
+		JoinHandle joinHandle = new JoinHandle( panickedThread, runtime )
+		I64 poisonCode = 0
+		String poisonMessage = ""
+		try:
+			I64 joinedResult = joinHandle.join()
+		except ThreadPoisonError as poisonFailure:
+			poisonCode = poisonFailure.getCode()
+			poisonMessage = poisonFailure.getMessage()
+		assertEqI64( 2, poisonCode, "JoinHandle.join reports ThreadPoisonError code 2" )
+		assertEqStr( "Thread panicked", poisonMessage, "JoinHandle.join reports the panic message" )
+
+		AtomicI64 poolState = new AtomicI64( 0 )
+		AtomicBoolean poolErrorFlag = new AtomicBoolean( False )
+		Memory<I64> argBuffer = new Memory<I64>( 1 )
+		Memory<I64> resultBuffer = new Memory<I64>( 1 )
+		PoolTask<I64, I64> poolTask = new PoolTask<I64, I64>( 0, 11 )
+		poolTask.markFailed()
+		assertTrue( poolTask.isCompleted(), "markFailed puts pool task into a terminal state" )
+		PoolHandle<I64> poolHandle = new PoolHandle<I64>(
+			resultBuffer,
+			poolTask.getCompletionEvent(),
+			poolState,
+			poolErrorFlag,
+			argBuffer,
+			scheduler
+		)
+		poolErrorFlag.store( True )
+		poolState.store( POOL_TASK_FAILED )
+		I64 poolCode = 0
+		String poolMessage = ""
+		try:
+			I64 poolValue = poolHandle.awaitResult()
+		except ThreadError as poolFailure:
+			poolCode = poolFailure.getCode()
+			poolMessage = poolFailure.getMessage()
+		assertEqI64( 2, poolCode, "PoolHandle.awaitResult reports ThreadError code 2" )
+		assertEqStr( "Pool task failed", poolMessage, "PoolHandle.awaitResult reports the pool failure message" )
+
+	public function testProcessPoolPassedFunctionSubmissionAndFailure( self ) -> Void:
+
+		"""
+		Verify submitting a raising callable to ProcessPoolExecutor does not
+		propagate the raise at submission time, and that process future failure
+		conversion raises ProcessError while discarding the original cause.
+
+		Raises:
+			AssertionError: When process future states or error details differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ProcessPoolExecutor executor = new ProcessPoolExecutor( 1 )
+		ProcessSubmitter0<I64> submitter = new ProcessSubmitter0<I64>( executor )
+		ProcessFuture<I64> pendingFuture = submitter.submit( processPoolRaisingEntry )
+		assertEqI64( ProcessFutureState.Pending.value, pendingFuture.state().value, "raising callable submission leaves process future pending" )
+		assertFalse( pendingFuture.isDone(), "raising callable does not execute synchronously on process submit" )
+
+		Memory<I64> slotStorage = new Memory<I64>( 2 )
+		I64 slotAddr = memoryToPtr( slotStorage )
+		SharedRegion region = new SharedRegion( 0, 0, slotAddr, 1, 3 )
+		ProcessFutureBase base = new ProcessFutureBase( new Scheduler(), region, slotAddr )
+		Exception originalError = new Exception( "original process error", 77 )
+		I64 originalAddr = addressof originalError
+		base.failRaw( originalAddr )
+		assertEqI64( ProcessFutureState.Error.value, base.getState(), "ProcessFutureBase.failRaw transitions to Error" )
+		assertEqI64( originalAddr, base.getRawException(), "ProcessFutureBase.failRaw stores the raw exception pointer" )
+
+		ProcessFuture<I64> failedFuture = new ProcessFuture<I64>( base )
+		I64 resultCode = 0
+		String resultMessage = ""
+		try:
+			I64 value = failedFuture.result()
+		except ProcessError as errorFailure:
+			resultCode = errorFailure.getCode()
+			resultMessage = errorFailure.getMessage()
+		assertEqI64( 100, resultCode, "ProcessFuture.result converts failure into ProcessError code 100" )
+		assertEqStr( "Process task execution failed", resultMessage, "ProcessFuture.result reports the generic failure message" )
+		assertEqI64( originalAddr, failedFuture.getBase().getRawException(), "raw exception pointer remains stored after result raises" )
+
+		Memory<I64> waitSlot = new Memory<I64>( 2 )
+		I64 waitSlotAddr = memoryToPtr( waitSlot )
+		SharedRegion waitRegion = new SharedRegion( 0, 0, waitSlotAddr, 1, 3 )
+		ProcessFutureBase waitBase = new ProcessFutureBase( new Scheduler(), waitRegion, waitSlotAddr )
+		waitBase.failRaw( 0 )
+		ProcessFuture<I64> waitFuture = new ProcessFuture<I64>( waitBase )
+		I64 waitCode = 0
+		try:
+			waitFuture.wait()
+		except ProcessError as waitFailure:
+			waitCode = waitFailure.getCode()
+		assertEqI64( 100, waitCode, "ProcessFuture.wait also converts failure into ProcessError code 100" )
+
+	public function testProcessPoolFailurePropagation( self ) -> Void:
+
+		"""
+		Verify a failed process pool task propagates ProcessError through
+		ProcessPoolHandle.awaitResult.
+
+		Raises:
+			AssertionError: When process pool failure details differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AtomicI64 processState = new AtomicI64( 0 )
+		AtomicBoolean processErrorFlag = new AtomicBoolean( False )
+		Memory<I64> argBuffer = new Memory<I64>( 1 )
+		Memory<I64> resultBuffer = new Memory<I64>( 1 )
+		ProcessPoolTask<I64, I64> processTask = new ProcessPoolTask<I64, I64>( 0, 22 )
+		processTask.markFailed()
+		assertTrue( processTask.isCompleted(), "markFailed puts process pool task into a terminal state" )
+		ProcessPoolHandle<I64> processHandle = new ProcessPoolHandle<I64>(
+			resultBuffer,
+			processTask.getCompletionEvent(),
+			processState,
+			processErrorFlag,
+			argBuffer,
+			new Scheduler()
+		)
+		processErrorFlag.store( True )
+		processState.store( POOL_PROC_FAILED )
+		I64 poolCode = 0
+		String poolMessage = ""
+		try:
+			I64 poolValue = processHandle.awaitResult()
+		except ProcessError as poolFailure:
+			poolCode = poolFailure.getCode()
+			poolMessage = poolFailure.getMessage()
+		assertEqI64( 2, poolCode, "ProcessPoolHandle.awaitResult reports ProcessError code 2" )
+		assertEqStr( "Process pool task failed", poolMessage, "ProcessPoolHandle.awaitResult reports the pool failure message" )
+
+	public function testConcurrentErrorCauseChaining( self ) -> Void:
+
+		"""
+		Verify thread, process, pool, and subprocess error wrappers preserve an
+		original worker cause and render the whole cause chain through
+		formatThrowable.
+
+		Raises:
+			AssertionError: When a wrapper cause or formatted chain differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Error rootCause = new Error( "worker root cause", 61 )
+		ThreadError threadWrapped = new ThreadError( "Task execution failed", 100, rootCause )
+		ProcessError processWrapped = new ProcessError( "Process task execution failed", 100, rootCause )
+		ProcessPoolError poolWrapped = new ProcessPoolError( "Process pool task failed", 2, rootCause )
+		SubprocessError subprocessWrapped = new SubprocessError( "Subprocess failed", 3, rootCause )
+		assertEqStr( "worker root cause", threadWrapped.getPrevious().getMessage(), "ThreadError preserves root cause" )
+		assertEqStr( "worker root cause", processWrapped.getPrevious().getMessage(), "ProcessError preserves root cause" )
+		assertEqStr( "worker root cause", poolWrapped.getPrevious().getMessage(), "ProcessPoolError preserves root cause" )
+		assertEqStr( "worker root cause", subprocessWrapped.getPrevious().getMessage(), "SubprocessError preserves root cause" )
+		String separator = "\n\nThe above exception was the direct cause of the following exception:\n\n"
+		String threadExpectedChain = "Error: 61: worker root cause" + separator + "Error: 100: Task execution failed"
+		String processExpectedChain = "Error: 61: worker root cause" + separator + "Error: 100: Process task execution failed"
+		String poolExpectedChain = "Error: 61: worker root cause" + separator + "Error: 2: Process pool task failed"
+		String subprocessExpectedChain = "Error: 61: worker root cause" + separator + "Error: 3: Subprocess failed"
+		assertEqStr( threadExpectedChain, formatThrowable( threadWrapped, "Error" ), "formatThrowable renders thread wrapper chain" )
+		assertEqStr( processExpectedChain, formatThrowable( processWrapped, "Error" ), "formatThrowable renders process wrapper chain" )
+		assertEqStr( poolExpectedChain, formatThrowable( poolWrapped, "Error" ), "formatThrowable renders pool wrapper chain" )
+		assertEqStr( subprocessExpectedChain, formatThrowable( subprocessWrapped, "Error" ), "formatThrowable renders subprocess wrapper chain" )
+
+public async function main() -> Future<I32>:
+
+	"""
+	Execute the stdlibs/errors and exception control-flow test suite.
+
+	Returns:
+		Future<I32>:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	StdlibErrorsTest test = new StdlibErrorsTest()
+	Test suite = new Test( test.__qualified__ )
+	await test.captureAsyncScenarios()
+
+	suite.runCase( "Error constructors and accessors", test, test.testErrorConstructorsAndAccessors )
+	suite.runCase( "Exception constructors and accessors", test, test.testExceptionConstructorsAndAccessors )
+	suite.runCase( "Warning constructors and accessors", test, test.testWarningConstructorsAndAccessors )
+	suite.runCase( "formatThrowable chain and None", test, test.testFormatThrowableChainAndNone )
+	suite.runCase( "formatter diagnostic string", test, test.testFormatterDiagnosticString )
+	suite.runCase( "Frame fields and formatting", test, test.testFrameFieldsAndFormatting )
+	suite.runCase( "Traceback buffer iteration and formatting", test, test.testTracebackBufferIterationAndFormatting )
+	suite.runCase( "live traceback captured on raise", test, test.testLiveTracebackCapturedOnRaise )
+	suite.runCase( "raise typed except dispatch", test, test.testRaiseTypedExceptDispatch )
+	suite.runCase( "raises clause propagation", test, test.testRaisesClausePropagationThroughFunctionsMethodsProperties )
+	suite.runCase( "try except finally control flow", test, test.testTryExceptFinallyControlFlow )
+	suite.runCase( "nested reraise and finally override", test, test.testNestedReraiseAndFinallyOverride )
+	suite.runCase( "drop on throwables", test, test.testDropOnThrowables )
+	suite.runCase( "async raise without await", test, test.testAsyncRaiseWithoutAwaitDoesNotEscape )
+	suite.runCase( "async raise with await and finally", test, test.testAsyncRaiseWithAwaitGenericExceptAndFinally )
+	suite.runCase( "fiber passed function catches raised error", test, test.testFiberPassedFunctionCatchesRaisedError )
+	suite.runCase( "fiber suspend resume chained exception", test, test.testFiberSuspendResumeChainedException )
+	suite.runCase( "OS thread passed function catches raised error", test, test.testOsThreadPassedFunctionCatchesRaisedError )
+	suite.runCase( "thread pool submission and failure conversion", test, test.testThreadPoolPassedFunctionSubmissionAndFailure )
+	suite.runCase( "thread panic and pool failure propagation", test, test.testThreadPanicAndPoolFailurePropagation )
+	suite.runCase( "process pool submission and failure conversion", test, test.testProcessPoolPassedFunctionSubmissionAndFailure )
+	suite.runCase( "process pool failure propagation", test, test.testProcessPoolFailurePropagation )
+	suite.runCase( "concurrent error cause chaining", test, test.testConcurrentErrorCauseChaining )
+
+	assertEqI64( 23, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 23, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-errors.StdlibErrorsTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
