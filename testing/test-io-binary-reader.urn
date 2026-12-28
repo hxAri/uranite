@@ -1,0 +1,336 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-binary-reader.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/binary-reader.urn (binary decoding of I64/Boolean byte buffers).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-binary-reader
+
+from uranite.io.binary-reader import BinaryReader
+from uranite.io.binary-writer import BinaryWriter
+from uranite.io.file import createFile, openFile
+from uranite.memory.memory import Memory
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue
+}
+
+public class BinaryReaderIoTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io binary reader.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function BinaryReaderIoTest( self ) -> Void:
+
+		"""
+		Create the binary reader test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorAndDefaults( self ) -> Void:
+
+		"""
+		Verify a BinaryReader built from a File handle reads written bytes
+		and that closing the reader does not close the owned file.
+
+		Parameters:
+			None.
+
+		Returns:
+			None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String path = "/tmp/opencode/uranite-test-io-binary-reader.bin"
+		File writeFile = createFile( path, 420 )
+		BinaryWriter writer = new BinaryWriter( writeFile )
+		writer.writeU8( 42 )
+		writer.close()
+		writeFile.close()
+		File readFile = openFile( path )
+		BinaryReader reader = new BinaryReader( readFile )
+		assertEqI64( 42, reader.readU8(), "constructor from File reads the first byte" )
+		reader.close()
+		readFile.close()
+
+	public function testReadU8ReadI8( self ) -> Void:
+
+		"""
+		Verify readU8 returns the raw byte value while readI8 sign-extends
+		the same bytes, including a lone byte value of 200.
+
+		Parameters:
+			None.
+
+		Returns:
+			None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String path = "/tmp/opencode/uranite-test-io-binary-reader.bin"
+		File writeFile = createFile( path, 420 )
+		BinaryWriter writer = new BinaryWriter( writeFile )
+		writer.writeU8( 200 )
+		writer.writeI8( -100 )
+		writer.close()
+		writeFile.close()
+		File readFile = openFile( path )
+		BinaryReader reader = new BinaryReader( readFile )
+		assertEqI64( 200, reader.readU8(), "readU8 returns the unsigned byte value" )
+		assertEqI64( -100, reader.readI8(), "readI8 sign-extends byte 156 to -100" )
+		reader.close()
+		readFile.close()
+		File signFile = createFile( path, 420 )
+		BinaryWriter signWriter = new BinaryWriter( signFile )
+		signWriter.writeU8( 200 )
+		signWriter.close()
+		signFile.close()
+		File signReadFile = openFile( path )
+		BinaryReader signReader = new BinaryReader( signReadFile )
+		assertEqI64( -56, signReader.readI8(), "readI8 sign-extends byte 200 to -56" )
+		signReader.close()
+		signReadFile.close()
+
+	public function testReadMultiByteIntegers( self ) -> Void:
+
+		"""
+		Verify little-endian multi-byte reads for I16, U16, I32, U32, and
+		I64 round-trip the values written by the binary writer.
+
+		Parameters:
+			None.
+
+		Returns:
+			None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String path = "/tmp/opencode/uranite-test-io-binary-reader.bin"
+		File writeFile = createFile( path, 420 )
+		BinaryWriter writer = new BinaryWriter( writeFile )
+		writer.writeI16( -1000 )
+		writer.writeU16( 40000 )
+		writer.writeI32( -2147483648 )
+		writer.writeU32( 4000000000 )
+		writer.writeI64( 9876543210 )
+		writer.close()
+		writeFile.close()
+		File readFile = openFile( path )
+		BinaryReader reader = new BinaryReader( readFile )
+		assertEqI64( -1000, reader.readI16(), "readI16 round-trips -1000" )
+		assertEqI64( 40000, reader.readU16(), "readU16 round-trips 40000" )
+		assertEqI64( -2147483648, reader.readI32(), "readI32 sign-extends -2147483648" )
+		assertEqI64( 4000000000, reader.readU32(), "readU32 round-trips 4000000000" )
+		assertEqI64( 9876543210, reader.readI64(), "readI64 round-trips 9876543210" )
+		reader.close()
+		readFile.close()
+
+	public function testReadBytes( self ) -> Void:
+
+		"""
+		Verify readBytes returns a Memory buffer holding the raw bytes
+		that were written with writeBytes.
+
+		Parameters:
+			None.
+
+		Returns:
+			None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String path = "/tmp/opencode/uranite-test-io-binary-reader.bin"
+		File writeFile = createFile( path, 420 )
+		BinaryWriter writer = new BinaryWriter( writeFile )
+		Memory<I64> byteBuf = new Memory<I64>( 1 )
+		byteBuf.set( 0, 77 )
+		writer.writeBytes( byteBuf, 1 )
+		writer.close()
+		writeFile.close()
+		File readFile = openFile( path )
+		BinaryReader reader = new BinaryReader( readFile )
+		Memory<I64> raw = reader.readBytes( 1 )
+		assertEqI64( 77, raw.get( 0 ), "readBytes returns the single written byte" )
+		reader.close()
+		readFile.close()
+
+	public function testTruncatedStreamRaisesIOError( self ) -> Void:
+
+		"""
+		Verify truncated streams raise IOError from the typed readers
+		when fewer bytes are available than requested.
+
+		Parameters:
+			None.
+
+		Returns:
+			None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String path = "/tmp/opencode/uranite-test-io-binary-reader.bin"
+		File shortFile = createFile( path, 420 )
+		BinaryWriter shortWriter = new BinaryWriter( shortFile )
+		shortWriter.writeU8( 7 )
+		shortWriter.close()
+		shortFile.close()
+		File shortReadFile = openFile( path )
+		BinaryReader shortReader = new BinaryReader( shortReadFile )
+		I64 partialValue = 0
+		Boolean readFailed = False
+		try:
+			partialValue = shortReader.readI16()
+		except Error as error:
+			readFailed = True
+		assertTrue( readFailed, "readI16 raises IOError when the stream ends early" )
+		shortReader.close()
+		shortReadFile.close()
+		File emptyFile = createFile( path, 420 )
+		emptyFile.close()
+		File emptyReadFile = openFile( path )
+		BinaryReader emptyReader = new BinaryReader( emptyReadFile )
+		Boolean emptyReadFailed = False
+		try:
+			I64 emptyValue = emptyReader.readU8()
+		except Error as error:
+			emptyReadFailed = True
+		assertTrue( emptyReadFailed, "readU8 raises IOError on an empty stream" )
+		Boolean bytesFailed = False
+		try:
+			Memory<I64> byteCount = emptyReader.readBytes( 2 )
+		except Error as error:
+			bytesFailed = True
+		assertTrue( bytesFailed, "readBytes raises IOError when the stream ends early" )
+		emptyReader.close()
+		emptyReadFile.close()
+
+	public function testCloseAndDestroyAreIdempotent( self ) -> Void:
+
+		"""
+		Verify close is a no-op when repeated and that destroy delegates
+		to close.
+
+		Parameters:
+			None.
+
+		Returns:
+			None.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String path = "/tmp/opencode/uranite-test-io-binary-reader.bin"
+		File writeFile = createFile( path, 420 )
+		BinaryWriter writer = new BinaryWriter( writeFile )
+		writer.writeU8( 1 )
+		writer.close()
+		writeFile.close()
+		File readFile = openFile( path )
+		BinaryReader reader = new BinaryReader( readFile )
+		I64 first = reader.readU8()
+		assertEqI64( 1, first, "pre-close read returns the written byte" )
+		reader.close()
+		reader.close()
+		reader.destroy()
+		readFile.close()
+
+public function main() -> I32:
+
+	"""
+	Execute the io binary reader test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	BinaryReaderIoTest test = new BinaryReaderIoTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor and defaults", test, test.testConstructorAndDefaults )
+	suite.runCase( "read U8 and I8", test, test.testReadU8ReadI8 )
+	suite.runCase( "read multi-byte integers", test, test.testReadMultiByteIntegers )
+	suite.runCase( "read bytes", test, test.testReadBytes )
+	suite.runCase( "truncated stream raises IOError", test, test.testTruncatedStreamRaisesIOError )
+	suite.runCase( "close and destroy are idempotent", test, test.testCloseAndDestroyAreIdempotent )
+
+	assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-io-binary-reader.BinaryReaderIoTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
