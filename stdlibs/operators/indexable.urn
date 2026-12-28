@@ -28,6 +28,16 @@ public interface Indexable<K, V>:
 
 	Implementations define how values are read, written, removed, and tested
 	by key.
+	
+	Examples:
+		>>> final class Items implements Indexable<K,V>:
+		>>>     public function get( self, K key ) -> V: ...
+		>>>     public function set( self, K key, V value ) -> Void: ...
+		>>>
+		>>> String keyset = "keyname"
+		>>> Items<String,I64> items = new Items<>()
+		>>> if keyset in items:
+		>>>     puts( items[keyset] )
 	"""
 
 	public function get( self, K key ) -> V:
