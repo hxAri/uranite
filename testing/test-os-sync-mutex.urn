@@ -1,32 +1,237 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-sync-mutex.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/sync/mutex.urn (sleep-based kernel mutex primitive
+# with acquire/release and owner/wait tracking).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-sync-mutex
+
 from uranite.os.sync.mutex import KernelMutex
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyncMutexTest extends TestCase:
+
+	"""
+	Fixture tests for the sleep-based kernel mutex.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyncMutexTest( self ) -> Void:
+
+		"""
+		Create the mutex test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each mutex test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each mutex test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorState( self ) -> Void:
+
+		"""
+		Verify a new kernel mutex is unlocked with zero owner and wait count.
+
+		Raises:
+			AssertionError: When the initial mutex state is wrong.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertFalse( mutex.isHeld(), "new kernel mutex is not held" )
+		assertEqI64( 0, mutex.getOwner(), "new kernel mutex has no owner" )
+		assertEqI64( 0, mutex.getWaitCount(), "new kernel mutex has no waiters" )
+
+	public function testAcquireSetsOwner( self ) -> Void:
+
+		"""
+		Verify the first acquire takes ownership and holds the mutex.
+
+		Raises:
+			AssertionError: When acquire, held state, owner, or wait count is wrong.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "first acquire by task 5 succeeds" )
+		assertTrue( mutex.isHeld(), "mutex is held after acquiring" )
+		assertEqI64( 5, mutex.getOwner(), "owner is task 5" )
+		assertEqI64( 0, mutex.getWaitCount(), "no waiters yet" )
+
+	public function testDuplicateAcquireIsContended( self ) -> Void:
+
+		"""
+		Verify a task cannot acquire twice and records a waiter.
+
+		Raises:
+			AssertionError: When a duplicate acquire is not rejected or the
+				wait count is wrong.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "task 5 acquires" )
+		assertFalse( mutex.acquire( 5 ), "same task cannot acquire twice" )
+		assertEqI64( 1, mutex.getWaitCount(), "duplicate acquire records one waiter" )
+
+	public function testContendedAcquireIsRejected( self ) -> Void:
+
+		"""
+		Verify a blocked acquire records a waiter and keeps the owner.
+
+		Raises:
+			AssertionError: When a contended acquire succeeds, the wait count
+				is wrong, or the owner changes.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "task 5 acquires" )
+		assertFalse( mutex.acquire( 6 ), "task 6 is blocked while task 5 holds" )
+		assertEqI64( 1, mutex.getWaitCount(), "blocked acquire records one waiter" )
+		assertEqI64( 5, mutex.getOwner(), "owner unchanged by the blocked acquire" )
+
+	public function testReleaseWithPendingWaiterKeepsMutexHeld( self ) -> Void:
+
+		"""
+		Verify release with a pending waiter clears the wait count but
+		leaves the mutex held with the original owner.
+
+		Raises:
+			AssertionError: When the wait count, held state, or owner is wrong.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "task 5 acquires" )
+		assertFalse( mutex.acquire( 6 ), "task 6 is blocked" )
+		assertTrue( mutex.release( 5 ), "release reports that a waiter is woken" )
+		assertEqI64( 0, mutex.getWaitCount(), "wait count decremented by release" )
+		assertTrue( mutex.isHeld(), "release with a pending waiter leaves the mutex held" )
+		assertEqI64( 5, mutex.getOwner(), "owner unchanged by release with a pending waiter" )
+
+	public function testReleaseWithoutWaiterClears( self ) -> Void:
+
+		"""
+		Verify release without waiters returns false and frees the mutex.
+
+		Raises:
+			AssertionError: When release, held state, or owner is wrong.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "task 5 acquires" )
+		assertFalse( mutex.release( 5 ), "release with no waiters returns false" )
+		assertFalse( mutex.isHeld(), "mutex is free after release" )
+		assertEqI64( 0, mutex.getOwner(), "owner cleared after release" )
+
+	public function testWrongTaskReleaseRejected( self ) -> Void:
+
+		"""
+		Verify release by a task that does not own the mutex fails.
+
+		Raises:
+			AssertionError: When the wrong task release succeeds or state changes.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "task 5 acquires" )
+		assertFalse( mutex.release( 99 ), "task 99 does not own the mutex" )
+		assertTrue( mutex.isHeld(), "mutex still held after wrong release" )
+		assertEqI64( 5, mutex.getOwner(), "owner unchanged by wrong release" )
+		assertEqI64( 0, mutex.getWaitCount(), "no waiters after wrong release" )
+
+	public function testAcquireAfterRelease( self ) -> Void:
+
+		"""
+		Verify the mutex can be reacquired after it was freed.
+
+		Raises:
+			AssertionError: When reacquisition fails or the owner is wrong.
+		"""
+
+		KernelMutex mutex = new KernelMutex()
+		assertTrue( mutex.acquire( 5 ), "task 5 acquires" )
+		assertFalse( mutex.release( 5 ), "release with no waiters returns false" )
+		assertTrue( mutex.acquire( 7 ), "mutex can be reacquired after release" )
+		assertEqI64( 7, mutex.getOwner(), "new owner is task 7" )
 
 public function main() -> I32:
-    putsln( "OS Sync Mutex Tests" )
-    KernelMutex mtx = new KernelMutex()
-    assertFalse( mtx.isHeld(), "not held" )
-    assertEqualI64( 0, mtx.getOwner(), "owner 0" )
-    assertEqualI64( 0, mtx.getWaitCount(), "waitCount 0" )
-    Boolean acq1 = mtx.acquire( 1 )
-    assertTrue( acq1, "acquire(1)" )
-    assertTrue( mtx.isHeld(), "held" )
-    assertEqualI64( 1, mtx.getOwner(), "owner 1" )
-    putsln( "acquire OK" )
-    Boolean acq2 = mtx.acquire( 2 )
-    assertFalse( acq2, "acquire(2) contended" )
-    assertEqualI64( 1, mtx.getWaitCount(), "waitCount 1" )
-    Boolean acq3 = mtx.acquire( 3 )
-    assertFalse( acq3, "acquire(3) contended" )
-    assertEqualI64( 2, mtx.getWaitCount(), "waitCount 2" )
-    putsln( "contention OK" )
-    Boolean relWrong = mtx.release( 99 )
-    assertFalse( relWrong, "release wrong owner" )
-    Boolean rel1 = mtx.release( 1 )
-    assertTrue( rel1, "release(1)" )
-    assertEqualI64( 1, mtx.getWaitCount(), "waitCount after release" )
-    putsln( "release OK" )
-    putsln( "All mutex tests passed" )
-    return 0
+
+	"""
+	Execute the os/sync mutex test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyncMutexTest test = new OsSyncMutexTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor state", test, test.testConstructorState )
+	suite.runCase( "acquire sets owner", test, test.testAcquireSetsOwner )
+	suite.runCase( "duplicate acquire is contended", test, test.testDuplicateAcquireIsContended )
+	suite.runCase( "contended acquire is rejected", test, test.testContendedAcquireIsRejected )
+	suite.runCase( "release with pending waiter keeps mutex held", test, test.testReleaseWithPendingWaiterKeepsMutexHeld )
+	suite.runCase( "release without waiter clears", test, test.testReleaseWithoutWaiterClears )
+	suite.runCase( "wrong task release rejected", test, test.testWrongTaskReleaseRejected )
+	suite.runCase( "acquire after release", test, test.testAcquireAfterRelease )
+
+	assertEqI64( 8, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 8, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-sync-mutex.OsSyncMutexTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
