@@ -1,33 +1,308 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-addable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/addable.urn (Addable<T> contract: direct
+# implementation, polymorphic dispatch through interface-typed parameters,
+# chaining, identity/zero cases, and negative/large I64 values).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-addable
+
 from uranite.operators.addable import Addable
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr
+}
 
-public class Number implements Addable<Number>:
-    
-    public Int value
-    
-    public function Number( self, Int value ) -> Void:
-        self.value = value
-    
-    public function add( self, Number other ) -> Number:
-        return new Number( self.value + other.value )
+public class AddableInt implements Addable<AddableInt>:
+
+	"""
+	Concrete integer value implementing the Addable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function AddableInt( self, I64 value ) -> Void:
+
+		"""
+		Create an addable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function add( self, AddableInt other ) -> AddableInt:
+
+		"""
+		Compute the sum of this wrapper and another wrapper.
+
+		Parameters:
+			other (AddableInt):
+				Right-hand operand.
+
+		Returns:
+			AddableInt:
+				New wrapper containing the summed value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new AddableInt( self.value + other.value )
+
+	public function getValue( self ) -> I64:
+
+		"""
+		Return the wrapped integer value.
+
+		Returns:
+			I64:
+				The stored payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value
+
+public function addThroughInterface( Addable<AddableInt> left, AddableInt right ) -> AddableInt:
+
+	"""
+	Invoke add through an interface-typed reference.
+
+	Parameters:
+		left (Addable<AddableInt>):
+			Left operand viewed as Addable.
+		right (AddableInt):
+			Right operand.
+
+	Returns:
+		AddableInt:
+			Sum produced by the interface dispatch.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.add( right )
+
+public class AddableTest extends TestCase:
+
+	"""
+	Fixture tests for the Addable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function AddableTest( self ) -> Void:
+
+		"""
+		Create the addable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testDirectAddition( self ) -> Void:
+
+		"""
+		Verify direct add() returns a new value containing the sum.
+
+		Raises:
+			AssertionError: When the sum is incorrect.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AddableInt left = new AddableInt( 10 )
+		AddableInt right = new AddableInt( 32 )
+		AddableInt result = left.add( right )
+		assertEqI64( 42, result.getValue(), "10 + 32 equals 42" )
+		assertEqI64( 10, left.getValue(), "left operand unchanged" )
+		assertEqI64( 32, right.getValue(), "right operand unchanged" )
+		AddableInt symbolResult = left + right
+		assertEqI64( 42, symbolResult.getValue(), "operator + 10 + 32 equals 42" )
+
+	public function testZeroAndIdentity( self ) -> Void:
+
+		"""
+		Verify addition with zero preserves value and zero+zero is zero.
+
+		Raises:
+			AssertionError: When zero identity is violated.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AddableInt value = new AddableInt( 99 )
+		AddableInt zero = new AddableInt( 0 )
+		assertEqI64( 99, value.add( zero ).getValue(), "value + 0 preserves value" )
+		assertEqI64( 99, zero.add( value ).getValue(), "0 + value preserves value" )
+		assertEqI64( 0, zero.add( new AddableInt( 0 ) ).getValue(), "0 + 0 is 0" )
+
+	public function testNegativeAndMixedSigns( self ) -> Void:
+
+		"""
+		Verify addition works for negative numbers and mixed signs.
+
+		Raises:
+			AssertionError: When signed addition is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AddableInt negative = new AddableInt( -15 )
+		AddableInt positive = new AddableInt( 5 )
+		AddableInt negativeTwo = new AddableInt( -7 )
+		assertEqI64( -10, negative.add( positive ).getValue(), "-15 + 5 equals -10" )
+		assertEqI64( -22, negative.add( negativeTwo ).getValue(), "-15 + -7 equals -22" )
+		assertEqI64( 20, positive.add( new AddableInt( 15 ) ).getValue(), "5 + 15 equals 20" )
+
+	public function testChainedAddition( self ) -> Void:
+
+		"""
+		Verify chained add() calls accumulate correctly.
+
+		Raises:
+			AssertionError: When the chained sum is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AddableInt a = new AddableInt( 1 )
+		AddableInt b = new AddableInt( 2 )
+		AddableInt c = new AddableInt( 3 )
+		AddableInt d = new AddableInt( 4 )
+		AddableInt result = a.add( b ).add( c ).add( d )
+		assertEqI64( 10, result.getValue(), "1+2+3+4 equals 10" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify add() works when the left operand is passed as Addable.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AddableInt left = new AddableInt( 100 )
+		AddableInt right = new AddableInt( 23 )
+		AddableInt result = addThroughInterface( left, right )
+		assertEqI64( 123, result.getValue(), "interface dispatch adds correctly" )
+
+	public function testLargeValues( self ) -> Void:
+
+		"""
+		Verify addition on large signed 64-bit values.
+
+		Raises:
+			AssertionError: When large-value addition is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		AddableInt large = new AddableInt( 2000000000 )
+		AddableInt alsoLarge = new AddableInt( 2000000000 )
+		AddableInt result = large.add( alsoLarge )
+		assertEqI64( 4000000000, result.getValue(), "large I64 addition" )
 
 public function main() -> I32:
-    putsln( "Addable Tests" )
-    Number a = new Number( 10 )
-    Number b = new Number( 32 )
-    Number c = a + b
-    assertEqualI64( 42, c.value, "10+32=42" )
-    Number zero = new Number( 0 )
-    Number d = a + zero
-    assertEqualI64( 10, d.value, "add zero" )
-    Number neg = new Number( -5 )
-    Number e = a + neg
-    assertEqualI64( 5, e.value, "add negative" )
-    Number f = a + b + neg
-    assertEqualI64( 37, f.value, "chain add" )
-    putsln( "add OK" )
-    putsln( "All Addable tests passed" )
-    return 0
+
+	"""
+	Run every addable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	AddableTest test = new AddableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "direct addition", test, test.testDirectAddition )
+	suite.runCase( "zero and identity", test, test.testZeroAndIdentity )
+	suite.runCase( "negative and mixed signs", test, test.testNegativeAndMixedSigns )
+	suite.runCase( "chained addition", test, test.testChainedAddition )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	suite.runCase( "large values", test, test.testLargeValues )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-addable.AddableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
