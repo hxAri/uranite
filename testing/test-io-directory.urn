@@ -1,34 +1,412 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.io.directory import DirectoryEntry, DirectoryIterator, makedirs
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-directory.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/directory.urn (EntryType, DirectoryEntry, lazy
+# DirectoryIterator, mkdir/makedirs/rmdir/removetree, listdir,
+# countContents, and recursive walkDirectory).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-directory
+
+from uranite.collection.array-list import ArrayList
+from uranite.io.directory import {
+	DirectoryEntry,
+	DirectoryIterator,
+	EntryType,
+	countContents,
+	listdir,
+	makedirs,
+	mkdir,
+	removetree,
+	rmdir,
+	walkDirectory
+}
+from uranite.io.errors import IOError
 from uranite.io.file import writeFileString
-from uranite.io.path import exists
-from uranite.io.syscall import stringToPtr, sysRmdir, sysUnlink
-from uranite.sys.process import exit
-from uranite.testing.assertions import assertGreaterOrEqual, assertTrue
+from uranite.io.path import exists, isDir, join
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+const Memory<I64> walkCounter = new Memory<I64>( 1 )
+""" Shared counter slot incremented by the walkDirectory callback. """
+
+public function recordWalkedFile( String path ) -> Void:
+
+	"""
+	Callback that counts one visited file path from walkDirectory.
+
+	Parameters:
+		path (String):
+			The full path of the visited file.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	walkCounter.set( 0, walkCounter.get( 0 ) + 1 )
+
+private function scratchRoot() -> String:
+
+	"""
+	Return and create the scratch directory for directory fixtures.
+
+	Returns:
+		String: Absolute scratch root path.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	String root = "/tmp/opencode/io-directory-scratch"
+	if exists( root ) == False:
+		mkdir( root )
+	return root
+
+public class DirectoryTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io directory module.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function DirectoryTest( self ) -> Void:
+
+		"""
+		Create the directory test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEntryTypeAndDirectoryEntry( self ) -> Void:
+
+		"""
+		Verify EntryType discriminants and DirectoryEntry accessors and
+		type predicates for all relevant entry classifications.
+
+		Raises:
+			AssertionError: When an entry field or predicate is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 0, EntryType.Unknown.value, "Unknown discriminant" )
+		assertEqI64( 1, EntryType.File.value, "File discriminant" )
+		assertEqI64( 2, EntryType.Directory.value, "Directory discriminant" )
+		assertEqI64( 3, EntryType.Symlink.value, "Symlink discriminant" )
+		assertEqI64( 4, EntryType.Pipe.value, "Pipe discriminant" )
+		assertEqI64( 5, EntryType.Socket.value, "Socket discriminant" )
+		assertEqI64( 6, EntryType.CharDevice.value, "CharDevice discriminant" )
+		assertEqI64( 7, EntryType.BlockDevice.value, "BlockDevice discriminant" )
+
+		DirectoryEntry regular = new DirectoryEntry( "notes.txt", EntryType.File, 4242 )
+		assertEqStr( "notes.txt", regular.getName(), "DirectoryEntry name" )
+		assertEqStr( "File", regular.getType().name, "DirectoryEntry type" )
+		assertEqI64( 4242, regular.getInodeNumber(), "DirectoryEntry inode" )
+		assertTrue( regular.isFile(), "regular entry isFile" )
+		assertFalse( regular.isDirectory(), "regular entry not isDirectory" )
+		assertFalse( regular.isSymlink(), "regular entry not isSymlink" )
+
+		DirectoryEntry folder = new DirectoryEntry( "sub", EntryType.Directory, 55 )
+		assertTrue( folder.isDirectory(), "directory entry isDirectory" )
+		assertFalse( folder.isFile(), "directory entry not isFile" )
+		DirectoryEntry link = new DirectoryEntry( "alias", EntryType.Symlink, 77 )
+		assertTrue( link.isSymlink(), "symlink entry isSymlink" )
+		assertFalse( link.isFile(), "symlink entry not isFile" )
+
+	public function testMkdirMakedirsAndErrors( self ) -> Void:
+
+		"""
+		Verify mkdir creates a single directory, makedirs creates nested
+		parents, and creating an existing directory raises IOError.
+
+		Raises:
+			AssertionError: When directory creation or error reporting differs.
+
+		Complexity:
+			Time: O(d)
+			Space: O(d)
+		"""
+
+		String root = scratchRoot()
+		String single = join( root, "single" )
+		String nested = join( root, "a/b/c" )
+		mkdir( single )
+		assertTrue( isDir( single ), "mkdir creates directory" )
+		makedirs( nested )
+		assertTrue( isDir( nested ), "makedirs creates deepest directory" )
+		assertTrue( isDir( join( root, "a/b" ) ), "makedirs creates intermediate directory" )
+		makedirs( nested )
+		assertTrue( isDir( nested ), "makedirs on existing tree is a no-op" )
+
+		String duplicateError = ""
+		try:
+			mkdir( single )
+		except IOError as error:
+			duplicateError = error.getMessage()
+		assertEqStr( "mkdir failed", duplicateError, "mkdir on existing path raises IOError" )
+		removetree( root )
+
+	public function testDirectoryIteratorSkipsDotEntries( self ) -> Void:
+
+		"""
+		Verify lazy DirectoryIterator skips '.' and '..' and yields the
+		expected names and entry types.
+
+		Raises:
+			AssertionError: When iteration misses or misclassifies entries.
+
+		Complexity:
+			Time: O(n)
+			Space: O(1)
+		"""
+
+		String root = scratchRoot()
+		writeFileString( join( root, "alpha.txt" ), "a" )
+		mkdir( join( root, "subdir" ) )
+		DirectoryIterator iterator = new DirectoryIterator( root )
+		String firstName = ""
+		String secondName = ""
+		I64 count = 0
+		while iterator.has:
+			DirectoryEntry entry = iterator.next
+			if count == 0:
+				firstName = entry.getName()
+			elif count == 1:
+				secondName = entry.getName()
+			if entry.getName() == "subdir":
+				assertTrue( entry.isDirectory(), "subdir classified as directory" )
+			if entry.getName() == "alpha.txt":
+				assertTrue( entry.isFile(), "alpha.txt classified as file" )
+			assertTrue( entry.getInodeNumber() > 0, "entry has positive inode" )
+			count = count + 1
+		assertEqI64( 2, count, "dot entries excluded from iteration" )
+		assertTrue( firstName == "alpha.txt" or firstName == "subdir", "first name is a fixture entry" )
+		assertTrue( secondName == "alpha.txt" or secondName == "subdir", "second name is a fixture entry" )
+		assertTrue( firstName != secondName, "distinct entries yielded" )
+		iterator.close()
+		iterator.close()
+		iterator.destroy()
+		removetree( root )
+
+	public function testListdirAndCountContents( self ) -> Void:
+
+		"""
+		Verify listdir returns one DirectoryEntry per non-dot entry and
+		countContents agrees with the collection size.
+
+		Raises:
+			AssertionError: When listing or counting disagrees.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = scratchRoot()
+		writeFileString( join( root, "one" ), "1" )
+		writeFileString( join( root, "two" ), "2" )
+		writeFileString( join( root, "three" ), "3" )
+		mkdir( join( root, "folder" ) )
+		ArrayList<DirectoryEntry> entries = listdir( root )
+		assertEqI64( 4, entries.size, "listdir returns four entries" )
+		assertEqI64( 4, countContents( root ), "countContents matches listdir size" )
+		I64 fileCount = 0
+		I64 dirCount = 0
+		I64 index = 0
+		while index < entries.size:
+			DirectoryEntry entry = entries.get( index )
+			if entry.isFile():
+				fileCount = fileCount + 1
+			elif entry.isDirectory():
+				dirCount = dirCount + 1
+			index = index + 1
+		assertEqI64( 3, fileCount, "three regular files listed" )
+		assertEqI64( 1, dirCount, "one subdirectory listed" )
+		entries.destroy()
+		removetree( root )
+
+	public function testWalkDirectoryRecursiveFiles( self ) -> Void:
+
+		"""
+		Verify walkDirectory visits every regular file in nested subtrees
+		and never invokes the visitor with a directory path.
+
+		Raises:
+			AssertionError: When the recursive walk misses or includes entries.
+
+		Complexity:
+			Time: O(n)
+			Space: O(d)
+		"""
+
+		String root = scratchRoot()
+		String deep = join( root, "level1/level2" )
+		makedirs( deep )
+		writeFileString( join( root, "top.txt" ), "t" )
+		writeFileString( join( root, "level1/mid.txt" ), "m" )
+		writeFileString( join( deep, "bottom.txt" ), "b" )
+		walkCounter.set( 0, 0 )
+		walkDirectory( root, recordWalkedFile )
+		assertEqI64( 3, walkCounter.get( 0 ), "walkDirectory visits three files" )
+		removetree( root )
+
+	public function testRmdirAndRemovetree( self ) -> Void:
+
+		"""
+		Verify rmdir removes an empty directory, refuses a non-empty one
+		with IOError, and removetree deletes a populated tree completely.
+
+		Raises:
+			AssertionError: When removal semantics differ.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		String root = scratchRoot()
+		String empty = join( root, "empty-dir" )
+		String populated = join( root, "populated" )
+		mkdir( empty )
+		makedirs( join( populated, "child" ) )
+		writeFileString( join( populated, "child/file.txt" ), "content" )
+
+		String notEmptyError = ""
+		try:
+			rmdir( populated )
+		except IOError as error:
+			notEmptyError = error.getMessage()
+		assertEqStr( "rmdir failed", notEmptyError, "rmdir on non-empty directory raises IOError" )
+
+		rmdir( empty )
+		assertFalse( exists( empty ), "rmdir removed empty directory" )
+		removetree( populated )
+		assertFalse( exists( populated ), "removetree removed full tree" )
+		removetree( root )
+
+	public function testMissingDirectoryErrors( self ) -> Void:
+
+		"""
+		Verify listdir, countContents, rmdir, and DirectoryIterator raise
+		IOError when the target directory does not exist.
+
+		Raises:
+			AssertionError: When a missing directory does not raise.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String missing = "/tmp/opencode/io-directory-absent-99"
+		String listError = ""
+		String countError = ""
+		String rmdirError = ""
+		String iterError = ""
+		try:
+			ArrayList<DirectoryEntry> entries = listdir( missing )
+		except IOError as error:
+			listError = error.getMessage()
+		try:
+			I64 count = countContents( missing )
+		except IOError as error:
+			countError = error.getMessage()
+		try:
+			rmdir( missing )
+		except IOError as error:
+			rmdirError = error.getMessage()
+		try:
+			DirectoryIterator iterator = new DirectoryIterator( missing )
+		except IOError as error:
+			iterError = error.getMessage()
+		assertEqStr( "open failed", listError, "listdir missing path raises IOError" )
+		assertEqStr( "open failed", countError, "countContents missing path raises IOError" )
+		assertEqStr( "rmdir failed", rmdirError, "rmdir missing path raises IOError" )
+		assertEqStr( "open failed", iterError, "DirectoryIterator missing path raises IOError" )
 
 public function main() -> I32:
-    putsln( "IO Directory Tests" )
-    String testDir = "/tmp/uranite-test-dir-io"
-    makedirs( testDir, 493 )
-    writeFileString( "/tmp/uranite-test-dir-io/a.txt", "aaa" )
-    writeFileString( "/tmp/uranite-test-dir-io/b.txt", "bbb" )
-    DirectoryIterator iter = new DirectoryIterator( testDir )
-    I64 count = 0
-    while iter.has:
-        DirectoryEntry entry = iter.next
-        count = count + 1
-    iter.close()
-    assertGreaterOrEqual( count, 2, "dir entry count >= 2" )
-    putsln( "directory iteration OK" )
-    I64 p1 = stringToPtr( "/tmp/uranite-test-dir-io/a.txt" )
-    sysUnlink( p1 )
-    I64 p2 = stringToPtr( "/tmp/uranite-test-dir-io/b.txt" )
-    sysUnlink( p2 )
-    I64 p3 = stringToPtr( "/tmp/uranite-test-dir-io" )
-    sysRmdir( p3 )
-    putsln( "cleanup OK" )
-    putsln( "All IO directory tests passed" )
-    exit( 0 )
-    return 0
+
+	"""
+	Run every directory test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	DirectoryTest test = new DirectoryTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "EntryType and DirectoryEntry", test, test.testEntryTypeAndDirectoryEntry )
+	suite.runCase( "mkdir makedirs and errors", test, test.testMkdirMakedirsAndErrors )
+	suite.runCase( "DirectoryIterator skips dot entries", test, test.testDirectoryIteratorSkipsDotEntries )
+	suite.runCase( "listdir and countContents", test, test.testListdirAndCountContents )
+	suite.runCase( "walkDirectory recursive files", test, test.testWalkDirectoryRecursiveFiles )
+	suite.runCase( "rmdir and removetree", test, test.testRmdirAndRemovetree )
+	suite.runCase( "missing directory errors", test, test.testMissingDirectoryErrors )
+	assertEqI64( 7, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 7, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-directory.DirectoryTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
