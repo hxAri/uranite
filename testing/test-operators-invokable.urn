@@ -1,0 +1,5 @@
+
+package uranite.testing.test-operators-invokable
+
+public function main() -> I64:
+	return 0
