@@ -1,32 +1,241 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-hashable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/hashable.urn (Hashable contract: stable hash
+# for equal values, differing hashes for distinct values as observed,
+# negative/zero values, and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-hashable
+
 from uranite.operators.hashable import Hashable
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue
+}
 
-public class Key implements Hashable:
-    
-    public Int id
-    
-    public function Key( self, Int id ) -> Void:
-        self.id = id
-    
-    public function hash( self ) -> I64:
-        return self.id * 31
+public class HashableInt implements Hashable:
+
+	"""
+	Concrete integer value implementing the Hashable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function HashableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a hashable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function hash( self ) -> I64:
+
+		"""
+		Compute a stable integer hash for the wrapped value.
+
+		Returns:
+			I64:
+				Hash code derived from the payload.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.value * 2654435761
+
+public function hashThroughInterface( Hashable value ) -> I64:
+
+	"""
+	Invoke hash through an interface-typed reference.
+
+	Parameters:
+		value (Hashable):
+			Hashable value.
+
+	Returns:
+		I64:
+			Hash code.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value.hash()
+
+public class HashableTest extends TestCase:
+
+	"""
+	Fixture tests for the Hashable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function HashableTest( self ) -> Void:
+
+		"""
+		Create the hashable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testStableHash( self ) -> Void:
+
+		"""
+		Verify hash is stable across repeated calls and equal values.
+
+		Raises:
+			AssertionError: When hash stability is violated.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		HashableInt a = new HashableInt( 42 )
+		HashableInt b = new HashableInt( 42 )
+		assertEqI64( a.hash(), a.hash(), "same object hash stable" )
+		assertEqI64( a.hash(), b.hash(), "equal values same hash" )
+
+	public function testDistinctValues( self ) -> Void:
+
+		"""
+		Verify distinct values produce distinct hashes for this implementation.
+
+		Raises:
+			AssertionError: When distinct values collide unexpectedly.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		HashableInt a = new HashableInt( 1 )
+		HashableInt b = new HashableInt( 2 )
+		HashableInt c = new HashableInt( 3 )
+		assertTrue( a.hash() != b.hash(), "1 and 2 hash differently" )
+		assertTrue( b.hash() != c.hash(), "2 and 3 hash differently" )
+		assertTrue( a.hash() != c.hash(), "1 and 3 hash differently" )
+
+	public function testZeroAndNegative( self ) -> Void:
+
+		"""
+		Verify zero and negative payloads hash deterministically.
+
+		Raises:
+			AssertionError: When signed hash behavior differs.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		HashableInt zero = new HashableInt( 0 )
+		HashableInt negative = new HashableInt( -5 )
+		assertEqI64( 0, zero.hash(), "zero hashes to zero" )
+		assertEqI64( negative.hash(), new HashableInt( -5 ).hash(), "negative hash stable" )
+		assertTrue( negative.hash() != zero.hash(), "negative and zero differ" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify hash works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		HashableInt value = new HashableInt( 77 )
+		assertEqI64( value.hash(), hashThroughInterface( value ), "interface hash matches direct hash" )
 
 public function main() -> I32:
-    putsln( "Hashable Tests" )
-    Key k1 = new Key( 1 )
-    Key k2 = new Key( 42 )
-    Key k3 = new Key( 0 )
-    Key k4 = new Key( -5 )
-    assertEqualI64( 31, k1.hash(), "hash(1)" )
-    assertEqualI64( 1302, k2.hash(), "hash(42)" )
-    assertEqualI64( 0, k3.hash(), "hash(0)" )
-    assertEqualI64( -155, k4.hash(), "hash(-5)" )
-    putsln( "hash OK" )
-    Key k5 = new Key( 42 )
-    assertTrue( k2.hash() == k5.hash(), "same id same hash" )
-    putsln( "consistency OK" )
-    putsln( "All Hashable tests passed" )
-    return 0
+
+	"""
+	Run every hashable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	HashableTest test = new HashableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "stable hash", test, test.testStableHash )
+	suite.runCase( "distinct values", test, test.testDistinctValues )
+	suite.runCase( "zero and negative", test, test.testZeroAndNegative )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 4, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-hashable.HashableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
