@@ -1,0 +1,227 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-syscall-dispatch.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/syscall/dispatch.urn (fixed-size syscall dispatch
+# table over a Memory<I64> handler array).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-syscall-dispatch
+
+from uranite.os.syscall.dispatch import SyscallDispatch
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyscallDispatchTest extends TestCase:
+
+	"""
+	Fixture tests for the syscall dispatch table.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyscallDispatchTest( self ) -> Void:
+
+		"""
+		Create the dispatch test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each dispatch test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each dispatch test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorAndCapacity( self ) -> Void:
+
+		"""
+		Verify a dispatch table reports its configured capacity and no
+		registered handlers.
+
+		Raises:
+			AssertionError: When the capacity or registered count is wrong.
+		"""
+
+		SyscallDispatch dispatch = new SyscallDispatch( 4 )
+		assertEqI64( 4, dispatch.getTableSize(), "table capacity is four" )
+		assertEqI64( 0, dispatch.getRegisteredCount(), "no handlers are registered initially" )
+
+	public function testZeroCapacity( self ) -> Void:
+
+		"""
+		Verify a dispatch table created with zero capacity has no slots.
+
+		Raises:
+			AssertionError: When the zero-capacity table size or count is wrong.
+		"""
+
+		SyscallDispatch empty = new SyscallDispatch( 0 )
+		assertEqI64( 0, empty.getTableSize(), "zero capacity yields zero slots" )
+		assertEqI64( 0, empty.getRegisteredCount(), "zero slots hold no handlers" )
+
+	public function testRegisterLookupAndIsRegistered( self ) -> Void:
+
+		"""
+		Verify register stores the handler address, lookup returns it,
+		isRegistered confirms registration, and the count reflects it.
+
+		Raises:
+			AssertionError: When registration, lookup, isRegistered, or the
+				registered count is wrong.
+		"""
+
+		SyscallDispatch dispatch = new SyscallDispatch( 4 )
+		assertTrue( dispatch.register( 1, 100 ), "registering syscall 1 succeeds" )
+		assertEqI64( 100, dispatch.lookup( 1 ), "lookup returns the registered handler address" )
+		assertTrue( dispatch.isRegistered( 1 ), "syscall 1 is registered" )
+		assertEqI64( 1, dispatch.getRegisteredCount(), "one handler is registered" )
+
+	public function testRegisterOutOfRange( self ) -> Void:
+
+		"""
+		Verify register, lookup, and isRegistered reject out-of-range
+		syscall numbers.
+
+		Raises:
+			AssertionError: When an out-of-range number is accepted or a
+				lookup of an out-of-range number is non-zero.
+		"""
+
+		SyscallDispatch dispatch = new SyscallDispatch( 4 )
+		assertFalse( dispatch.register( 4, 5 ), "registering beyond the table is rejected" )
+		assertFalse( dispatch.register( -1, 5 ), "registering a negative number is rejected" )
+		assertFalse( dispatch.isRegistered( 4 ), "out-of-range lookup is not registered" )
+		assertFalse( dispatch.isRegistered( -1 ), "negative lookup is not registered" )
+		assertEqI64( 0, dispatch.lookup( 4 ), "lookup beyond the table returns zero" )
+		assertEqI64( 0, dispatch.lookup( -1 ), "lookup of a negative number returns zero" )
+		assertEqI64( 0, dispatch.getRegisteredCount(), "no handlers are registered" )
+
+	public function testUnregister( self ) -> Void:
+
+		"""
+		Verify unregister returns the previous handler, clears the slot,
+		and returns zero for an unknown slot.
+
+		Raises:
+			AssertionError: When unregister's result, lookup, isRegistered,
+				or the registered count is wrong.
+		"""
+
+		SyscallDispatch dispatch = new SyscallDispatch( 4 )
+		assertTrue( dispatch.register( 1, 100 ), "registering syscall 1 succeeds" )
+		assertEqI64( 100, dispatch.unregister( 1 ), "unregister returns the previous handler" )
+		assertEqI64( 0, dispatch.lookup( 1 ), "slot is empty after unregister" )
+		assertFalse( dispatch.isRegistered( 1 ), "syscall 1 is no longer registered" )
+		assertEqI64( 0, dispatch.unregister( 1 ), "unregistering an unknown slot returns zero" )
+		assertEqI64( 0, dispatch.getRegisteredCount(), "no handlers remain" )
+
+	public function testZeroHandlerAddressIsNotRegistered( self ) -> Void:
+
+		"""
+		Verify a registered slot holding handler address zero is not
+		reported as registered.
+
+		Raises:
+			AssertionError: When a zero handler address is reported as
+				registered or counted.
+		"""
+
+		SyscallDispatch dispatch = new SyscallDispatch( 4 )
+		assertTrue( dispatch.register( 2, 0 ), "registering slot 2 succeeds even with a zero handler address" )
+		assertFalse( dispatch.isRegistered( 2 ), "a slot holding handler address zero is not registered" )
+		assertEqI64( 0, dispatch.lookup( 2 ), "lookup of a zero handler address returns zero" )
+		assertEqI64( 0, dispatch.getRegisteredCount(), "zero handler address is not counted" )
+
+	public function testDestroy( self ) -> Void:
+
+		"""
+		Verify a dispatch table can be destroyed after registering a
+		handler.
+
+		Raises:
+			AssertionError: When registration fails before destroy.
+		"""
+
+		SyscallDispatch dispatch = new SyscallDispatch( 4 )
+		assertTrue( dispatch.register( 0, 7 ), "registering syscall 0 succeeds" )
+		assertEqI64( 1, dispatch.getRegisteredCount(), "one handler is registered" )
+		dispatch.destroy()
+
+public function main() -> I32:
+
+	"""
+	Execute the os/syscall dispatch test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyscallDispatchTest test = new OsSyscallDispatchTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor and capacity", test, test.testConstructorAndCapacity )
+	suite.runCase( "zero capacity", test, test.testZeroCapacity )
+	suite.runCase( "register lookup and isRegistered", test, test.testRegisterLookupAndIsRegistered )
+	suite.runCase( "register out of range", test, test.testRegisterOutOfRange )
+	suite.runCase( "unregister", test, test.testUnregister )
+	suite.runCase( "zero handler address is not registered", test, test.testZeroHandlerAddressIsNotRegistered )
+	suite.runCase( "destroy", test, test.testDestroy )
+
+	assertEqI64( 7, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 7, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-syscall-dispatch.OsSyscallDispatchTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
