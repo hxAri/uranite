@@ -142,7 +142,7 @@ namespace uranite::diagnostic {
 		int errorLine = static_cast<int>( lineNumber );
 		int totalLines = static_cast<int>( sourceLinesPointer->size() );
 		int startLine = std::max( 1, errorLine - 4 );
-		int endLine = std::min( totalLines, errorLine + 1 );
+		int endLine = std::min( totalLines, errorLine + 2 );
 		while( startLine < errorLine ) {
 			const std::string& startLineText = ( *sourceLinesPointer )[static_cast<size_t>( startLine - 1 )];
 			std::string trimmedStartLine = startLineText;
@@ -214,7 +214,16 @@ namespace uranite::diagnostic {
 				caretLength = maxCaretLength;
 			}
 			int gutterWidth = 4 + width + 3;
-			std::string padding( static_cast<size_t>( gutterWidth + caretColumn - 1 ), ' ' );
+			std::string padding( static_cast<size_t>( gutterWidth ), ' ' );
+			for( int paddingIndex = 0; paddingIndex < caretColumn - 1 && paddingIndex < lineLength; paddingIndex++ ) {
+				char sourceCharacter = displayLine[static_cast<size_t>( paddingIndex )];
+				if( sourceCharacter == '\t' ) {
+					padding.push_back( '\t' );
+				}
+				else {
+					padding.push_back( ' ' );
+				}
+			}
 			fmt::print( stderr, "{}{}\n", padding, std::string( static_cast<size_t>( caretLength ), '^' ) );
 		}
 		if( diagnostic.hinting.empty() == false ) {
