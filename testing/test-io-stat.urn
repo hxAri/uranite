@@ -1,15 +1,353 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.io.stat import FileStat, FileType, statPath
-from uranite.testing.assertions import assertFalse, assertGreaterThan, assertTrue
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 19:30
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-stat.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/stat.urn (FileStat fields, FileType mode mapping,
+# statPath/lstatPath/fstatFd syscall parsing, and IOError error paths).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-stat
+
+from uranite.io.directory import mkdir, removetree
+from uranite.io.errors import IOError
+from uranite.io.file import File, openFile, writeFileString
+from uranite.io.path import exists, join
+from uranite.io.stat import {
+	FileStat,
+	FileType,
+	fstatFd,
+	lstatPath,
+	statPath
+}
+from uranite.io.syscall import {
+	S_IFBLK,
+	S_IFCHR,
+	S_IFDIR,
+	S_IFIFO,
+	S_IFLNK,
+	S_IFMT,
+	S_IFREG,
+	S_IFSOCK,
+	stringToPtr,
+	sysSymlink,
+	sysUnlink
+}
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class StatTest extends TestCase:
+
+	"""
+	Fixture tests for the stdlib io stat layer.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function StatTest( self ) -> Void:
+
+		"""
+		Create the stat test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testFileStatConstructorAndAccessors( self ) -> Void:
+
+		"""
+		Verify every field passed to the FileStat constructor is returned
+		by its corresponding accessor.
+
+		Raises:
+			AssertionError: When an accessor returns the wrong field.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		FileStat entry = new FileStat( 7, 9001, 2, 33188, 1000, 1000, 4096, 4096, 8, 1700000000, 1700000001, 1700000002 )
+		assertEqI64( 7, entry.deviceId, "deviceId field" )
+		assertEqI64( 9001, entry.inodeNumber, "inodeNumber field" )
+		assertEqI64( 2, entry.linkCount, "linkCount field" )
+		assertEqI64( 33188, entry.mode, "mode field" )
+		assertEqI64( 1000, entry.uid, "uid field" )
+		assertEqI64( 1000, entry.gid, "gid field" )
+		assertEqI64( 4096, entry.size, "size field" )
+		assertEqI64( 4096, entry.blockSize, "blockSize field" )
+		assertEqI64( 8, entry.blocks, "blocks field" )
+		assertEqI64( 1700000000, entry.accessTime, "accessTime field" )
+		assertEqI64( 1700000001, entry.modifyTime, "modifyTime field" )
+		assertEqI64( 1700000002, entry.changeTime, "changeTime field" )
+
+		assertEqI64( 7, entry.getDeviceId(), "getDeviceId" )
+		assertEqI64( 9001, entry.getInodeNumber(), "getInodeNumber" )
+		assertEqI64( 2, entry.getLinkCount(), "getLinkCount" )
+		assertEqI64( 33188, entry.getMode(), "getMode" )
+		assertEqI64( 1000, entry.getUid(), "getUid" )
+		assertEqI64( 1000, entry.getGid(), "getGid" )
+		assertEqI64( 4096, entry.getSize(), "getSize" )
+		assertEqI64( 4096, entry.getBlockSize(), "getBlockSize" )
+		assertEqI64( 8, entry.getBlocks(), "getBlocks" )
+		assertEqI64( 1700000000, entry.getAccessTime(), "getAccessTime" )
+		assertEqI64( 1700000001, entry.getModifyTime(), "getModifyTime" )
+		assertEqI64( 1700000002, entry.getChangeTime(), "getChangeTime" )
+
+	public function testFileTypeModeMapping( self ) -> Void:
+
+		"""
+		Verify getFileType maps every S_IFMT mode mask to the matching
+		FileType enum variant, including Unknown for zero mode.
+
+		Raises:
+			AssertionError: When a mode maps to the wrong FileType.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		FileStat regular = new FileStat( 0, 0, 1, S_IFREG | 420, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat directory = new FileStat( 0, 0, 1, S_IFDIR | 493, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat symlink = new FileStat( 0, 0, 1, S_IFLNK | 511, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat pipe = new FileStat( 0, 0, 1, S_IFIFO | 420, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat socket = new FileStat( 0, 0, 1, S_IFSOCK | 420, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat charDevice = new FileStat( 0, 0, 1, S_IFCHR | 420, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat blockDevice = new FileStat( 0, 0, 1, S_IFBLK | 420, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat unknown = new FileStat( 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 )
+
+		assertEqStr( "Regular", regular.getFileType().name, "S_IFREG maps to Regular" )
+		assertEqStr( "Directory", directory.getFileType().name, "S_IFDIR maps to Directory" )
+		assertEqStr( "Symlink", symlink.getFileType().name, "S_IFLNK maps to Symlink" )
+		assertEqStr( "Pipe", pipe.getFileType().name, "S_IFIFO maps to Pipe" )
+		assertEqStr( "Socket", socket.getFileType().name, "S_IFSOCK maps to Socket" )
+		assertEqStr( "CharDevice", charDevice.getFileType().name, "S_IFCHR maps to CharDevice" )
+		assertEqStr( "BlockDevice", blockDevice.getFileType().name, "S_IFBLK maps to BlockDevice" )
+		assertEqStr( "Unknown", unknown.getFileType().name, "unrecognized mode maps to Unknown" )
+		assertEqI64( 1, FileType.Regular.value, "FileType.Regular discriminant" )
+		assertEqI64( 7, FileType.BlockDevice.value, "FileType.BlockDevice discriminant" )
+		assertEqI64( 61440, S_IFMT, "S_IFMT mask value" )
+
+	public function testFileTypePredicates( self ) -> Void:
+
+		"""
+		Verify isFile, isDirectory, and isSymlink on constructed FileStat
+		values with and without permission bits set.
+
+		Raises:
+			AssertionError: When a predicate misclassifies a mode.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		FileStat regular = new FileStat( 0, 0, 1, S_IFREG | 493, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat directory = new FileStat( 0, 0, 1, S_IFDIR | 493, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat symlink = new FileStat( 0, 0, 1, S_IFLNK | 511, 0, 0, 0, 0, 0, 0, 0, 0 )
+		FileStat bare = new FileStat( 0, 0, 1, S_IFREG, 0, 0, 0, 0, 0, 0, 0, 0 )
+
+		assertTrue( regular.isFile(), "regular file isFile" )
+		assertFalse( regular.isDirectory(), "regular file not isDirectory" )
+		assertFalse( regular.isSymlink(), "regular file not isSymlink" )
+		assertTrue( directory.isDirectory(), "directory isDirectory" )
+		assertFalse( directory.isFile(), "directory not isFile" )
+		assertFalse( directory.isSymlink(), "directory not isSymlink" )
+		assertTrue( symlink.isSymlink(), "symlink isSymlink" )
+		assertFalse( symlink.isFile(), "symlink not isFile" )
+		assertFalse( symlink.isDirectory(), "symlink not isDirectory" )
+		assertTrue( bare.isFile(), "type bits alone classify a regular file" )
+
+	public function testStatPathOnRealFileAndDirectory( self ) -> Void:
+
+		"""
+		Verify statPath parses a real file and a real directory into
+		consistent sizes, types, inode numbers, and timestamps.
+
+		Raises:
+			AssertionError: When syscall stat parsing disagrees with the fixture.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-stat-scratch"
+		if exists( root ):
+			removetree( root )
+		mkdir( root )
+		String filePath = join( root, "payload.bin" )
+		String payload = "0123456789abcdefghij"
+		writeFileString( filePath, payload )
+
+		FileStat fileInfo = statPath( filePath )
+		assertEqI64( 20, fileInfo.getSize(), "statPath reports exact file size" )
+		assertTrue( fileInfo.isFile(), "statPath reports regular file" )
+		assertTrue( fileInfo.getInodeNumber() > 0, "statPath reports positive inode" )
+		assertTrue( fileInfo.getLinkCount() >= 1, "statPath reports at least one link" )
+		assertTrue( fileInfo.getBlockSize() > 0, "statPath reports positive block size" )
+		assertTrue( fileInfo.getModifyTime() > 0, "statPath reports epoch modify time" )
+		assertTrue( fileInfo.getAccessTime() > 0, "statPath reports epoch access time" )
+		assertTrue( fileInfo.getChangeTime() > 0, "statPath reports epoch change time" )
+
+		FileStat dirInfo = statPath( root )
+		assertTrue( dirInfo.isDirectory(), "statPath reports directory" )
+		assertFalse( dirInfo.isFile(), "directory stat is not a regular file" )
+		assertEqStr( "Directory", dirInfo.getFileType().name, "directory FileType name" )
+
+		removetree( root )
+
+	public function testStatLstatFstatAndSymlink( self ) -> Void:
+
+		"""
+		Verify lstatPath reports the symlink itself while statPath follows
+		it, and fstatFd matches the stat of the same open file.
+
+		Raises:
+			AssertionError: When stat variants disagree.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String root = "/tmp/opencode/io-stat-link"
+		if exists( root ):
+			removetree( root )
+		mkdir( root )
+		String filePath = join( root, "target.bin" )
+		String linkPath = join( root, "alias.bin" )
+		writeFileString( filePath, "stat link target" )
+		sysSymlink( stringToPtr( filePath ), stringToPtr( linkPath ) )
+
+		FileStat followed = statPath( linkPath )
+		FileStat linkItself = lstatPath( linkPath )
+		assertTrue( followed.isFile(), "statPath follows symlink to target file" )
+		assertEqI64( 16, followed.getSize(), "followed stat has target size" )
+		assertTrue( linkItself.isSymlink(), "lstatPath reports symlink itself" )
+		assertEqStr( "Symlink", linkItself.getFileType().name, "lstat FileType is Symlink" )
+		assertTrue( linkItself.getSize() > 0, "lstat symlink size equals target path length" )
+
+		File handle = openFile( filePath )
+		FileStat fromFd = fstatFd( handle.getFd() )
+		assertEqI64( followed.getInodeNumber(), fromFd.getInodeNumber(), "fstatFd inode matches statPath inode" )
+		assertEqI64( followed.getSize(), fromFd.getSize(), "fstatFd size matches statPath size" )
+		assertTrue( fromFd.isFile(), "fstatFd reports regular file" )
+		handle.close()
+
+		sysUnlink( stringToPtr( linkPath ) )
+		sysUnlink( stringToPtr( filePath ) )
+		removetree( root )
+
+	public function testMissingPathAndInvalidFdErrors( self ) -> Void:
+
+		"""
+		Verify statPath, lstatPath, and fstatFd raise IOError for a missing
+		path and an invalid file descriptor.
+
+		Raises:
+			AssertionError: When an expected IOError is not raised.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		String missing = "/tmp/opencode/io-stat-absent-" + "never-created"
+		String statError = ""
+		String lstatError = ""
+		String fstatError = ""
+		try:
+			FileStat absentStat = statPath( missing )
+		except IOError as error:
+			statError = error.getMessage()
+		try:
+			FileStat absentLstat = lstatPath( missing )
+		except IOError as error:
+			lstatError = error.getMessage()
+		try:
+			FileStat invalidStat = fstatFd( -1 )
+		except IOError as error:
+			fstatError = error.getMessage()
+		assertEqStr( "stat failed", statError, "statPath missing path raises IOError" )
+		assertEqStr( "lstat failed", lstatError, "lstatPath missing path raises IOError" )
+		assertEqStr( "fstat failed", fstatError, "fstatFd invalid fd raises IOError" )
 
 public function main() -> I32:
-    putsln( "IO Stat Tests" )
-    FileStat st = statPath( "/etc" )
-    assertTrue( st.isDirectory(), "isDirectory /etc" )
-    assertFalse( st.isFile(), "not isFile /etc" )
-    assertGreaterThan( st.getSize(), -1, "size >= 0" )
-    putsln( "stat OK" )
-    putsln( "All IO stat tests passed" )
-    return 0
+
+	"""
+	Run every io stat test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	StatTest test = new StatTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "FileStat constructor and accessors", test, test.testFileStatConstructorAndAccessors )
+	suite.runCase( "FileType mode mapping", test, test.testFileTypeModeMapping )
+	suite.runCase( "FileType predicates", test, test.testFileTypePredicates )
+	suite.runCase( "statPath on real file and directory", test, test.testStatPathOnRealFileAndDirectory )
+	suite.runCase( "stat lstat fstat and symlink", test, test.testStatLstatFstatAndSymlink )
+	suite.runCase( "missing path and invalid fd errors", test, test.testMissingPathAndInvalidFdErrors )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-io-stat.StatTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
