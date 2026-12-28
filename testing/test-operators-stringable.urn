@@ -1,42 +1,238 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-stringable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/stringable.urn (Stringable contract:
+# toString output, stability, distinct values, and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-stringable
+
 from uranite.operators.stringable import Stringable
-from uranite.testing.assertions import assertEqualStr
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue
+}
 
-public class Label implements Stringable:
-    
-    public String text
-    
-    public function Label( self, String text ) -> Void:
-        self.text = text
-    
-    public function toString( self ) -> String:
-        return "Label(" + self.text + ")"
+public class StringablePoint implements Stringable:
 
-public class Pair implements Stringable:
-    
-    public Int x
-    public Int y
-    
-    public function Pair( self, Int x, Int y ) -> Void:
-        self.x = x
-        self.y = y
-    
-    public function toString( self ) -> String:
-        return "Pair"
+	"""
+	Concrete point value implementing the Stringable contract.
+	"""
+
+	public I64 x
+	""" X coordinate. """
+
+	public I64 y
+	""" Y coordinate. """
+
+	public function StringablePoint( self, I64 x, I64 y ) -> Void:
+
+		"""
+		Create a stringable point.
+
+		Parameters:
+			x (I64):
+				X coordinate.
+			y (I64):
+				Y coordinate.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.x = x
+		self.y = y
+
+	public function toString( self ) -> String:
+
+		"""
+		Render the point as a human-readable string.
+
+		Returns:
+			String:
+				Formatted point representation.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return "Point(" + self.x + "," + self.y + ")"
+
+public function renderThroughInterface( Stringable value ) -> String:
+
+	"""
+	Invoke toString through an interface-typed reference.
+
+	Parameters:
+		value (Stringable):
+			Value to render.
+
+	Returns:
+		String:
+			Rendered string.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value.toString()
+
+public class StringableTest extends TestCase:
+
+	"""
+	Fixture tests for the Stringable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function StringableTest( self ) -> Void:
+
+		"""
+		Create the stringable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testToStringFormat( self ) -> Void:
+
+		"""
+		Verify toString returns the expected formatted representation.
+
+		Raises:
+			AssertionError: When the rendered string is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringablePoint point = new StringablePoint( 3, 4 )
+		assertEqStr( "Point(3,4)", point.toString(), "formatted point" )
+
+	public function testToStringStable( self ) -> Void:
+
+		"""
+		Verify repeated toString calls return the same value.
+
+		Raises:
+			AssertionError: When rendering is unstable.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringablePoint point = new StringablePoint( 10, -2 )
+		assertEqStr( point.toString(), point.toString(), "stable rendering" )
+
+	public function testDistinctValuesRenderDifferently( self ) -> Void:
+
+		"""
+		Verify different values produce different string representations.
+
+		Raises:
+			AssertionError: When distinct values render identically.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringablePoint a = new StringablePoint( 1, 2 )
+		StringablePoint b = new StringablePoint( 2, 1 )
+		assertTrue( a.toString() != b.toString(), "distinct points render differently" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify toString works through an interface-typed reference.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		StringablePoint point = new StringablePoint( 7, 8 )
+		assertEqStr( "Point(7,8)", renderThroughInterface( point ), "interface toString" )
 
 public function main() -> I32:
-    putsln( "Stringable Tests" )
-    Label l1 = new Label( "hello" )
-    assertEqualStr( "Label(hello)", l1.toString(), "label toString" )
-    Label l2 = new Label( "" )
-    assertEqualStr( "Label()", l2.toString(), "empty label toString" )
-    Label l3 = new Label( "world 123" )
-    assertEqualStr( "Label(world 123)", l3.toString(), "spaces label toString" )
-    putsln( "Label OK" )
-    Pair p = new Pair( 1, 2 )
-    assertEqualStr( "Pair", p.toString(), "pair toString" )
-    putsln( "Pair OK" )
-    putsln( "All Stringable tests passed" )
-    return 0
+
+	"""
+	Run every stringable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	StringableTest test = new StringableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "toString format", test, test.testToStringFormat )
+	suite.runCase( "toString stable", test, test.testToStringStable )
+	suite.runCase( "distinct values render differently", test, test.testDistinctValuesRenderDifferently )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	assertEqI64( 4, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 4, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-stringable.StringableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
