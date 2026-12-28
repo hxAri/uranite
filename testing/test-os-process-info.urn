@@ -1,0 +1,229 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-info.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/info.urn: process id and real user id syscall
+# queries, username resolution against /etc/passwd, fallback handling, and
+# stability of identity values across repeated and interleaved calls.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-info
+
+from uranite.collection.array-list import ArrayList
+from uranite.convert.convert import intToString
+from uranite.functions.builtin import charAt, split
+from uranite.io.file import readFileString
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.syscall import SYS_GETPID, SYS_GETUID
+from uranite.os.process.info import getpid, getuid, getUsername
+from uranite.os.syscall.invoke import invokeSyscall0
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsProcessInfoTest extends TestCase:
+
+	"""
+	Fixture tests for the os/process/info module.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessInfoTest( self ) -> Void:
+
+		"""
+		Create the process info fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testGetpidMatchesRawSyscall( self ) -> Void:
+
+		"""
+		Verify getpid returns a positive identifier equal to the raw
+		SYS_GETPID syscall result and remains stable across calls.
+
+		Raises:
+			AssertionError: When getpid differs from the kernel value.
+		"""
+
+		SyscallResult rawResult = invokeSyscall0( SYS_GETPID )
+		assertTrue( rawResult.isOk(), "SYS_GETPID returns Ok" )
+		assertFalse( rawResult.isError(), "SYS_GETPID is not an error" )
+		I64 expectedPid = rawResult.value()
+		assertTrue( expectedPid > 0, "kernel process id is positive" )
+		I64 firstPid = getpid()
+		I64 secondPid = getpid()
+		assertEqI64( expectedPid, firstPid, "getpid matches invokeSyscall0" )
+		assertEqI64( firstPid, secondPid, "getpid is stable across calls" )
+		assertTrue( firstPid > 0, "getpid is positive" )
+
+	public function testGetuidMatchesRawSyscall( self ) -> Void:
+
+		"""
+		Verify getuid returns a non-negative real user id equal to the raw
+		SYS_GETUID syscall result and remains stable across calls.
+
+		Raises:
+			AssertionError: When getuid differs from the kernel value.
+		"""
+
+		SyscallResult rawResult = invokeSyscall0( SYS_GETUID )
+		assertTrue( rawResult.isOk(), "SYS_GETUID returns Ok" )
+		I64 expectedUid = rawResult.value()
+		assertTrue( expectedUid >= 0, "kernel user id is non-negative" )
+		I64 firstUid = getuid()
+		I64 secondUid = getuid()
+		assertEqI64( expectedUid, firstUid, "getuid matches invokeSyscall0" )
+		assertEqI64( firstUid, secondUid, "getuid is stable across calls" )
+
+	public function testGetUsernameMatchesPasswdEntry( self ) -> Void:
+
+		"""
+		Verify getUsername resolves the current uid against /etc/passwd and
+		returns the matching login name when the database is available.
+
+		Raises:
+			AssertionError: When the resolved login name is inconsistent.
+		"""
+
+		String uidText = intToString( getuid() )
+		String passwdContent = readFileString( "/etc/passwd" )
+		ArrayList<String> passwdLines = split( passwdContent, "\n" )
+		String expectedName = "unknown"
+		I64 matchingEntries = 0
+		for String passwdLine in passwdLines:
+			if passwdLine == "":
+				continue
+			ArrayList<String> fields = split( passwdLine, ":" )
+			if fields.length >= 3 and fields[2] == uidText:
+				expectedName = fields[0]
+				matchingEntries = matchingEntries + 1
+		assertTrue( matchingEntries >= 1, "current uid has a /etc/passwd entry" )
+		String resolved = getUsername()
+		assertEqStr( expectedName, resolved, "getUsername matches /etc/passwd uid lookup" )
+		assertFalse( resolved == "unknown", "known uid does not resolve to unknown" )
+		assertTrue( stringLen( resolved ) > 0, "username is non-empty" )
+
+	public function testGetUsernameConsistencyAndFormat( self ) -> Void:
+
+		"""
+		Verify getUsername returns a non-empty, single-line login name with
+		repeatable results.
+
+		Raises:
+			AssertionError: When username formatting or stability differs.
+		"""
+
+		String first = getUsername()
+		String second = getUsername()
+		assertEqStr( first, second, "getUsername is stable across calls" )
+		assertTrue( stringLen( first ) > 0, "username is non-empty" )
+		assertFalse( first == "", "username is not the empty string" )
+		I64 byteIndex = 0
+		I64 nameLen = stringLen( first )
+		while byteIndex < nameLen:
+			assertFalse( charAt( first, byteIndex ) == 58, "username excludes colon separator" )
+			assertFalse( charAt( first, byteIndex ) == 10, "username excludes line breaks" )
+			byteIndex = byteIndex + 1
+
+	public function testIdentityValuesInterleaved( self ) -> Void:
+
+		"""
+		Verify interleaved identity calls keep returning the same pid, uid,
+		and username without cross-call mutation.
+
+		Raises:
+			AssertionError: When any identity value changes unexpectedly.
+		"""
+
+		I64 baselinePid = getpid()
+		I64 baselineUid = getuid()
+		String baselineUser = getUsername()
+		I64 iteration = 0
+		while iteration < 5:
+			String currentUser = getUsername()
+			I64 currentUid = getuid()
+			I64 currentPid = getpid()
+			assertEqI64( baselinePid, currentPid, "pid stable during iteration" )
+			assertEqI64( baselineUid, currentUid, "uid stable during iteration" )
+			assertEqStr( baselineUser, currentUser, "username stable during iteration" )
+			iteration = iteration + 1
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/info test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessInfoTest test = new OsProcessInfoTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "getpid matches raw syscall", test, test.testGetpidMatchesRawSyscall )
+	suite.runCase( "getuid matches raw syscall", test, test.testGetuidMatchesRawSyscall )
+	suite.runCase( "get username matches passwd entry", test, test.testGetUsernameMatchesPasswdEntry )
+	suite.runCase( "get username consistency and format", test, test.testGetUsernameConsistencyAndFormat )
+	suite.runCase( "identity values interleaved", test, test.testIdentityValuesInterleaved )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-info.OsProcessInfoTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
