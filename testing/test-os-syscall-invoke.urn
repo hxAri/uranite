@@ -1,0 +1,227 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-25 00:00
+# @update 2026-12-25 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-syscall-invoke.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxAri@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/syscall/invoke.urn (architecture-neutral
+# syscall invocation wrappers for arities 0 through 6).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-syscall-invoke
+
+from uranite.os.arch.x86-64.syscall import SYS_GETPID
+from uranite.os.syscall.invoke import {
+	invokeSyscall0, 
+	invokeSyscall1, 
+	invokeSyscall2, 
+	invokeSyscall3, 
+	invokeSyscall4, 
+	invokeSyscall5, 
+	invokeSyscall6
+}
+from uranite.os.syscall.result import SyscallResult
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class OsSyscallInvokeTest extends TestCase:
+
+	"""
+	Fixture tests for the syscall invocation wrappers.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsSyscallInvokeTest( self ) -> Void:
+
+		"""
+		Create the invoke test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each invoke test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each invoke test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testInvalidSyscallReturnsErrorForEveryArity( self ) -> Void:
+
+		"""
+		Verify every invoke wrapper with an unknown syscall number
+		returns an error result with the ENOSYS raw value.
+
+		Raises:
+			AssertionError: When an arity wrapper does not return the
+				ENOSYS error result.
+		"""
+
+		SyscallResult zeroArgResult = invokeSyscall0( 999999 )
+		assertFalse( zeroArgResult.isOk(), "invokeSyscall0 with an invalid number is not Ok" )
+		assertTrue( zeroArgResult.isError(), "invokeSyscall0 with an invalid number is an error" )
+		assertEqI64( -38, zeroArgResult.rawValue(), "invalid syscall number yields ENOSYS (-38)" )
+		assertEqI64( 38, zeroArgResult.errorCode(), "errorCode is 38 for ENOSYS" )
+
+		SyscallResult oneArgResult = invokeSyscall1( 999999, 5 )
+		assertFalse( oneArgResult.isOk(), "invokeSyscall1 with an invalid number is not Ok" )
+		assertTrue( oneArgResult.isError(), "invokeSyscall1 with an invalid number is an error" )
+		assertEqI64( -38, oneArgResult.rawValue(), "invokeSyscall1 invalid raw value is -38" )
+		assertEqI64( 38, oneArgResult.errorCode(), "invokeSyscall1 invalid errorCode is 38" )
+
+		SyscallResult twoArgResult = invokeSyscall2( 999999, 5, 6 )
+		assertFalse( twoArgResult.isOk(), "invokeSyscall2 with an invalid number is not Ok" )
+		assertTrue( twoArgResult.isError(), "invokeSyscall2 with an invalid number is an error" )
+		assertEqI64( -38, twoArgResult.rawValue(), "invokeSyscall2 invalid raw value is -38" )
+		assertEqI64( 38, twoArgResult.errorCode(), "invokeSyscall2 invalid errorCode is 38" )
+
+		SyscallResult threeArgResult = invokeSyscall3( 999999, 5, 6, 7 )
+		assertFalse( threeArgResult.isOk(), "invokeSyscall3 with an invalid number is not Ok" )
+		assertTrue( threeArgResult.isError(), "invokeSyscall3 with an invalid number is an error" )
+		assertEqI64( -38, threeArgResult.rawValue(), "invokeSyscall3 invalid raw value is -38" )
+		assertEqI64( 38, threeArgResult.errorCode(), "invokeSyscall3 invalid errorCode is 38" )
+
+		SyscallResult fourArgResult = invokeSyscall4( 999999, 5, 6, 7, 8 )
+		assertFalse( fourArgResult.isOk(), "invokeSyscall4 with an invalid number is not Ok" )
+		assertTrue( fourArgResult.isError(), "invokeSyscall4 with an invalid number is an error" )
+		assertEqI64( -38, fourArgResult.rawValue(), "invokeSyscall4 invalid raw value is -38" )
+		assertEqI64( 38, fourArgResult.errorCode(), "invokeSyscall4 invalid errorCode is 38" )
+
+		SyscallResult fiveArgResult = invokeSyscall5( 999999, 5, 6, 7, 8, 9 )
+		assertFalse( fiveArgResult.isOk(), "invokeSyscall5 with an invalid number is not Ok" )
+		assertTrue( fiveArgResult.isError(), "invokeSyscall5 with an invalid number is an error" )
+		assertEqI64( -38, fiveArgResult.rawValue(), "invokeSyscall5 invalid raw value is -38" )
+		assertEqI64( 38, fiveArgResult.errorCode(), "invokeSyscall5 invalid errorCode is 38" )
+
+		SyscallResult sixArgResult = invokeSyscall6( 999999, 5, 6, 7, 8, 9, 10 )
+		assertFalse( sixArgResult.isOk(), "invokeSyscall6 with an invalid number is not Ok" )
+		assertTrue( sixArgResult.isError(), "invokeSyscall6 with an invalid number is an error" )
+		assertEqI64( -38, sixArgResult.rawValue(), "invokeSyscall6 invalid raw value is -38" )
+		assertEqI64( 38, sixArgResult.errorCode(), "invokeSyscall6 invalid errorCode is 38" )
+
+	public function testGetpidViaInvokeSyscall0( self ) -> Void:
+
+		"""
+		Verify invokeSyscall0 with the getpid syscall number returns an
+		Ok result holding a non-negative pid value.
+
+		Raises:
+			AssertionError: When the getpid result is not Ok or its
+				value is negative.
+		"""
+
+		SyscallResult pidResult = invokeSyscall0( SYS_GETPID )
+		assertTrue( pidResult.isOk(), "invokeSyscall0 with SYS_GETPID is Ok" )
+		assertFalse( pidResult.isError(), "invokeSyscall0 with SYS_GETPID is not an error" )
+		assertTrue( pidResult.value() >= 0, "getpid result value is non-negative" )
+
+	public function testGetpidWithExtraArgsViaHigherArities( self ) -> Void:
+
+		"""
+		Verify invokeSyscall1 through invokeSyscall6 with the getpid
+		syscall number return Ok results despite extra arguments.
+
+		Raises:
+			AssertionError: When a getpid wrapper result is not Ok.
+		"""
+
+		SyscallResult oneArgPid = invokeSyscall1( SYS_GETPID, 5 )
+		assertTrue( oneArgPid.isOk(), "invokeSyscall1 with SYS_GETPID is Ok" )
+		assertFalse( oneArgPid.isError(), "invokeSyscall1 with SYS_GETPID is not an error" )
+		assertTrue( oneArgPid.value() >= 0, "invokeSyscall1 getpid value is non-negative" )
+
+		SyscallResult twoArgPid = invokeSyscall2( SYS_GETPID, 5, 6 )
+		assertTrue( twoArgPid.isOk(), "invokeSyscall2 with SYS_GETPID is Ok" )
+		assertFalse( twoArgPid.isError(), "invokeSyscall2 with SYS_GETPID is not an error" )
+		assertTrue( twoArgPid.value() >= 0, "invokeSyscall2 getpid value is non-negative" )
+
+		SyscallResult threeArgPid = invokeSyscall3( SYS_GETPID, 5, 6, 7 )
+		assertTrue( threeArgPid.isOk(), "invokeSyscall3 with SYS_GETPID is Ok" )
+		assertFalse( threeArgPid.isError(), "invokeSyscall3 with SYS_GETPID is not an error" )
+		assertTrue( threeArgPid.value() >= 0, "invokeSyscall3 getpid value is non-negative" )
+
+		SyscallResult fourArgPid = invokeSyscall4( SYS_GETPID, 5, 6, 7, 8 )
+		assertTrue( fourArgPid.isOk(), "invokeSyscall4 with SYS_GETPID is Ok" )
+		assertFalse( fourArgPid.isError(), "invokeSyscall4 with SYS_GETPID is not an error" )
+		assertTrue( fourArgPid.value() >= 0, "invokeSyscall4 getpid value is non-negative" )
+
+		SyscallResult fiveArgPid = invokeSyscall5( SYS_GETPID, 5, 6, 7, 8, 9 )
+		assertTrue( fiveArgPid.isOk(), "invokeSyscall5 with SYS_GETPID is Ok" )
+		assertFalse( fiveArgPid.isError(), "invokeSyscall5 with SYS_GETPID is not an error" )
+		assertTrue( fiveArgPid.value() >= 0, "invokeSyscall5 getpid value is non-negative" )
+
+		SyscallResult sixArgPid = invokeSyscall6( SYS_GETPID, 5, 6, 7, 8, 9, 10 )
+		assertTrue( sixArgPid.isOk(), "invokeSyscall6 with SYS_GETPID is Ok" )
+		assertFalse( sixArgPid.isError(), "invokeSyscall6 with SYS_GETPID is not an error" )
+		assertTrue( sixArgPid.value() >= 0, "invokeSyscall6 getpid value is non-negative" )
+
+public function main() -> I32:
+
+	"""
+	Execute the os/syscall invoke test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	OsSyscallInvokeTest test = new OsSyscallInvokeTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "invalid syscall returns error for every arity", test, test.testInvalidSyscallReturnsErrorForEveryArity )
+	suite.runCase( "getpid via invokeSyscall0", test, test.testGetpidViaInvokeSyscall0 )
+	suite.runCase( "getpid with extra args via higher arities", test, test.testGetpidWithExtraArgsViaHigherArities )
+
+	assertEqI64( 3, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 3, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-os-syscall-invoke.OsSyscallInvokeTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
