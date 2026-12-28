@@ -1,0 +1,290 @@
+
+#
+# @author hxAri (hxAri)
+# @create 2026-12-28 00:00
+# @update 2026-12-29 02:29
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-process-pool.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/process/pool.urn: pool state constants, ProcessPoolTask
+# lifecycle markers, ProcessPoolHandle result/error propagation, and
+# ProcessPool construction/submit/shutdown guard behavior.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-process-pool
+
+from uranite.concurrent.sync.atomic import AtomicBoolean, AtomicI64
+from uranite.memory.memory import Memory
+from uranite.os.ipc.signal import Event
+from uranite.os.process.errors import ProcessError, ProcessPoolError
+from uranite.os.process.pool import {
+	POOL_PROC_COMPLETED,
+	POOL_PROC_FAILED,
+	POOL_PROC_PENDING,
+	POOL_PROC_RUNNING,
+	ProcessPool,
+	ProcessPoolHandle,
+	ProcessPoolTask
+}
+from uranite.os.scheduler.scheduler import Scheduler
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public function samplePoolTask( I64 value ) -> I64:
+
+	"""
+	Sample task entry used for pointer identity checks.
+
+	Parameters:
+		value (I64): Input value.
+
+	Returns:
+		I64: Incremented input value.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return value + 1
+
+public class OsProcessPoolTest extends TestCase:
+
+	"""
+	Fixture tests for ProcessPool task, handle, and pool control paths.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function OsProcessPoolTest( self ) -> Void:
+
+		"""
+		Create the pool fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testPoolStateConstants( self ) -> Void:
+
+		"""
+		Verify pool state constants remain stable.
+
+		Raises:
+			AssertionError: When constant values differ.
+		"""
+
+		assertEqI64( 0, POOL_PROC_PENDING, "pending constant" )
+		assertEqI64( 1, POOL_PROC_RUNNING, "running constant" )
+		assertEqI64( 2, POOL_PROC_COMPLETED, "completed constant" )
+		assertEqI64( 3, POOL_PROC_FAILED, "failed constant" )
+
+	public function testProcessPoolTaskLifecycle( self ) -> Void:
+
+		"""
+		Verify task stores function/argument, transitions through running and
+		completion/failure, and signals its completion event.
+
+		Raises:
+			AssertionError: When task lifecycle bookkeeping differs.
+		"""
+
+		ProcessPoolTask<I64, I64> task = new ProcessPoolTask<I64, I64>( addressof samplePoolTask, 55 )
+		assertEqI64( addressof samplePoolTask, task.getFunctionPtr(), "function pointer stored" )
+		assertEqI64( 55, task.getArgument(), "argument stored" )
+		assertFalse( task.isCompleted(), "new task is not completed" )
+		assertFalse( task.hasFailed(), "new task has not failed" )
+		assertEqI64( 0, task.getCompletionEvent().getSignaled(), "new task event unsignaled" )
+		task.markRunning()
+		assertFalse( task.isCompleted(), "running task is not completed" )
+		task.setResult( 110 )
+		assertEqI64( 110, task.getResult(), "result stored" )
+		assertTrue( task.isCompleted(), "setResult marks completed" )
+		assertFalse( task.hasFailed(), "successful task not failed" )
+		assertEqI64( 1, task.getCompletionEvent().getSignaled(), "completion event signaled" )
+		task.destroy()
+
+		ProcessPoolTask<I64, I64> failedTask = new ProcessPoolTask<I64, I64>( 0, 9 )
+		failedTask.markFailed()
+		assertTrue( failedTask.isCompleted(), "failed task is terminal-completed" )
+		assertTrue( failedTask.hasFailed(), "failed task marked failed" )
+		assertEqI64( 1, failedTask.getCompletionEvent().getSignaled(), "failure signals event" )
+		failedTask.destroy()
+
+	public function testProcessPoolHandleResultAndError( self ) -> Void:
+
+		"""
+		Verify handles expose ready state, return completed results, reject
+		second await, and surface failed task errors.
+
+		Raises:
+			AssertionError: When handle behavior differs.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		Memory<I64> argumentBuffer = new Memory<I64>( 1 )
+		Memory<I64> resultBuffer = new Memory<I64>( 1 )
+		resultBuffer.set( 0, 777 )
+		Event completion = new Event()
+		AtomicI64 state = new AtomicI64( POOL_PROC_COMPLETED )
+		AtomicBoolean errorFlag = new AtomicBoolean( False )
+		ProcessPoolHandle<I64> handle = new ProcessPoolHandle<I64>( resultBuffer, completion, state, errorFlag, argumentBuffer, scheduler )
+		assertTrue( handle.isReady(), "completed handle is ready" )
+		assertEqI64( 777, handle.awaitResult(), "completed handle returns result" )
+		I64 secondAwaitCode = 0
+		String secondAwaitMessage = ""
+		try:
+			I64 ignoredSecond = handle.awaitResult()
+		except ProcessError as processError:
+			secondAwaitCode = processError.getCode()
+			secondAwaitMessage = processError.getMessage()
+		assertEqI64( 1, secondAwaitCode, "second await raises ProcessError code 1" )
+		assertEqStr( "ProcessPoolHandle already awaited", secondAwaitMessage, "second await message" )
+
+		Memory<I64> failedArg = new Memory<I64>( 1 )
+		Memory<I64> failedResult = new Memory<I64>( 1 )
+		Event failedCompletion = new Event()
+		AtomicI64 failedState = new AtomicI64( POOL_PROC_FAILED )
+		AtomicBoolean failedFlag = new AtomicBoolean( True )
+		ProcessPoolHandle<I64> failedHandle = new ProcessPoolHandle<I64>( failedResult, failedCompletion, failedState, failedFlag, failedArg, scheduler )
+		I64 failCode = 0
+		String failMessage = ""
+		try:
+			I64 ignoredFailed = failedHandle.awaitResult()
+		except ProcessError as processError:
+			failCode = processError.getCode()
+			failMessage = processError.getMessage()
+		assertEqI64( 2, failCode, "failed handle raises ProcessError code 2" )
+		assertEqStr( "Process pool task failed", failMessage, "failed handle message" )
+		assertTrue( failedHandle.isReady(), "failed handle is ready" )
+
+	public function testProcessPoolConstructorValidation( self ) -> Void:
+
+		"""
+		Verify invalid worker counts are rejected.
+
+		Raises:
+			AssertionError: When constructor validation differs.
+		"""
+
+		I64 zeroCode = 0
+		String zeroMessage = ""
+		try:
+			ProcessPool zeroPool = new ProcessPool( 0, 4 )
+		except ProcessPoolError as poolError:
+			zeroCode = poolError.getCode()
+			zeroMessage = poolError.getMessage()
+		assertEqI64( 1, zeroCode, "zero workers rejected with code 1" )
+		assertEqStr( "Workers must be greater than or equal 1 not 0", zeroMessage, "zero workers message" )
+
+		I64 negativeCode = 0
+		try:
+			ProcessPool negativePool = new ProcessPool( -1, 4 )
+		except ProcessPoolError as poolError:
+			negativeCode = poolError.getCode()
+		assertEqI64( 1, negativeCode, "negative workers rejected with code 1" )
+
+	public function testProcessPoolSubmitShutdownAndGuards( self ) -> Void:
+
+		"""
+		Verify a pool exposes counters, accepts a raw task submission, shuts
+		down cleanly, and rejects submissions after shutdown.
+
+		Raises:
+			AssertionError: When pool control behavior differs.
+		"""
+
+		ProcessPool pool = new ProcessPool( 2, 8 )
+		assertEqI64( 2, pool.getWorkerCount(), "worker count preserved" )
+		assertEqI64( 0, pool.getTotalSubmitted(), "no submissions initially" )
+		assertFalse( pool.isShutdown(), "pool starts active" )
+		pool.submitTaskPointer( 1234 )
+		assertEqI64( 1, pool.getTotalSubmitted(), "submit increments total submitted" )
+		pool.shutdownAndWait()
+		assertTrue( pool.isShutdown(), "pool is shut down" )
+		pool.shutdownAndWait()
+		assertTrue( pool.isShutdown(), "shutdown is idempotent" )
+		I64 afterShutdownCode = 0
+		String afterShutdownMessage = ""
+		try:
+			pool.submitTaskPointer( 5678 )
+		except ProcessError as processError:
+			afterShutdownCode = processError.getCode()
+			afterShutdownMessage = processError.getMessage()
+		assertEqI64( 3, afterShutdownCode, "submit after shutdown raises code 3" )
+		assertEqStr( "Pool is shut down", afterShutdownMessage, "submit after shutdown message" )
+		pool.destroy()
+
+public function main() -> I32:
+
+	"""
+	Run every os/process/pool test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	OsProcessPoolTest test = new OsProcessPoolTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "pool state constants", test, test.testPoolStateConstants )
+	suite.runCase( "process pool task lifecycle", test, test.testProcessPoolTaskLifecycle )
+	suite.runCase( "process pool handle result and error", test, test.testProcessPoolHandleResultAndError )
+	suite.runCase( "process pool constructor validation", test, test.testProcessPoolConstructorValidation )
+	suite.runCase( "process pool submit shutdown and guards", test, test.testProcessPoolSubmitShutdownAndGuards )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-os-process-pool.OsProcessPoolTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
