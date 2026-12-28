@@ -1,32 +1,300 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-26 00:00
+# @update 2026-12-26 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-io-syscall.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/io/syscall.urn (portable byte primitives,
+# flag/errno constants, sysAccess, and non-hanging error mapping).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-io-syscall
+
+from uranite.io.errors import IOError, FileNotFoundError
 from uranite.io.syscall import {
-    memoryToPtr,
-    readByteAt,
-    stringLen,
-    stringToPtr,
-    writeByteAt
+	stringLen,
+	stringToPtr,
+	sysAccess,
+	sysOpen,
+	raiseFromErrno,
+	O_RDONLY,
+	O_WRONLY,
+	O_RDWR,
+	O_CREAT,
+	O_EXCL,
+	O_TRUNC,
+	O_APPEND,
+	O_CLOEXEC,
+	O_DIRECTORY,
+	SEEK_SET,
+	SEEK_CUR,
+	SEEK_END,
+	LOCK_SH,
+	LOCK_EX,
+	LOCK_UN,
+	LOCK_NB,
+	F_OK,
+	R_OK,
+	W_OK,
+	X_OK,
+	S_IFMT,
+	S_IFREG,
+	S_IFDIR,
+	S_IFLNK,
+	S_IFIFO,
+	S_IFSOCK,
+	S_IFCHR,
+	S_IFBLK
 }
 from uranite.memory.memory import Memory
-from uranite.testing.assertions import assertEqualI64, assertGreaterThan
+from uranite.os.arch.native.memory import {
+	memoryToPtr,
+	readByteAt,
+	writeByteAt
+}
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertTrue,
+	assertFalse
+}
+
+public class SyscallTest extends TestCase:
+
+	"""
+	Fixture tests for the portable syscall policy layer.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function SyscallTest( self ) -> Void:
+
+		"""
+		Create the syscall test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each syscall test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Restore fixture state after each syscall test.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testStringLenAndByteAccess( self ) -> Void:
+
+		"""
+		Verify stringLen measures the null-terminated byte count and
+		readByteAt reads raw bytes from a string pointer.
+
+		Raises:
+			AssertionError: When the length or byte values are wrong.
+
+		Complexity:
+			Time: O(n) where n is the string length.
+			Space: O(1)
+		"""
+
+		String content = "Hi"
+		I64 length = stringLen( content )
+		assertEqI64( 2, length, "stringLen returns the byte count before the null terminator" )
+		I64 pointer = stringToPtr( content )
+		assertEqI64( 72, readByteAt( pointer, 0 ), "first byte of \"Hi\" is H" )
+		assertEqI64( 105, readByteAt( pointer, 1 ), "second byte of \"Hi\" is i" )
+
+	public function testByteMemoryAccess( self ) -> Void:
+
+		"""
+		Verify writeByteAt stores a byte and readByteAt reads it back
+		from a raw memory address.
+
+		Raises:
+			AssertionError: When the byte round trip fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Memory<I64> memory = new Memory<I64>( 1 )
+		I64 address = memoryToPtr( memory )
+		writeByteAt( address, 0, 65 )
+		assertEqI64( 65, readByteAt( address, 0 ), "byte 65 survives the write/read round trip" )
+		memory.free()
+
+	public function testConstantsValues( self ) -> Void:
+
+		"""
+		Verify the exported open, seek, lock, access, and file type
+		constant values match the Linux values.
+
+		Raises:
+			AssertionError: When a constant value is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		assertEqI64( 0, O_RDONLY, "O_RDONLY is 0" )
+		assertEqI64( 1, O_WRONLY, "O_WRONLY is 1" )
+		assertEqI64( 2, O_RDWR, "O_RDWR is 2" )
+		assertEqI64( 64, O_CREAT, "O_CREAT is 64" )
+		assertEqI64( 128, O_EXCL, "O_EXCL is 128" )
+		assertEqI64( 512, O_TRUNC, "O_TRUNC is 512" )
+		assertEqI64( 1024, O_APPEND, "O_APPEND is 1024" )
+		assertEqI64( 524288, O_CLOEXEC, "O_CLOEXEC is 524288" )
+		assertEqI64( 65536, O_DIRECTORY, "O_DIRECTORY is 65536" )
+		assertEqI64( 0, SEEK_SET, "SEEK_SET is 0" )
+		assertEqI64( 1, SEEK_CUR, "SEEK_CUR is 1" )
+		assertEqI64( 2, SEEK_END, "SEEK_END is 2" )
+		assertEqI64( 1, LOCK_SH, "LOCK_SH is 1" )
+		assertEqI64( 2, LOCK_EX, "LOCK_EX is 2" )
+		assertEqI64( 4, LOCK_NB, "LOCK_NB is 4" )
+		assertEqI64( 8, LOCK_UN, "LOCK_UN is 8" )
+		assertEqI64( 0, F_OK, "F_OK is 0" )
+		assertEqI64( 2, W_OK, "W_OK is 2" )
+		assertEqI64( 4, R_OK, "R_OK is 4" )
+		assertEqI64( 1, X_OK, "X_OK is 1" )
+		assertEqI64( 61440, S_IFMT, "S_IFMT is 61440" )
+		assertEqI64( 32768, S_IFREG, "S_IFREG is 32768" )
+		assertEqI64( 16384, S_IFDIR, "S_IFDIR is 16384" )
+		assertEqI64( 40960, S_IFLNK, "S_IFLNK is 40960" )
+		assertEqI64( 4096, S_IFIFO, "S_IFIFO is 4096" )
+		assertEqI64( 49152, S_IFSOCK, "S_IFSOCK is 49152" )
+		assertEqI64( 8192, S_IFCHR, "S_IFCHR is 8192" )
+		assertEqI64( 24576, S_IFBLK, "S_IFBLK is 24576" )
+
+	public function testSysAccess( self ) -> Void:
+
+		"""
+		Verify sysAccess reports existence for a real path and
+		falseness for a nonexistent path.
+
+		Raises:
+			AssertionError: When the access check result is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		I64 realPathPointer = stringToPtr( "." )
+		assertTrue( sysAccess( realPathPointer, F_OK ), "access check on '.' succeeds" )
+		I64 missingPathPointer = stringToPtr( "uranite-testing-no-such-path-xyz" )
+		assertFalse( sysAccess( missingPathPointer, F_OK ), "access check on a missing path fails" )
+
+	public function testRaiseFromErrnoUnknown( self ) -> Void:
+
+		"""
+		Verify raiseFromErrno with an unrecognized errno raises a
+		generic IOError carrying the context message.
+
+		Raises:
+			IOError: When the unknown errno does not raise.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Boolean caught = False
+		try:
+			raiseFromErrno( 9999, "unknown errno" )
+		except IOError as raisedError:
+			caught = True
+			assertEqStr( "unknown errno", raisedError.getMessage(), "IOError preserves the context message" )
+		assertTrue( caught, "unknown errno raises IOError" )
+
+	public function testSysOpenMissingFileRaises( self ) -> Void:
+
+		"""
+		Verify sysOpen on a nonexistent path raises
+		FileNotFoundError.
+
+		Raises:
+			FileNotFoundError: When the path exists.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Boolean caught = False
+		try:
+			sysOpen( stringToPtr( "/uranite-testing-definitely-missing" ), O_RDONLY, 0 )
+		except FileNotFoundError as raisedError:
+			caught = True
+			assertEqStr( "open failed", raisedError.getMessage(), "FileNotFoundError carries the open context" )
+		assertTrue( caught, "sysOpen on a missing path raises FileNotFoundError" )
 
 public function main() -> I32:
-    putsln( "IO Syscall Tests" )
-    String test = "Hello"
-    I64 ptr = stringToPtr( test )
-    I64 len = stringLen( test )
-    assertGreaterThan( ptr, 0, "stringToPtr non-zero" )
-    assertEqualI64( 5, len, "stringLen" )
-    I64 firstByte = readByteAt( ptr, 0 )
-    assertEqualI64( 72, firstByte, "first byte H=72" )
-    putsln( "stringToPtr/stringLen OK" )
-    Memory<I64> buf = new Memory<I64>( 4 )
-    I64 bufAddr = memoryToPtr( buf )
-    writeByteAt( bufAddr, 0, 65 )
-    I64 readBack = readByteAt( bufAddr, 0 )
-    assertEqualI64( 65, readBack, "write/read byte A=65" )
-    buf.free()
-    putsln( "write/read byte OK" )
-    putsln( "All IO syscall tests passed" )
-    return 0
+
+	"""
+	Execute the io/syscall test suite.
+
+	Returns:
+		I32:
+			Zero when all test cases pass, otherwise one.
+
+	Raises:
+		IOError: When a test raises an unexpected IOError.
+		AssertionError: When post-run fixture invariants do not hold.
+	"""
+
+	SyscallTest test = new SyscallTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "stringLen and byte access", test, test.testStringLenAndByteAccess )
+	suite.runCase( "byte memory access", test, test.testByteMemoryAccess )
+	suite.runCase( "constants values", test, test.testConstantsValues )
+	suite.runCase( "sysAccess", test, test.testSysAccess )
+	suite.runCase( "raiseFromErrno unknown", test, test.testRaiseFromErrnoUnknown )
+	suite.runCase( "sysOpen missing file", test, test.testSysOpenMissingFileRaises )
+
+	assertEqI64( 6, test.setUpCount, "setUp runs once per test case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown runs once per test case" )
+	assertEqStr( "uranite.testing.test-io-syscall.SyscallTest", test.name, "test case name is preserved" )
+
+	return suite.exitCode()
