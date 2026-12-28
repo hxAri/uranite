@@ -1,54 +1,376 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxAri)
+# @create 2026-12-27 00:00
+# @update 2026-12-27 14:16
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-operators-comparable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/operators/comparable.urn (Comparable<T> contract:
+# compareTo sign, relational predicates, equal values, negative numbers,
+# and interface dispatch).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-operators-comparable
+
 from uranite.operators.comparable import Comparable
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
 
-public class Score implements Comparable<Score>:
-    
-    public Int value
-    
-    public function Score( self, Int value ) -> Void:
-        self.value = value
-    
-    public function compareTo( self, Score other ) -> I32:
-        if self.value < other.value:
-            return -1
-        if self.value > other.value:
-            return 1
-        return 0
-    
-    public function lessThan( self, Score other ) -> Boolean:
-        return self.value < other.value
-    
-    public function greaterThan( self, Score other ) -> Boolean:
-        return self.value > other.value
-    
-    public function lessOrEqual( self, Score other ) -> Boolean:
-        return self.value <= other.value
-    
-    public function greaterOrEqual( self, Score other ) -> Boolean:
-        return self.value >= other.value
+public class ComparableInt implements Comparable<ComparableInt>:
+
+	"""
+	Concrete integer value implementing the Comparable contract.
+	"""
+
+	public I64 value
+	""" Wrapped integer payload. """
+
+	public function ComparableInt( self, I64 value ) -> Void:
+
+		"""
+		Create a comparable integer wrapper.
+
+		Parameters:
+			value (I64):
+				Integer payload to store.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.value = value
+
+	public function compareTo( self, ComparableInt other ) -> I32:
+
+		"""
+		Compare this value with another integer wrapper.
+
+		Parameters:
+			other (ComparableInt):
+				Value to compare against.
+
+		Returns:
+			I32:
+				-1 when less, 0 when equal, 1 when greater.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		if self.value < other.value:
+			return -1
+		if self.value > other.value:
+			return 1
+		return 0
+
+	public function lessThan( self, ComparableInt other ) -> Boolean:
+
+		"""
+		Return true when this value is less than other.
+
+		Parameters:
+			other (ComparableInt):
+				Value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is less.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.compareTo( other ) < 0
+
+	public function greaterThan( self, ComparableInt other ) -> Boolean:
+
+		"""
+		Return true when this value is greater than other.
+
+		Parameters:
+			other (ComparableInt):
+				Value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is greater.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.compareTo( other ) > 0
+
+	public function lessOrEqual( self, ComparableInt other ) -> Boolean:
+
+		"""
+		Return true when this value is less than or equal to other.
+
+		Parameters:
+			other (ComparableInt):
+				Value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is not greater.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.compareTo( other ) <= 0
+
+	public function greaterOrEqual( self, ComparableInt other ) -> Boolean:
+
+		"""
+		Return true when this value is greater than or equal to other.
+
+		Parameters:
+			other (ComparableInt):
+				Value to compare against.
+
+		Returns:
+			Boolean:
+				True when this value is not less.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.compareTo( other ) >= 0
+
+public function compareThroughInterface( Comparable<ComparableInt> left, ComparableInt right ) -> I32:
+
+	"""
+	Invoke compareTo through an interface-typed reference.
+
+	Parameters:
+		left (Comparable<ComparableInt>):
+			Left operand viewed as Comparable.
+		right (ComparableInt):
+			Right operand.
+
+	Returns:
+		I32:
+			Three-way comparison result.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return left.compareTo( right )
+
+public class ComparableTest extends TestCase:
+
+	"""
+	Fixture tests for the Comparable operator contract.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function ComparableTest( self ) -> Void:
+
+		"""
+		Create the comparable test fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testCompareToOrdering( self ) -> Void:
+
+		"""
+		Verify compareTo returns negative, zero, or positive ordering.
+
+		Raises:
+			AssertionError: When ordering is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ComparableInt small = new ComparableInt( 3 )
+		ComparableInt middle = new ComparableInt( 7 )
+		ComparableInt middleCopy = new ComparableInt( 7 )
+		assertEqI64( -1, small.compareTo( middle ), "3 < 7" )
+		assertEqI64( 0, middle.compareTo( middleCopy ), "7 == 7" )
+		assertEqI64( 1, middle.compareTo( small ), "7 > 3" )
+
+	public function testRelationalPredicates( self ) -> Void:
+
+		"""
+		Verify all four relational predicates for less, equal, and greater.
+
+		Raises:
+			AssertionError: When a predicate disagrees with ordering.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ComparableInt a = new ComparableInt( 5 )
+		ComparableInt b = new ComparableInt( 9 )
+		ComparableInt c = new ComparableInt( 5 )
+		assertTrue( a < b, "operator < 5 < 9" )
+		assertTrue( a.lessThan( b ), "5 < 9" )
+		assertFalse( b < a, "operator < 9 not < 5" )
+		assertFalse( b.lessThan( a ), "9 not < 5" )
+		assertTrue( b > a, "operator > 9 > 5" )
+		assertTrue( b.greaterThan( a ), "9 > 5" )
+		assertFalse( a > b, "operator > 5 not > 9" )
+		assertFalse( a.greaterThan( b ), "5 not > 9" )
+		assertTrue( a <= b, "operator <= 5 <= 9" )
+		assertTrue( a.lessOrEqual( b ), "5 <= 9" )
+		assertTrue( a <= c, "operator <= 5 <= 5" )
+		assertTrue( a.lessOrEqual( c ), "5 <= 5" )
+		assertFalse( b <= a, "operator <= 9 not <= 5" )
+		assertFalse( b.lessOrEqual( a ), "9 not <= 5" )
+		assertTrue( b >= a, "operator >= 9 >= 5" )
+		assertTrue( b.greaterOrEqual( a ), "9 >= 5" )
+		assertTrue( a >= c, "operator >= 5 >= 5" )
+		assertTrue( a.greaterOrEqual( c ), "5 >= 5" )
+		assertFalse( a >= b, "operator >= 5 not >= 9" )
+		assertFalse( a.greaterOrEqual( b ), "5 not >= 9" )
+
+	public function testNegativeValues( self ) -> Void:
+
+		"""
+		Verify comparison works across negative and mixed-sign values.
+
+		Raises:
+			AssertionError: When signed comparison is wrong.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ComparableInt negative = new ComparableInt( -10 )
+		ComparableInt lessNegative = new ComparableInt( -2 )
+		ComparableInt positive = new ComparableInt( 2 )
+		assertTrue( negative.lessThan( lessNegative ), "-10 < -2" )
+		assertTrue( lessNegative.lessThan( positive ), "-2 < 2" )
+		assertTrue( negative.lessThan( positive ), "-10 < 2" )
+		assertEqI64( -1, negative.compareTo( lessNegative ), "compareTo negative" )
+
+	public function testInterfaceDispatch( self ) -> Void:
+
+		"""
+		Verify compareTo works when the left operand is passed as Comparable.
+
+		Raises:
+			AssertionError: When polymorphic dispatch returns wrong value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ComparableInt left = new ComparableInt( 50 )
+		ComparableInt right = new ComparableInt( 20 )
+		assertEqI64( 1, compareThroughInterface( left, right ), "interface compareTo" )
+
+	public function testEqualBoundary( self ) -> Void:
+
+		"""
+		Verify equality boundary on zero and identical values.
+
+		Raises:
+			AssertionError: When equality boundary fails.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		ComparableInt zeroA = new ComparableInt( 0 )
+		ComparableInt zeroB = new ComparableInt( 0 )
+		assertEqI64( 0, zeroA.compareTo( zeroB ), "zero equals zero" )
+		assertFalse( zeroA.lessThan( zeroB ), "zero not less than zero" )
+		assertFalse( zeroA.greaterThan( zeroB ), "zero not greater than zero" )
+		assertTrue( zeroA.lessOrEqual( zeroB ), "zero <= zero" )
+		assertTrue( zeroA.greaterOrEqual( zeroB ), "zero >= zero" )
 
 public function main() -> I32:
-    putsln( "Comparable Tests" )
-    Score a = new Score( 10 )
-    Score b = new Score( 20 )
-    Score c = new Score( 10 )
-    assertEqualI64( -1, a.compareTo( b ), "compareTo less" )
-    assertEqualI64( 1, b.compareTo( a ), "compareTo greater" )
-    assertEqualI64( 0, a.compareTo( c ), "compareTo equal" )
-    putsln( "compareTo OK" )
-    assertTrue( a < b, "lessThan(a,b)" )
-    assertFalse( b < a, "not lessThan(b,a)" )
-    assertTrue( b > a, "greaterThan(b,a)" )
-    assertFalse( a > b, "not greaterThan(a,b)" )
-    assertTrue( a <= b, "lessOrEqual(a,b)" )
-    assertTrue( a <= c, "lessOrEqual(a,c)" )
-    assertFalse( b <= a, "not lessOrEqual(b,a)" )
-    assertTrue( b >= a, "greaterOrEqual(b,a)" )
-    assertTrue( a >= c, "greaterOrEqual(a,c)" )
-    assertFalse( a >= b, "not greaterOrEqual(a,b)" )
-    putsln( "comparison ops OK" )
-    putsln( "All Comparable tests passed" )
-    return 0
+
+	"""
+	Run every comparable operator test case and report the fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	ComparableTest test = new ComparableTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "compareTo ordering", test, test.testCompareToOrdering )
+	suite.runCase( "relational predicates", test, test.testRelationalPredicates )
+	suite.runCase( "negative values", test, test.testNegativeValues )
+	suite.runCase( "interface dispatch", test, test.testInterfaceDispatch )
+	suite.runCase( "equal boundary", test, test.testEqualBoundary )
+	assertEqI64( 5, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 5, test.tearDownCount, "tearDown ran once per case" )
+	assertEqStr( "uranite.testing.test-operators-comparable.ComparableTest", test.name, "fixture qualified name" )
+	return suite.exitCode()
