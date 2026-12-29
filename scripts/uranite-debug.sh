@@ -44,4 +44,15 @@ basepath=$(dirname $(pwd))
 # Change current working directory into parent directory.
 cd $basepath
 
-$basepath/scripts/uranite.sh --verbose --gdb-return-child-result --gdb-batch --gdb-ex "set confirm off" --gdb-ex "run" --gdb-ex "bt full" --gdb-ex "info register" --gdb-ex "quit" -O fast --run "$@"
+$basepath/scripts/uranite.sh \
+	--gdb-return-child-result \
+	--gdb-batch \
+	--gdb-ex "set confirm off" \
+	--gdb-ex "run" \
+	--gdb-ex "x/10i \$rip" \
+	--gdb-ex "x/6gx \$rdi" \
+	--gdb-ex "bt full" \
+	--gdb-ex "info register" \
+	--gdb-ex "quit" \
+		-O fast \
+		--run "$@"
