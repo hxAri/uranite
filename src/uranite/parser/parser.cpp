@@ -1467,7 +1467,13 @@ namespace uranite::parser {
 		if( this->match( token::Type::KeywordFunction, false ) ) {
 			this->expect( token::Type::KeywordProperty, "expected 'function' or 'property'" );
 		}
-		token::Token nameToken = this->expect( token::Type::Identifier, "expected function name" );
+		token::Token nameToken;
+		if( this->check( token::Type::KeywordMatch ) ) {
+			nameToken = this->advance();
+		}
+		else {
+			nameToken = this->expect( token::Type::Identifier, "expected function name" );
+		}
 		ast::nodes::FunctionDeclarationSharedPointer declaration = std::make_shared<ast::nodes::FunctionDeclaration>( nameToken.value, nameToken.source );
 		declaration->access = access;
 		declaration->isVirtual = isVirtualFunction;
@@ -2135,7 +2141,7 @@ namespace uranite::parser {
 				this->advance();
 				std::string member;
 				lookup::SourceSharedPointer memberSource = source;
-				if( this->check( token::Type::Identifier ) ) {
+				if( this->check( token::Type::Identifier ) || this->check( token::Type::KeywordMatch ) ) {
 					token::Token memberToken = this->advance();
 					member = memberToken.value;
 					memberSource = memberToken.source;
@@ -2191,7 +2197,7 @@ namespace uranite::parser {
 				this->advance();
 				std::string member;
 				lookup::SourceSharedPointer memberSource = source;
-				if( this->check( token::Type::Identifier ) ) {
+				if( this->check( token::Type::Identifier ) || this->check( token::Type::KeywordMatch ) ) {
 					token::Token memberToken = this->advance();
 					member = memberToken.value;
 					memberSource = memberToken.source;
@@ -2444,8 +2450,9 @@ namespace uranite::parser {
 			}
 			case token::Type::LiteralRegex: {
 				std::string pattern = this->current().value;
+				std::string flags = this->current().flags;
 				advance();
-				return std::make_shared<ast::nodes::RegexLiteralExpression>( pattern, source );
+				return std::make_shared<ast::nodes::RegexLiteralExpression>( pattern, flags, source );
 			}
 			case token::Type::LiteralString: {
 				std::string value = this->current().value;
@@ -2569,7 +2576,7 @@ namespace uranite::parser {
 						this->check( token::Type::KeywordExtern ) || this->check( token::Type::LeftBracket );
 					if( isTypeStart ) {
 						size_t typeStartPosition = this->position;
-						auto parseOneTypePart = [&]() -> bool {
+						std::function<bool()> parseOneTypePart = [&]() -> bool {
 							if( this->check( token::Type::KeywordExtern ) && this->peek( 1 ).type == token::Type::KeywordFunction ) {
 								this->advance();
 								this->advance();
