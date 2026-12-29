@@ -2,24 +2,27 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-04 00:20
+# @update 2026-12-29 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/regexp.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
 # Uranite License under GNU General Public License v3
 #
-# Backtracking regex engine. Supports:
-#   . (any char), * (zero+), + (one+), ? (zero/one),
-#   [] character classes, [^] negated classes,
-#   ^ (start), $ (end),
-#   \d (digit), \w (word), \s (whitespace),
-#   \D, \W, \S (negated), \. (literal dot),
-#   | (alternation), () grouping.
+# Complete pure-Uranite regular expression engine: pattern parser
+# -> AST -> bytecode compiler -> CompiledProgram (compiled once per
+# RegExp), executed by the Pike VM for regular patterns and the
+# iterative backtracking VM for backreference/lookaround/possessive
+# patterns. No external C regex library is used.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
 # the Free Software Foundation, either version 3 of the License, or
 # any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
 #
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
@@ -28,376 +31,1006 @@
 package uranite.regexp.regexp
 
 from uranite.collection.array-list import ArrayList
-from uranite.functions.builtin import isDigit, substring
+from uranite.functions.builtin import substring
+from uranite.iterators.generator import Generator
 from uranite.io.syscall import stringLen
-from uranite.os.arch.native.memory import {
-    readByteAt,
-    stringToPtr
-}
-from uranite.regexp.errors import RegexSyntaxError
-from uranite.regexp.match import Match, noMatch
+from uranite.os.arch.native.memory import readByteAt, stringToPtr
+from uranite.regexp.bytecode import BytecodeCompiler, CompiledProgram
+from uranite.regexp.errors import RegExpError
+from uranite.regexp.match import Match
+from uranite.regexp.ast import RegexAstNode
+from uranite.regexp.parser import PatternParser
+from uranite.regexp.text import DecodedText, FLAG_DOT_ALL, FLAG_EXTENDED, FLAG_GLOBAL, FLAG_IGNORE_CASE, FLAG_MULTILINE, FLAG_STICKY, FLAG_UNICODE, decodeText
+from uranite.regexp.vm.backtracking import BacktrackingVm
+from uranite.regexp.vm.pike import PikeVm
+from uranite.string.builder import StringBuilder
 
-function isWordChar( I64 codePoint ) -> Boolean:
-    
-    """Return True if the byte is a word character (alphanumeric or underscore)."""
-    
-    return ( codePoint >= 48 and codePoint <= 57 ) or ( codePoint >= 65 and codePoint <= 90 ) or ( codePoint >= 97 and codePoint <= 122 ) or codePoint == 95
-
-function isDigitChar( I64 codePoint ) -> Boolean:
-    
-    """Return True if the byte is an ASCII digit (0-9)."""
-    
-    return isDigit( codePoint )
-
-function isSpaceChar( I64 codePoint ) -> Boolean:
-    
-    """Return True if the byte is ASCII whitespace (space, tab, newline, CR, FF, VT)."""
-    
-    return codePoint == 32 or codePoint == 9 or codePoint == 10 or codePoint == 13 or codePoint == 12 or codePoint == 11
-
-function matchCharClass( I64 patternPointer, I64 patternLength, I64 patternPosition, I64 subjectCodePoint ) -> I64:
-    
-    """
-    Match a character class [...] against a single subject byte.
-    Handles ranges (a-z), negation ([^...]), and literal characters.
-
-    Parameters:
-        patternPointer (I64):
-            Raw pointer to the pattern bytes.
-        patternLength (I64):
-            Total length of the pattern.
-        patternPosition (I64):
-            Offset of the first byte after the opening bracket.
-        subjectCodePoint (I64):
-            The byte value to test against the class.
-
-    Returns:
-        The pattern offset after the closing bracket if matched,
-        or -1 if the character does not match the class.
-    """
-    
-    I64 scanOffset = patternPosition
-    Boolean negated = False
-    if scanOffset < patternLength and readByteAt( patternPointer, scanOffset ) == 94:
-        negated = True
-        scanOffset = scanOffset + 1
-    Boolean found = False
-    while scanOffset < patternLength and readByteAt( patternPointer, scanOffset ) != 93:
-        I64 classCodePoint = readByteAt( patternPointer, scanOffset )
-        if scanOffset + 2 < patternLength and readByteAt( patternPointer, scanOffset + 1 ) == 45 and readByteAt( patternPointer, scanOffset + 2 ) != 93:
-            I64 rangeLow = classCodePoint
-            I64 rangeHigh = readByteAt( patternPointer, scanOffset + 2 )
-            if subjectCodePoint >= rangeLow and subjectCodePoint <= rangeHigh:
-                found = True
-            scanOffset = scanOffset + 3
-        else:
-            if subjectCodePoint == classCodePoint:
-                found = True
-            scanOffset = scanOffset + 1
-    if scanOffset < patternLength:
-        scanOffset = scanOffset + 1
-    if negated:
-        found = found == False
-    if found:
-        return scanOffset
-    return -1
-
-function matchAtom( I64 patternPointer, I64 patternLength, I64 patternOffset, I64 subjectPointer, I64 subjectLength, I64 subjectOffset ) -> I64:
-    
-    """
-    Recursive backtracking matcher. Attempts to match the pattern
-    starting at patternOffset against the subject starting at
-    subjectOffset. Handles literal bytes, dot wildcard, escape
-    sequences, character classes, quantifiers (*, +, ?), and
-    end-of-line anchor ($).
-
-    Returns:
-        The subject offset after the match on success, or -1 on failure.
-    """
-    
-    if patternOffset >= patternLength:
-        return subjectOffset
-    I64 patternByte = readByteAt( patternPointer, patternOffset )
-    if patternByte == 36:
-        if subjectOffset == subjectLength:
-            return matchAtom( patternPointer, patternLength, patternOffset + 1, subjectPointer, subjectLength, subjectOffset )
-        return -1
-    if subjectOffset >= subjectLength:
-        if patternOffset < patternLength:
-            I64 nextPatternByte = readByteAt( patternPointer, patternOffset )
-            if patternOffset + 1 < patternLength:
-                I64 quantifier = readByteAt( patternPointer, patternOffset + 1 )
-                if quantifier == 42 or quantifier == 63:
-                    return matchAtom( patternPointer, patternLength, patternOffset + 2, subjectPointer, subjectLength, subjectOffset )
-            if nextPatternByte == 36:
-                return matchAtom( patternPointer, patternLength, patternOffset + 1, subjectPointer, subjectLength, subjectOffset )
-        return -1
-    I64 subjectByte = readByteAt( subjectPointer, subjectOffset )
-    if patternByte == 46:
-        I64 nextPatternOffset = patternOffset + 1
-        if nextPatternOffset < patternLength:
-            I64 quantifierByte = readByteAt( patternPointer, nextPatternOffset )
-            if quantifierByte == 42:
-                I64 trialOffset = subjectLength
-                while trialOffset >= subjectOffset:
-                    I64 matchResult = matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, trialOffset )
-                    if matchResult >= 0:
-                        return matchResult
-                    trialOffset = trialOffset - 1
-                return -1
-            if quantifierByte == 43:
-                I64 trialOffset = subjectLength
-                while trialOffset > subjectOffset:
-                    I64 matchResult = matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, trialOffset )
-                    if matchResult >= 0:
-                        return matchResult
-                    trialOffset = trialOffset - 1
-                return -1
-            if quantifierByte == 63:
-                I64 matchResult = matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, subjectOffset + 1 )
-                if matchResult >= 0:
-                    return matchResult
-                return matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, subjectOffset )
-        return matchAtom( patternPointer, patternLength, nextPatternOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-    if patternByte == 92:
-        if patternOffset + 1 >= patternLength:
-            raise new RegexSyntaxError( "trailing backslash", 0, None )
-        I64 escapedByte = readByteAt( patternPointer, patternOffset + 1 )
-        Boolean charMatched = False
-        if escapedByte == 100:
-            charMatched = isDigitChar( subjectByte )
-        elif escapedByte == 68:
-            charMatched = isDigitChar( subjectByte ) == False
-        elif escapedByte == 119:
-            charMatched = isWordChar( subjectByte )
-        elif escapedByte == 87:
-            charMatched = isWordChar( subjectByte ) == False
-        elif escapedByte == 115:
-            charMatched = isSpaceChar( subjectByte )
-        elif escapedByte == 83:
-            charMatched = isSpaceChar( subjectByte ) == False
-        else:
-            charMatched = subjectByte == escapedByte
-        I64 atomEndOffset = patternOffset + 2
-        if atomEndOffset < patternLength:
-            I64 quantifierByte = readByteAt( patternPointer, atomEndOffset )
-            if quantifierByte == 42:
-                if charMatched:
-                    I64 matchResult = matchAtom( patternPointer, patternLength, patternOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-                    if matchResult >= 0:
-                        return matchResult
-                return matchAtom( patternPointer, patternLength, atomEndOffset + 1, subjectPointer, subjectLength, subjectOffset )
-            if quantifierByte == 43:
-                if charMatched:
-                    I64 matchResult = matchAtom( patternPointer, patternLength, patternOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-                    if matchResult >= 0:
-                        return matchResult
-                    return matchAtom( patternPointer, patternLength, atomEndOffset + 1, subjectPointer, subjectLength, subjectOffset + 1 )
-                return -1
-            if quantifierByte == 63:
-                if charMatched:
-                    I64 matchResult = matchAtom( patternPointer, patternLength, atomEndOffset + 1, subjectPointer, subjectLength, subjectOffset + 1 )
-                    if matchResult >= 0:
-                        return matchResult
-                return matchAtom( patternPointer, patternLength, atomEndOffset + 1, subjectPointer, subjectLength, subjectOffset )
-        if charMatched:
-            return matchAtom( patternPointer, patternLength, atomEndOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-        return -1
-    if patternByte == 91:
-        I64 classEndOffset = matchCharClass( patternPointer, patternLength, patternOffset + 1, subjectByte )
-        if classEndOffset >= 0:
-            return matchAtom( patternPointer, patternLength, classEndOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-        I64 skipEndOffset = patternOffset + 1
-        while skipEndOffset < patternLength and readByteAt( patternPointer, skipEndOffset ) != 93:
-            skipEndOffset = skipEndOffset + 1
-        if skipEndOffset < patternLength:
-            skipEndOffset = skipEndOffset + 1
-        if skipEndOffset < patternLength:
-            I64 quantifierByte = readByteAt( patternPointer, skipEndOffset )
-            if quantifierByte == 42 or quantifierByte == 63:
-                return matchAtom( patternPointer, patternLength, skipEndOffset + 1, subjectPointer, subjectLength, subjectOffset )
-        return -1
-    I64 nextPatternOffset = patternOffset + 1
-    if nextPatternOffset < patternLength:
-        I64 quantifierByte = readByteAt( patternPointer, nextPatternOffset )
-        if quantifierByte == 42:
-            if subjectByte == patternByte:
-                I64 matchResult = matchAtom( patternPointer, patternLength, patternOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-                if matchResult >= 0:
-                    return matchResult
-            return matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, subjectOffset )
-        if quantifierByte == 43:
-            if subjectByte == patternByte:
-                I64 matchResult = matchAtom( patternPointer, patternLength, patternOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-                if matchResult >= 0:
-                    return matchResult
-                return matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, subjectOffset + 1 )
-            return -1
-        if quantifierByte == 63:
-            if subjectByte == patternByte:
-                I64 matchResult = matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, subjectOffset + 1 )
-                if matchResult >= 0:
-                    return matchResult
-            return matchAtom( patternPointer, patternLength, nextPatternOffset + 1, subjectPointer, subjectLength, subjectOffset )
-    if subjectByte == patternByte:
-        return matchAtom( patternPointer, patternLength, nextPatternOffset, subjectPointer, subjectLength, subjectOffset + 1 )
-    return -1
-
-function handleAlternation( I64 patternPointer, I64 patternLength, I64 subjectPointer, I64 subjectLength, I64 subjectOffset ) -> I64:
-    
-    """
-    Handle pipe-delimited alternation in a pattern. Splits the
-    pattern at top-level pipe characters and tries each branch
-    from left to right, returning the first successful match.
-
-    Returns:
-        The subject offset after the match on success, or -1 if no branch matches.
-    """
-    
-    I64 branchStart = 0
-    I64 scanIndex = 0
-    while scanIndex <= patternLength:
-        Boolean atEnd = scanIndex == patternLength
-        Boolean atPipe = False
-        if atEnd == False:
-            atPipe = readByteAt( patternPointer, scanIndex ) == 124
-        if atEnd or atPipe:
-            I64 branchLength = scanIndex - branchStart
-            I64 matchResult = matchAtom( patternPointer + branchStart, branchLength, 0, subjectPointer, subjectLength, subjectOffset )
-            if matchResult >= 0:
-                return matchResult
-            branchStart = scanIndex + 1
-        scanIndex = scanIndex + 1
-    return -1
-
-function hasAlternation( I64 patternPointer, I64 patternLength ) -> Boolean:
-    
-    """Check whether the pattern contains a top-level pipe (alternation) outside of any group."""
-    
-    I64 groupDepth = 0
-    I64 scanIndex = 0
-    while scanIndex < patternLength:
-        I64 currentByte = readByteAt( patternPointer, scanIndex )
-        if currentByte == 40:
-            groupDepth = groupDepth + 1
-        elif currentByte == 41:
-            groupDepth = groupDepth - 1
-        elif currentByte == 124 and groupDepth == 0:
-            return True
-        scanIndex = scanIndex + 1
-    return False
-
-public class RegExp:
+public class RegExpMatchIterator implements Iterator<Match>:
 
     """
-    Backtracking regular expression engine. Supports: dot (any char),
-    quantifiers (*, +, ?), character classes ([...], [^...], ranges),
-    anchors (^, $), escape sequences (\\d, \\w, \\s and negations),
-    alternation (|), and literal matching. Compiles the pattern on
-    construction and provides test, find, matches, replaceFirst, and
-    replaceAll operations.
+    Lazy iterator over non-overlapping regex matches.
+
+    Produces Match values on demand by searching from the current
+    byte offset. Zero-length matches advance by one codepoint so
+    iteration always terminates. The owning RegExp's lastIndex is
+    not modified.
 
     Complexity:
-        Time: O(2^n) worst case due to backtracking on pathological patterns, linear for simple patterns
+        Time: O(n * m) total across full consumption
+        Space: O(n + g) per yielded match
     """
 
-    public String pattern
-    """The original pattern string."""
-    
-    public I64 patternPtr
-    """Raw pointer to the pattern bytes for efficient access."""
-    
-    public I64 patternLen
-    """Length of the pattern in bytes."""
-    
-    public Boolean anchored
-    """Whether the pattern is anchored to the start of the subject (^ prefix)."""
+    private RegExp regex
+    """Compiled regex used for each search."""
+    private String input
+    """Subject string being scanned."""
+    private I64 inputLength
+    """Byte length of the subject string."""
+    private I64 searchOffset
+    """Next byte offset to search from."""
+    private I64 matchCount
+    """Number of matches yielded so far."""
+    private Boolean done
+    """Whether iteration has been exhausted."""
+    private Boolean hasMatch
+    """Whether a match is currently buffered."""
+    private Match currentMatch
+    """The currently buffered match."""
 
-    public function RegExp( self, String pattern ) -> Void:
-        
+    public function RegExpMatchIterator( self, RegExp regex, String input, I64 startIndex ) -> Void:
+
         """
-        Construct a regex from the given pattern string. Detects
-        whether the pattern is anchored (starts with ^).
+        Create an iterator over matches starting at a byte offset.
 
         Parameters:
-            pattern (String):
-                The regular expression pattern.
-        
+            regex (RegExp):
+                The compiled regular expression to run.
+            input (String):
+                The subject string to search.
+            startIndex (I64):
+                Byte offset to start searching from.
+
+        Complexity:
+            Time: O(1) (first match is found on first advance)
+            Space: O(1)
+        """
+
+        self.regex = regex
+        self.input = input
+        self.inputLength = stringLen( input )
+        self.searchOffset = startIndex
+        self.matchCount = 0
+        self.done = False
+        self.hasMatch = False
+        self.currentMatch = new Match( input, 0, 0, False )
+        self.advance()
+
+    private function advance( self ) -> Void:
+
+        """
+        Find and buffer the next match, or mark iteration done.
+
+        Complexity:
+            Time: O(n * m) in the worst case for a single search
+            Space: O(n)
+        """
+
+        if self.done:
+            self.hasMatch = False
+            return
+        if self.searchOffset > self.inputLength:
+            self.done = True
+            self.hasMatch = False
+            return
+        if self.matchCount >= 100000:
+            self.done = True
+            self.hasMatch = False
+            return
+        Match foundMatch = self.regex.findFrom( self.input, self.searchOffset )
+        if foundMatch.matched == False:
+            self.done = True
+            self.hasMatch = False
+            return
+        self.currentMatch = foundMatch
+        self.hasMatch = True
+        self.matchCount = self.matchCount + 1
+        if foundMatch.end > foundMatch.start:
+            self.searchOffset = foundMatch.end
+        else:
+            self.searchOffset = self.regex.advanceOneCodepointByte( self.input, foundMatch.end )
+
+    public property has( self ) -> Boolean:
+
+        """
+        Report whether another match is available.
+
+        Returns:
+            Boolean:
+                True when another match can be yielded.
+
         Complexity:
             Time: O(1)
             Space: O(1)
         """
-        
-        self.pattern = pattern
-        self.patternPtr = stringToPtr( pattern )
-        self.patternLen = stringLen( pattern )
+
+        return self.hasMatch
+
+    public property next( self ) -> Match:
+
+        """
+        Yield the current match and advance to the next one.
+
+        Returns:
+            Match:
+                The next match in the iteration sequence.
+
+        Complexity:
+            Time: O(n * m) amortized per consumed match
+            Space: O(n)
+        """
+
+        Match result = self.currentMatch
+        self.advance()
+        return result
+
+public class RegExp:
+
+    """
+    A compiled regular expression.
+
+    Construction parses and compiles the pattern exactly once into
+    a CompiledProgram; every operation reuses that program. Regular
+    patterns run on the linear-time Pike VM; patterns using
+    backreferences, lookarounds, or possessive quantifiers run on
+    the iterative backtracking VM with a step budget. Malformed
+    patterns and unknown or duplicate flags raise RegExpError.
+
+    Complexity:
+        Time: O(n) to compile, O(n * m) worst case per search
+        Space: O(m + g) where m is the program size and g the group count
+    """
+
+    public String pattern
+    """The original pattern string."""
+    public I64 patternPtr
+    """Raw pointer to the pattern bytes."""
+    public I64 patternLen
+    """Length of the pattern in bytes."""
+    public Boolean anchored
+    """Whether the pattern begins with a caret anchor."""
+    public String flags
+    """The flag string supplied at construction (empty when omitted)."""
+    public I64 lastIndex
+    """Byte offset where the next global or sticky search resumes."""
+    public CompiledProgram program
+    """Compiled bytecode program for this pattern."""
+    private Boolean flagIgnoreCase
+    """Whether the i flag is set."""
+    private Boolean flagGlobal
+    """Whether the g flag is set."""
+    private Boolean flagMultiline
+    """Whether the m flag is set."""
+    private Boolean flagDotAll
+    """Whether the s flag is set."""
+    private Boolean flagUnicode
+    """Whether the u flag is set."""
+    private Boolean flagExtended
+    """Whether the x flag is set."""
+    private Boolean flagSticky
+    """Whether the y flag is set."""
+
+    public function RegExp( self, String pattern ) -> Void:
+
+        """
+        Construct a regex with no flags.
+
+        Parameters:
+            pattern (String):
+                The regular expression pattern.
+
+        Raises:
+            RegExpError:
+                When the pattern syntax is invalid.
+
+        Complexity:
+            Time: O(n) where n is the pattern length
+            Space: O(n)
+        """
+
+        self.setupRegExp( pattern, "" )
+
+    public function RegExp( self, String pattern, String flags ) -> Void:
+
+        """
+        Construct a regex with flags.
+
+        Parameters:
+            pattern (String):
+                The regular expression pattern.
+            flags (String):
+                Any of i, g, m, s, u, x, y, each at most once.
+
+        Raises:
+            RegExpError:
+                When a flag is unknown or duplicated, or when the
+                pattern syntax is invalid.
+
+        Complexity:
+            Time: O(n) where n is the pattern length
+            Space: O(n)
+        """
+
+        self.setupRegExp( pattern, flags )
+
+    private function setupRegExp( self, String patternText, String flagText ) -> Void:
+
+        """
+        Validate flags and compile the pattern once.
+
+        Parameters:
+            patternText (String):
+                The regular expression pattern.
+            flagText (String):
+                The flag string to validate and apply.
+
+        Raises:
+            RegExpError:
+                On unknown or duplicate flags and invalid patterns.
+
+        Complexity:
+            Time: O(n) where n is the pattern length
+            Space: O(n)
+        """
+
+        self.pattern = patternText
+        self.patternPtr = stringToPtr( patternText )
+        self.patternLen = stringLen( patternText )
+        self.flags = flagText
+        self.lastIndex = 0
+        self.flagIgnoreCase = False
+        self.flagGlobal = False
+        self.flagMultiline = False
+        self.flagDotAll = False
+        self.flagUnicode = False
+        self.flagExtended = False
+        self.flagSticky = False
+        I64 flagMask = 0
+        I64 flagIndex = 0
+        while flagIndex < stringLen( flagText ):
+            I64 flagByte = readByteAt( stringToPtr( flagText ), flagIndex )
+            I64 flagBit = 0
+            if flagByte == 105:
+                flagBit = FLAG_IGNORE_CASE
+                self.flagIgnoreCase = True
+            elif flagByte == 103:
+                flagBit = FLAG_GLOBAL
+                self.flagGlobal = True
+            elif flagByte == 109:
+                flagBit = FLAG_MULTILINE
+                self.flagMultiline = True
+            elif flagByte == 115:
+                flagBit = FLAG_DOT_ALL
+                self.flagDotAll = True
+            elif flagByte == 117:
+                flagBit = FLAG_UNICODE
+                self.flagUnicode = True
+            elif flagByte == 120:
+                flagBit = FLAG_EXTENDED
+                self.flagExtended = True
+            elif flagByte == 121:
+                flagBit = FLAG_STICKY
+                self.flagSticky = True
+            else:
+                raise new RegExpError( "unknown regex flag", flagIndex )
+            if flagMask % ( flagBit + flagBit ) >= flagBit:
+                raise new RegExpError( "duplicate regex flag", flagIndex )
+            flagMask = flagMask + flagBit
+            flagIndex = flagIndex + 1
         self.anchored = False
         if self.patternLen > 0 and readByteAt( self.patternPtr, 0 ) == 94:
             self.anchored = True
+        PatternParser patternParser = new PatternParser( patternText, flagMask )
+        RegexAstNode rootNode = patternParser.parse()
+        ArrayList<String> allGroupNames = new ArrayList<String>()
+        I64 groupNumber = 1
+        while groupNumber <= patternParser.groupCount:
+            String resolvedName = ""
+            I64 nameIndex = 0
+            while nameIndex < patternParser.namedNames.length:
+                if patternParser.namedIndices.get( nameIndex ) == groupNumber:
+                    resolvedName = patternParser.namedNames.get( nameIndex )
+                    nameIndex = patternParser.namedNames.length
+                else:
+                    nameIndex = nameIndex + 1
+            allGroupNames.add( resolvedName )
+            groupNumber = groupNumber + 1
+        BytecodeCompiler bytecodeCompiler = new BytecodeCompiler()
+        self.program = bytecodeCompiler.compile( rootNode, patternParser.classes, patternParser.groupCount, allGroupNames, flagMask, flagText )
 
-    public function test( self, String input ) -> Boolean:
-        
+    public function pattern( self ) -> String:
+
         """
-        Test whether the pattern matches anywhere in the input.
-
-        Parameters:
-            input (String):
-                The subject string to search.
+        Return the original pattern string.
 
         Returns:
-            True if a match is found, False otherwise.
-        """
-        
-        return self.find( input ).matched
+            String:
+                The pattern text.
 
-    public function find( self, String input ) -> Match:
-        
-        """
-        Find the first match of the pattern in the input string.
-
-        Parameters:
-            input (String):
-                The subject string to search.
-
-        Returns:
-            A Match containing the position and matched status.
-        
         Complexity:
-            Time: O(n)
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.pattern
+
+    public function source( self ) -> String:
+
+        """
+        Return the original pattern string.
+
+        Returns:
+            String:
+                The pattern text.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.pattern
+
+    public function flags( self ) -> String:
+
+        """
+        Return the flag string supplied at construction.
+
+        Returns:
+            String:
+                Flags such as "i" or "gims" (empty when none).
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flags
+
+    public function hasFlag( self, String flag ) -> Boolean:
+
+        """
+        Test whether one or more flags are active.
+
+        Parameters:
+            flag (String):
+                One flag letter, or several letters that must all be active.
+
+        Returns:
+            Boolean:
+                True when every given flag letter is active.
+
+        Raises:
+            RegExpError:
+                When flag is empty or names an unknown flag.
+
+        Complexity:
+            Time: O(n * m) where n is the argument and m the flag count
+            Space: O(1)
+        """
+
+        I64 flagLength = stringLen( flag )
+        if flagLength == 0:
+            raise new RegExpError( "empty flag argument", 0 )
+        I64 flagPointer = stringToPtr( flag )
+        I64 checkIndex = 0
+        while checkIndex < flagLength:
+            I64 flagByte = readByteAt( flagPointer, checkIndex )
+            Boolean knownFlag = flagByte == 105 or flagByte == 103 or flagByte == 109 or flagByte == 115 or flagByte == 117 or flagByte == 120 or flagByte == 121
+            if knownFlag == False:
+                raise new RegExpError( "unknown regex flag", checkIndex )
+            Boolean presentFlag = False
+            I64 ownIndex = 0
+            I64 ownPointer = stringToPtr( self.flags )
+            while ownIndex < stringLen( self.flags ):
+                if readByteAt( ownPointer, ownIndex ) == flagByte:
+                    presentFlag = True
+                ownIndex = ownIndex + 1
+            if presentFlag == False:
+                return False
+            checkIndex = checkIndex + 1
+        return True
+
+    public function isIgnoreCase( self ) -> Boolean:
+
+        """
+        Return whether the i flag is set.
+
+        Returns:
+            Boolean:
+                True when matching ignores case.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagIgnoreCase
+
+    public function isGlobal( self ) -> Boolean:
+
+        """
+        Return whether the g flag is set.
+
+        Returns:
+            Boolean:
+                True when searches resume at lastIndex.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagGlobal
+
+    public function isMultiline( self ) -> Boolean:
+
+        """
+        Return whether the m flag is set.
+
+        Returns:
+            Boolean:
+                True when ^ and $ match at line boundaries.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagMultiline
+
+    public function isDotAll( self ) -> Boolean:
+
+        """
+        Return whether the s flag is set.
+
+        Returns:
+            Boolean:
+                True when dot matches newline too.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagDotAll
+
+    public function isUnicode( self ) -> Boolean:
+
+        """
+        Return whether the u flag is set.
+
+        Returns:
+            Boolean:
+                True when Unicode mode is active.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagUnicode
+
+    public function isExtended( self ) -> Boolean:
+
+        """
+        Return whether the x flag is set.
+
+        Returns:
+            Boolean:
+                True when pattern whitespace and comments are ignored.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagExtended
+
+    public function isSticky( self ) -> Boolean:
+
+        """
+        Return whether the y flag is set.
+
+        Returns:
+            Boolean:
+                True when searches anchor exactly at lastIndex.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.flagSticky
+
+    public function reset( self ) -> Void:
+
+        """
+        Reset lastIndex to zero.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.lastIndex = 0
+
+    private function codepointIndexForByte( self, DecodedText decoded, I64 byteOffset ) -> I64:
+
+        """
+        Map a byte offset to the codepoint index at or after it.
+
+        Parameters:
+            decoded (DecodedText):
+                Decoded subject with byte offset table.
+            byteOffset (I64):
+                Byte offset to map.
+
+        Returns:
+            I64:
+                Codepoint index (rounded up to a boundary).
+
+        Complexity:
+            Time: O(n) where n is the codepoint count
+            Space: O(1)
+        """
+
+        if byteOffset <= 0:
+            return 0
+        I64 cpIndex = 0
+        while cpIndex < decoded.codepoints.length:
+            if decoded.byteOffsets.get( cpIndex ) >= byteOffset:
+                return cpIndex
+            cpIndex = cpIndex + 1
+        return decoded.codepoints.length
+
+    public function advanceOneCodepointByte( self, String input, I64 byteOffset ) -> I64:
+
+        """
+        Return the byte offset one codepoint after a byte offset.
+
+        Parameters:
+            input (String):
+                Subject string.
+            byteOffset (I64):
+                Current byte offset.
+
+        Returns:
+            I64:
+                Byte offset of the next codepoint boundary, or
+                byte length + 1 past the end.
+
+        Complexity:
+            Time: O(n) where n is the codepoint count
             Space: O(n)
         """
-        
-        I64 subjectPointer = stringToPtr( input )
-        I64 subjectLength = stringLen( input )
-        I64 patternPointer = self.patternPtr
-        I64 patternLength = self.patternLen
-        I64 patternStart = 0
-        if self.anchored:
-            patternStart = 1
-        Boolean useAlternation = hasAlternation( patternPointer + patternStart, patternLength - patternStart )
-        if self.anchored:
-            I64 endPosition = -1
-            if useAlternation:
-                endPosition = handleAlternation( patternPointer + patternStart, patternLength - patternStart, subjectPointer, subjectLength, 0 )
+
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        I64 cpIndex = self.codepointIndexForByte( decoded, byteOffset )
+        if cpIndex >= decoded.codepoints.length:
+            return stringLen( input ) + 1
+        return decoded.byteOffsets.get( cpIndex + 1 )
+
+    private function runCaptures( self, DecodedText decoded, I64 startCodepoint, Boolean anchoredRun ) -> ?ArrayList<I64>:
+
+        """
+        Execute the compiled program once over a decoded subject.
+
+        Parameters:
+            decoded (DecodedText):
+                Decoded subject.
+            startCodepoint (I64):
+                Codepoint index to start at.
+            anchoredRun (Boolean):
+                True for an anchored run, False for a search.
+
+        Returns:
+            ?ArrayList<I64>:
+                Capture vector in codepoint offsets, or None.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(m * g)
+        """
+
+        if self.program.requiresBacktracking:
+            BacktrackingVm backtrackingVm = new BacktrackingVm( self.program, decoded.codepoints )
+            if anchoredRun:
+                return backtrackingVm.runAnchored( startCodepoint )
+            I64 searchPosition = startCodepoint
+            while searchPosition <= decoded.codepoints.length:
+                ?ArrayList<I64> anchoredCaptures = backtrackingVm.runAnchored( searchPosition )
+                if anchoredCaptures != None:
+                    return anchoredCaptures
+                searchPosition = searchPosition + 1
+            return None
+        PikeVm pikeVm = new PikeVm( self.program, decoded.codepoints )
+        if anchoredRun:
+            return pikeVm.runAnchored( startCodepoint )
+        return pikeVm.runSearch( startCodepoint )
+
+    private function capturesToMatch( self, String input, DecodedText decoded, ArrayList<I64> captures ) -> Match:
+
+        """
+        Convert codepoint captures to a byte-offset Match.
+
+        Parameters:
+            input (String):
+                Original subject string.
+            decoded (DecodedText):
+                Decoded subject with byte offsets.
+            captures (ArrayList<I64>):
+                Capture vector in codepoint offsets.
+
+        Returns:
+            Match:
+                Match with byte-offset capture slots.
+
+        Complexity:
+            Time: O(g + n)
+            Space: O(g)
+        """
+
+        ArrayList<I64> captureStarts = new ArrayList<I64>()
+        ArrayList<I64> captureEnds = new ArrayList<I64>()
+        I64 groupNumber = 0
+        while groupNumber <= self.program.groupCount:
+            I64 startCodepoint = captures.get( groupNumber * 2 )
+            I64 endCodepoint = captures.get( groupNumber * 2 + 1 )
+            I64 startByte = -1
+            I64 endByte = -1
+            if startCodepoint >= 0:
+                startByte = decoded.byteOffsets.get( startCodepoint )
+            if endCodepoint >= 0:
+                endByte = decoded.byteOffsets.get( endCodepoint )
+            captureStarts.add( startByte )
+            captureEnds.add( endByte )
+            groupNumber = groupNumber + 1
+        ArrayList<String> groupNamesCopy = new ArrayList<String>()
+        I64 nameIndex = 0
+        while nameIndex < self.program.groupNames.length:
+            groupNamesCopy.add( self.program.groupNames.get( nameIndex ) )
+            nameIndex = nameIndex + 1
+        return new Match( input, captureStarts.get( 0 ), captureEnds.get( 0 ), True, captureStarts, captureEnds, groupNamesCopy )
+
+    private function searchWithDecoded( self, String input, DecodedText decoded, I64 fromByteOffset, Boolean anchoredRun ) -> Match:
+
+        """
+        Search a decoded subject and wrap the result as a Match.
+
+        Parameters:
+            input (String):
+                Original subject string.
+            decoded (DecodedText):
+                Decoded subject.
+            fromByteOffset (I64):
+                Byte offset to start searching from.
+            anchoredRun (Boolean):
+                True to anchor exactly at fromByteOffset.
+
+        Returns:
+            Match:
+                The match, or an unmatched Match over the input.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(m * g)
+        """
+
+        I64 startCodepoint = self.codepointIndexForByte( decoded, fromByteOffset )
+        ?ArrayList<I64> captures = self.runCaptures( decoded, startCodepoint, anchoredRun )
+        if captures == None:
+            return new Match( input, 0, 0, False )
+        ArrayList<I64> captureVector = captures
+        return self.capturesToMatch( input, decoded, captureVector )
+
+    private function effectiveSearch( self, String input ) -> Match:
+
+        """
+        Search honoring the g and y lastIndex semantics.
+
+        Parameters:
+            input (String):
+                Subject string.
+
+        Returns:
+            Match:
+                Match found from lastIndex (g/y) or the start.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n + m * g)
+        """
+
+        if self.lastIndex > stringLen( input ):
+            self.lastIndex = 0
+            return new Match( input, 0, 0, False )
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        Match searchResult = new Match( input, 0, 0, False )
+        if self.flagSticky:
+            searchResult = self.searchWithDecoded( input, decoded, self.lastIndex, True )
+        elif self.flagGlobal:
+            searchResult = self.searchWithDecoded( input, decoded, self.lastIndex, False )
+        else:
+            searchResult = self.searchWithDecoded( input, decoded, 0, False )
+        if self.flagGlobal or self.flagSticky:
+            if searchResult.matched:
+                if searchResult.end > searchResult.start:
+                    self.lastIndex = searchResult.end
+                else:
+                    self.lastIndex = self.advanceOneCodepointByte( input, searchResult.end )
             else:
-                endPosition = matchAtom( patternPointer, patternLength, patternStart, subjectPointer, subjectLength, 0 )
-            if endPosition >= 0:
-                return new Match( input, 0, endPosition, True )
-            return noMatch()
-        I64 startIndex = 0
-        while startIndex <= subjectLength:
-            I64 endPosition = -1
-            if useAlternation:
-                endPosition = handleAlternation( patternPointer + patternStart, patternLength - patternStart, subjectPointer, subjectLength, startIndex )
+                self.lastIndex = 0
+        return searchResult
+
+    public function test( self, String input ) -> Boolean:
+
+        """
+        Test whether the pattern matches the input.
+
+        With the g flag the search resumes at lastIndex and updates
+        it; with the y flag the match must start exactly at
+        lastIndex. Without either flag the whole input is searched
+        from the start and lastIndex is left unchanged.
+
+        Parameters:
+            input (String):
+                The subject string to test.
+
+        Returns:
+            Boolean:
+                True when a match is found.
+
+        Raises:
+            RegExpError:
+                When the backtracking step budget is exceeded.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        return self.effectiveSearch( input ).matched
+
+    public function find( self, String input ) -> Match:
+
+        """
+        Find the first match of the pattern in the input.
+
+        With the g flag the search resumes at lastIndex and updates
+        it; with the y flag the match is anchored at lastIndex.
+        The returned Match has matched == False when nothing matches.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+
+        Returns:
+            Match:
+                The first match, or an unmatched Match.
+
+        Raises:
+            RegExpError:
+                When the backtracking step budget is exceeded.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        return self.effectiveSearch( input )
+
+    public function findAt( self, String input, I64 startIndex ) -> Match:
+
+        """
+        Find a match at or after a byte offset.
+
+        With the y flag the match is anchored exactly at startIndex;
+        otherwise the search starts at startIndex. lastIndex is not
+        modified.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+            startIndex (I64):
+                Byte offset to start from.
+
+        Returns:
+            Match:
+                The match, or an unmatched Match.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        if self.flagSticky:
+            return self.searchWithDecoded( input, decoded, startIndex, True )
+        return self.searchWithDecoded( input, decoded, startIndex, False )
+
+    public function findFrom( self, String input, I64 fromOffset ) -> Match:
+
+        """
+        Find the first match starting at or after a byte offset.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+            fromOffset (I64):
+                Byte offset to start searching from.
+
+        Returns:
+            Match:
+                The first match at or after fromOffset, or an
+                unmatched Match when there is none.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        return self.searchWithDecoded( input, decoded, fromOffset, False )
+
+    public function search( self, String input ) -> Match:
+
+        """
+        Search for the first match in the input.
+
+        This is an unanchored search from the start of the input.
+        It does not honor sticky anchoring and does not modify
+        lastIndex.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+
+        Returns:
+            Match:
+                The first match, or an unmatched Match when there is none.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        return self.search( input, 0 )
+
+    public function search( self, String input, I64 startIndex ) -> Match:
+
+        """
+        Search for the first match at or after a byte offset.
+
+        This is an unanchored search from startIndex. It does not
+        honor sticky anchoring and does not modify lastIndex.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+            startIndex (I64):
+                Byte offset to start searching from.
+
+        Returns:
+            Match:
+                The first match at or after startIndex, or an
+                unmatched Match when there is none.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        return self.searchWithDecoded( input, decoded, startIndex, False )
+
+    public function findAll( self, String input ) -> ArrayList<Match>:
+
+        """
+        Find all non-overlapping matches in the input.
+
+        Zero-length matches advance the search by one codepoint so
+        iteration always terminates. lastIndex is not modified.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+
+        Returns:
+            ArrayList<Match>:
+                Every non-overlapping match in order.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n + k * g) where k is the match count
+        """
+
+        ArrayList<Match> results = new ArrayList<Match>()
+        I64 inputLength = stringLen( input )
+        I64 searchOffset = 0
+        I64 matchCount = 0
+        while searchOffset <= inputLength and matchCount < 100000:
+            Match currentMatch = self.findFrom( input, searchOffset )
+            if currentMatch.matched == False:
+                return results
+            results.add( currentMatch )
+            matchCount = matchCount + 1
+            if currentMatch.end > currentMatch.start:
+                searchOffset = currentMatch.end
             else:
-                endPosition = matchAtom( patternPointer, patternLength, patternStart, subjectPointer, subjectLength, startIndex )
-            if endPosition >= 0:
-                return new Match( input, startIndex, endPosition, True )
-            startIndex = startIndex + 1
-        return noMatch()
-    
+                searchOffset = self.advanceOneCodepointByte( input, currentMatch.end )
+        return results
+
+    public function findIter( self, String input, I64 startIndex = 0 ) -> Generator<Match>:
+
+        """
+        Yield all non-overlapping matches in the input, starting at
+        or after a byte offset.
+
+        Zero-length matches advance the search by one codepoint so
+        iteration always terminates. lastIndex is not modified.
+
+        Parameters:
+            input (String):
+                The subject string to search.
+            startIndex (I64):
+                Byte offset to start searching from. Defaults to 0.
+
+        Returns:
+            Generator<Match>:
+                A lazy iterator yielding every non-overlapping match in order.
+
+        Complexity:
+            Time: O(n * m) total across full consumption
+            Space: O(n + g) per yielded match
+        """
+
+        I64 inputLength = stringLen( input )
+        I64 searchOffset = startIndex
+        I64 matchCount = 0
+        Boolean scanning = True
+        while scanning and searchOffset <= inputLength and matchCount < 100000:
+            Match currentMatch = self.findFrom( input, searchOffset )
+            if currentMatch.matched == False:
+                scanning = False
+            else:
+                yield currentMatch
+                matchCount = matchCount + 1
+                if currentMatch.end > currentMatch.start:
+                    searchOffset = currentMatch.end
+                else:
+                    searchOffset = self.advanceOneCodepointByte( input, currentMatch.end )
+
+    public function match( self, String input ) -> Boolean:
+
+        """
+        Test whether the pattern matches the entire input.
+
+        Parameters:
+            input (String):
+                The subject string to test.
+
+        Returns:
+            Boolean:
+                True when the pattern consumes the whole input.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        return self.matches( input )
+
     public function matches( self, String input ) -> Boolean:
-        
+
         """
         Check whether the pattern matches the entire input string.
 
@@ -406,206 +1039,313 @@ public class RegExp:
                 The subject string to test.
 
         Returns:
-            True if the entire string matches the pattern.
-        
+            Boolean:
+                True when an anchored match ends at the input length.
+
         Complexity:
-            Time: O(1)
-            Space: O(1)
+            Time: O(n * m)
+            Space: O(n)
         """
-        
-        I64 subjectPointer = stringToPtr( input )
-        I64 subjectLength = stringLen( input )
-        I64 patternStart = 0
-        if self.anchored:
-            patternStart = 1
-        I64 endPosition = matchAtom( self.patternPtr, self.patternLen, patternStart, subjectPointer, subjectLength, 0 )
-        return endPosition == subjectLength
-    
+
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        Match anchoredResult = self.searchWithDecoded( input, decoded, 0, True )
+        if anchoredResult.matched == False:
+            return False
+        return anchoredResult.end == stringLen( input )
+
     public function replaceFirst( self, String input, String replacement ) -> String:
-        
+
         """
-        Replace the first occurrence of the pattern with the replacement.
+        Replace the first occurrence with a template-expanded string.
 
         Parameters:
             input (String):
                 The subject string.
             replacement (String):
-                The string to substitute for the first match.
+                Replacement template ($0, $&, $1..$N, ${name}, $$).
 
         Returns:
-            The input with the first match replaced, or the original
-            string if no match is found.
-        
+            String:
+                Input with the first match replaced.
+
+        Raises:
+            RegExpError:
+                When the template references an undefined group.
+
         Complexity:
-            Time: O(1)
-            Space: O(1)
+            Time: O(n * m)
+            Space: O(n)
         """
-        
-        Match matchResult = self.find( input )
-        if matchResult.matched == False:
+
+        DecodedText decoded = decodeText( input, self.flagUnicode )
+        Match firstMatch = self.searchWithDecoded( input, decoded, 0, False )
+        if firstMatch.matched == False:
             return input
-        String before = substring( input, 0, matchResult.start )
-        I64 inputLen = stringLen( input )
-        String after = substring( input, matchResult.end, inputLen )
-        return before + replacement + after
-    
-    public function replaceAll( self, String input, String replacement ) -> String:
-        
+        String before = substring( input, 0, firstMatch.start )
+        String after = substring( input, firstMatch.end, stringLen( input ) )
+        return before + firstMatch.expand( replacement ) + after
+
+    public function replace( self, String input, String replacement ) -> String:
+
         """
-        Replace all non-overlapping occurrences of the pattern with
-        the replacement. Includes a safety limit of 10000 iterations
-        to prevent infinite loops on zero-length matches.
+        Replace matches with a template-expanded string.
+
+        Replaces every match when the g flag is set, otherwise only
+        the first match. See Match.expand for template syntax.
 
         Parameters:
             input (String):
                 The subject string.
             replacement (String):
-                The string to substitute for each match.
+                Replacement template.
 
         Returns:
-            The input with all matches replaced.
-        
+            String:
+                Input with matches replaced.
+
+        Raises:
+            RegExpError:
+                When the template references an undefined group.
+
         Complexity:
-            Time: O(n)
-            Space: O(1)
+            Time: O(n * m)
+            Space: O(n)
         """
-        
-        String current = input
-        Boolean replacing = True
-        I64 safety = 0
-        while replacing and safety < 10000:
-            Match matchResult = self.find( current )
-            if matchResult.matched == False:
-                replacing = False
-            else:
-                String before = substring( current, 0, matchResult.start )
-                I64 currentLen = stringLen( current )
-                String after = substring( current, matchResult.end, currentLen )
-                current = before + replacement + after
-                if matchResult.start == matchResult.end:
-                    replacing = False
-            safety = safety + 1
-        return current
 
-    public function findFrom( self, String input, I64 fromOffset ) -> Match:
+        if self.flagGlobal:
+            return self.replaceAll( input, replacement )
+        return self.replaceFirst( input, replacement )
+
+    public function replaceAll( self, String input, String replacement ) -> String:
 
         """
-        Find the first match of the pattern starting at or after the given offset.
+        Replace every non-overlapping match with a template.
+
+        Zero-length matches advance by one codepoint. See
+        Match.expand for template syntax ($0, $&, $1..$N, ${name}, $$).
 
         Parameters:
             input (String):
-                The subject string to search.
-            fromOffset (I64):
-                The byte offset to start searching from.
+                The subject string.
+            replacement (String):
+                Replacement template.
 
         Returns:
-            Match:
-                A Match containing the position and matched status, or a
-                no-match if no occurrence is found at or after fromOffset.
+            String:
+                Input with all matches replaced.
+
+        Raises:
+            RegExpError:
+                When the template references an undefined group.
 
         Complexity:
-            Time: O(n * m) where n is the remaining input length and m is the pattern length
+            Time: O(n * m)
+            Space: O(n)
         """
 
-        I64 subjectPointer = stringToPtr( input )
-        I64 subjectLength = stringLen( input )
-        I64 patternPointer = self.patternPtr
-        I64 patternLength = self.patternLen
-        I64 patternStart = 0
-        if self.anchored:
-            patternStart = 1
-        Boolean useAlternation = hasAlternation( patternPointer + patternStart, patternLength - patternStart )
-        I64 searchStart = fromOffset
-        while searchStart <= subjectLength:
-            I64 endPosition = -1
-            if useAlternation:
-                endPosition = handleAlternation( patternPointer + patternStart, patternLength - patternStart, subjectPointer, subjectLength, searchStart )
-            else:
-                endPosition = matchAtom( patternPointer, patternLength, patternStart, subjectPointer, subjectLength, searchStart )
-            if endPosition >= 0:
-                return new Match( input, searchStart, endPosition, True )
-            searchStart = searchStart + 1
-        return noMatch()
+        StringBuilder builder = new StringBuilder()
+        I64 copyPosition = 0
+        for Match currentMatch in self.findAll( input ):
+            builder.append( substring( input, copyPosition, currentMatch.start ) )
+            builder.append( currentMatch.expand( replacement ) )
+            copyPosition = currentMatch.end
+        builder.append( substring( input, copyPosition, stringLen( input ) ) )
+        return builder.build()
 
-    public function findAll( self, String input ) -> ArrayList<Match>:
+    public function replaceWith( self, String input, Callable<String, <Match>> callback ) -> String:
 
         """
-        Find all non-overlapping matches of the pattern in the input string.
+        Replace every match by calling a callback per match.
 
-        Searches left to right. After each match, the next search begins
-        at the end of the previous match. Zero-length matches advance
-        by one byte to prevent infinite loops.
+        The callback receives each Match and its return value is
+        inserted verbatim (no template expansion). Zero-length
+        matches advance by one codepoint.
 
         Parameters:
             input (String):
-                The subject string to search.
+                The subject string.
+            callback (Callable<String, <Match>>):
+                Function mapping each Match to its replacement text.
 
         Returns:
-            ArrayList<Match>:
-                A list of all non-overlapping Match objects found.
+            String:
+                Input with every match replaced by callback output.
 
         Complexity:
-            Time: O(n * m) where n is the input length and m is the pattern length
+            Time: O(n * m) plus callback cost
+            Space: O(n)
         """
 
-        ArrayList<Match> results = new ArrayList<Match>()
-        I64 inputLength = stringLen( input )
-        I64 searchOffset = 0
-        I64 safetyLimit = 0
-        while searchOffset <= inputLength and safetyLimit < 10000:
-            Match currentMatch = self.findFrom( input, searchOffset )
-            if not currentMatch.matched:
-                return results
-            results.add( currentMatch )
-            if currentMatch.end == currentMatch.start:
-                searchOffset = currentMatch.end + 1
-            else:
-                searchOffset = currentMatch.end
-            safetyLimit = safetyLimit + 1
-        return results
+        StringBuilder builder = new StringBuilder()
+        I64 copyPosition = 0
+        for Match currentMatch in self.findAll( input ):
+            builder.append( substring( input, copyPosition, currentMatch.start ) )
+            builder.append( callback( currentMatch ) )
+            copyPosition = currentMatch.end
+        builder.append( substring( input, copyPosition, stringLen( input ) ) )
+        return builder.build()
 
     public function split( self, String input ) -> ArrayList<String>:
 
         """
-        Split the input string by all non-overlapping occurrences of the pattern.
+        Split the input at every match of the pattern.
 
-        The portions of the input between matches are returned as list elements.
-        If the pattern is not found, a single-element list with the full input
-        is returned.
+        Returns:
+            ArrayList<String>:
+                Segments between matches; a single-element list with
+                the whole input when there is no match.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        return self.splitWithLimit( input, -1 )
+
+    public function split( self, String input, I64 limit ) -> ArrayList<String>:
+
+        """
+        Split the input at matches, producing at most limit segments.
 
         Parameters:
             input (String):
                 The string to split.
+            limit (I64):
+                Maximum segment count; 0 returns an empty list and
+                negative values mean unlimited. The final allowed
+                segment keeps the unsplit remainder.
 
         Returns:
             ArrayList<String>:
-                The list of segments between matches.
+                Segments between matches.
 
         Complexity:
-            Time: O(n * m) where n is the input length and m is the pattern length
+            Time: O(n * m)
+            Space: O(n)
+        """
+
+        return self.splitWithLimit( input, limit )
+
+    private function splitWithLimit( self, String input, I64 limit ) -> ArrayList<String>:
+
+        """
+        Shared split implementation with an optional segment limit.
+
+        Parameters:
+            input (String):
+                The string to split.
+            limit (I64):
+                Maximum segment count, or negative for unlimited.
+
+        Returns:
+            ArrayList<String>:
+                Segments between matches.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(n)
         """
 
         ArrayList<String> segments = new ArrayList<String>()
         I64 inputLength = stringLen( input )
+        if limit == 0:
+            return segments
         I64 segmentStart = 0
-        I64 safetyLimit = 0
         I64 searchOffset = 0
-        while searchOffset <= inputLength and safetyLimit < 10000:
+        Boolean finishedSplit = False
+        while finishedSplit == False and searchOffset <= inputLength:
             Match currentMatch = self.findFrom( input, searchOffset )
-            if not currentMatch.matched:
+            if currentMatch.matched == False:
                 segments.add( substring( input, segmentStart, inputLength ) )
-                return segments
-            segments.add( substring( input, segmentStart, currentMatch.start ) )
-            segmentStart = currentMatch.end
-            if currentMatch.end == currentMatch.start:
-                searchOffset = currentMatch.end + 1
+                finishedSplit = True
+            elif limit > 0 and segments.length >= limit - 1:
+                segments.add( substring( input, segmentStart, inputLength ) )
+                finishedSplit = True
+            elif currentMatch.end == currentMatch.start and currentMatch.start == segmentStart:
+                searchOffset = self.advanceOneCodepointByte( input, currentMatch.end )
             else:
-                searchOffset = currentMatch.end
-            safetyLimit = safetyLimit + 1
-        if segmentStart <= inputLength:
+                segments.add( substring( input, segmentStart, currentMatch.start ) )
+                segmentStart = currentMatch.end
+                if currentMatch.end > currentMatch.start:
+                    searchOffset = currentMatch.end
+                else:
+                    searchOffset = self.advanceOneCodepointByte( input, currentMatch.end )
+        if finishedSplit == False and segmentStart < inputLength:
             segments.add( substring( input, segmentStart, inputLength ) )
         return segments
 
+    public static function escape( String text ) -> String:
+
+        """
+        Escape literal text so it matches itself as a pattern.
+
+        Parameters:
+            text (String):
+                Literal text to escape.
+
+        Returns:
+            String:
+                Pattern text that matches text literally.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        StringBuilder builder = new StringBuilder()
+        I64 textLength = stringLen( text )
+        I64 textPointer = stringToPtr( text )
+        I64 scanIndex = 0
+        while scanIndex < textLength:
+            I64 currentByte = readByteAt( textPointer, scanIndex )
+            if currentByte == 10:
+                builder.append( "\\n" )
+            elif currentByte == 13:
+                builder.append( "\\r" )
+            elif currentByte == 9:
+                builder.append( "\\t" )
+            elif currentByte == 12:
+                builder.append( "\\f" )
+            elif currentByte == 11:
+                builder.append( "\\v" )
+            elif currentByte == 0:
+                builder.append( "\\0" )
+            elif isMetaByteValue( currentByte ):
+                builder.append( "\\" )
+                builder.append( substring( text, scanIndex, scanIndex + 1 ) )
+            else:
+                builder.append( substring( text, scanIndex, scanIndex + 1 ) )
+            scanIndex = scanIndex + 1
+        return builder.build()
+
+private function isMetaByteValue( I64 codepoint ) -> Boolean:
+
+    """
+    Shared metacharacter test behind escape().
+
+    Parameters:
+        codepoint (I64):
+            Byte value to test.
+
+    Returns:
+        Boolean:
+            True when the byte must be backslash-escaped.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if codepoint == 46 or codepoint == 42 or codepoint == 43 or codepoint == 63:
+        return True
+    if codepoint == 40 or codepoint == 41 or codepoint == 124 or codepoint == 91 or codepoint == 93:
+        return True
+    if codepoint == 123 or codepoint == 125 or codepoint == 94 or codepoint == 36 or codepoint == 92 or codepoint == 47:
+        return True
+    return False
+
 export {
-    RegExp
+    RegExp,
+    RegExpMatchIterator
 }
+
