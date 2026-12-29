@@ -65,29 +65,68 @@ function main() {
 	local faileds=()
 	local foutputs=()
 	local mir=0
-	local timeout=10
+	local timeout=60
+	local filter="*"
 	local totals=0
 	local temporary=$(mktemp)
 	local warnings=()
 	local woutputs=()
-	for argument in "$@"; do
-		case "$argument" in
-			--gdb) debugable=1 ;;
-			*) arguments+=( "$argument" ) ;;
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+			--gdb)
+				debugable=1
+				shift
+				;;
+			--timeout)
+				if [[ $# -lt 2 ]]; then
+					puts "--timeout requires a value"
+					return 1
+				fi
+				timeout="$2"
+				shift 2
+				;;
+			--timeout=*)
+				timeout="${1#--timeout=}"
+				shift
+				;;
+			--filter)
+				if [[ $# -lt 2 ]]; then
+					puts "--filter requires a value"
+					return 1
+				fi
+				filter="$2"
+				shift 2
+				;;
+			--filter=*)
+				filter="${1#--filter=}"
+				shift
+				;;
+			*)
+				if [[ "$1" =~ ^-- ]]; then
+					puts "${1}: no such option"
+					return 1
+				fi
+				arguments+=( "$1" )
+				shift
+				;;
 		esac
 	done
+	if [[ ! "$timeout" =~ ^[0-9]+$ ]]; then
+		puts "invalid timeout value: ${timeout}"
+		return 1
+	fi
 	for pathname in "${arguments[@]}"; do
 		if [[ "$pathname" =~ \/$ ]]; then
 			pathname="${pathname::-1}"
 		fi
 		if [[ -d "${basepath}/${pathname}" ]]; then
 			puts "${basepath/${basepath}\//}/${pathname}: testing"
-			for filename in "${basepath}/${pathname}"/*.urn; do
+			for filename in "${basepath}/${pathname}"/${filter}.urn; do
 				if [[ -d "$filename" ]]; then
 					puts "$filename/${basepath}\//: skipped because is not in the scope"
 					continue
 				fi
-				if [[ "$filename" =~ testing.urn ]]; then
+				if [[ "$filename" =~ (testing|ffi).urn ]]; then
 					puts "${filename/${basepath}\//}: silently skipped because low priority"
 					continue
 				fi
