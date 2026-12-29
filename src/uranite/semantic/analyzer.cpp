@@ -4113,8 +4113,7 @@ namespace uranite::semantic {
 		TypeSharedPointer typeFromRegistry = this->typeRegistry.lookupType( expression.name );
 		if( typeFromRegistry ) {
 			if( this->isInUserCode_ && this->userImportedIdentifiers_.empty() == false && this->userImportedIdentifiers_.count( expression.name ) == 0 ) {
-				std::string importErrorMessage = fmt::format( "undefined type \"{}\"", expression.name );
-				this->diagnostic.error( expression.source, importErrorMessage );
+				this->diagnostic.emit( diagnostic::Level::NameError, expression.source, fmt::format( "undefined type \"{}\"", expression.name ) );
 				return this->typeRegistry.getError();
 			}
 			if( expression.typeArguments.empty() == false ) {
@@ -4130,14 +4129,12 @@ namespace uranite::semantic {
 		std::vector<SymbolSharedPointer> variableCandidates = this->preferLocalModuleSymbols( expression.name, this->currentScope->lookupAll( expression.name ) );
 		SymbolSharedPointer variableSymbol = variableCandidates.empty() ? nullptr : variableCandidates[0];
 		if( variableSymbol == nullptr ) {
-			std::string undefinedErrorMessage = fmt::format( "undefined identifier \"{}\"", expression.name );
-			this->diagnostic.error( expression.source, undefinedErrorMessage );
+			this->diagnostic.emit( diagnostic::Level::NameError, expression.source, fmt::format( "undefined identifier \"{}\"", expression.name ) );
 			return this->typeRegistry.getError();
 		}
 		if( this->isInUserCode_ && this->userImportedIdentifiers_.empty() == false && this->userImportedIdentifiers_.count( expression.name ) == 0 ) {
 			if( variableSymbol->source != nullptr && variableSymbol->source->pathname != this->currentSourceFile_ && variableSymbol->source->filename != this->currentSourceFile_ ) {
-				std::string importErrorMessage = fmt::format( "undefined identifier \"{}\"", expression.name );
-				this->diagnostic.error( expression.source, importErrorMessage );
+				this->diagnostic.emit( diagnostic::Level::NameError, expression.source, fmt::format( "undefined identifier \"{}\"", expression.name ) );
 				return this->typeRegistry.getError();
 			}
 		}
