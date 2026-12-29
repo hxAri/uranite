@@ -1,0 +1,66 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/__mod__.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Web framework package uranite.framework.web
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web
+
+from uranite.framework.web.application import Application
+from uranite.framework.web.auth import AuthMiddleware
+from uranite.framework.web.body-parser import BodyParser
+from uranite.framework.web.config import Config
+from uranite.framework.web.controller import Controller
+from uranite.framework.web.cors import CorsMiddleware
+from uranite.framework.web.errors import BadRequestError, RouteNotFoundError, WebError
+from uranite.framework.web.exception-handler import ExceptionHandler
+from uranite.framework.web.filter import Filter
+from uranite.framework.web.interceptor import Interceptor
+from uranite.framework.web.logger-middleware import LoggerMiddleware
+from uranite.framework.web.middleware import Middleware
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+from uranite.framework.web.route import Route
+from uranite.framework.web.router import Router
+from uranite.framework.web.server import Server
+from uranite.framework.web.session import Session
+from uranite.framework.web.static-files import StaticFiles
+
+export {
+    Application,
+    AuthMiddleware,
+    BadRequestError,
+    BodyParser,
+    Config,
+    Controller,
+    CorsMiddleware,
+    ExceptionHandler,
+    Filter,
+    Interceptor,
+    LoggerMiddleware,
+    Middleware,
+    Request,
+    Response,
+    Route,
+    RouteNotFoundError,
+    Router,
+    Server,
+    Session,
+    StaticFiles,
+    WebError
+}
