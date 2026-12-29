@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.3.0-2026.12 2026-12-02
+## v1.3.0-2026.12 2026-12-29
 
 **Added**
 - Builtin entity metadata fields `__name__`, `__package__`, and `__qualified__` - reserved in user declarations (types, functions, methods, fields, properties, constants, enum variants, import aliases) and rejected on assignment as read-only; static receivers (direct entities/modules/types/generic instantiations/aliases, non-polymorphic `final` class/struct/enum/primitive instances, `self` in non-polymorphic contexts, and `parent`) fold to compile-time `HIRStringLiteral`/`ConstantString` with zero runtime overhead, while polymorphic `interface` and `non-final` class receivers (including polymorphic `self`) resolve dynamically through master vtable/itable metadata slots (`MIRInstructionKind::LoadMetadataField`) with no per-instance heap overhead, preserving side-effecting receiver evaluation
@@ -11,6 +11,10 @@
 - Runtime-thrown error objects (`1/0`, etc.) segfaulting on interface dispatch and dynamic metadata access - `MIRCodegen::generateMIRThrowError` now initializes the object's master vtable slot and looks up constructors by both `Qualified.ShortName` and `Qualified.Qualified`, so caught runtime errors have correct vtable/message/code fields and support `Throwable`/interface method calls and `__qualified__`/metadata reads
 - Error-hierarchy subclasses missing vtable slots and interface itables - MIR lowering no longer suppresses `hasVirtualTable` for classes in the error hierarchy, and MIR codegen builds master vtables for classes that inherit interfaces without redeclaring them; master vtables are registered in `classesWithVtable` so `ConstructObject` initializes them
 - Inherited interface method implementations emitting null itable slots - itable construction now walks the base-class chain when resolving method implementations, preventing null-function dispatch (and opt-folded `call *0x38` UB) for subclasses like `ZeroDivisionError` implementing `Throwable` methods defined on `Error`
+
+**Notes**
+
+**Removed**
 
 ## v1.3.0-2026.11 2026-11-24
 
