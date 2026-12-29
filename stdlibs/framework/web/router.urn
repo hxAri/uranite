@@ -1,0 +1,98 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/router.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Router for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.router
+
+from uranite.collection.array-list import ArrayList
+from uranite.framework.web.errors import RouteNotFoundError
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+from uranite.framework.web.route import Route
+
+public class Router:
+
+    """
+    Routes incoming requests to registered controllers.
+    """
+
+    public ArrayList<Route> routes
+
+    public function Router( self ) -> Void:
+
+        """
+        Construct an empty router.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.routes = new ArrayList<Route>()
+
+    public function addRoute( self, Route route ) -> Void:
+
+        """
+        Register a route.
+
+        Parameters:
+            route (Route):
+                Route to register.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.routes.add( route )
+
+    public function dispatch( self, Request request ) -> Response:
+
+        """
+        Dispatch a request to the first matching route.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+
+        Returns:
+            Response:
+                Controller response.
+
+        Raises:
+            RouteNotFoundError:
+                If no route matches.
+
+        Complexity:
+            Time: O(n)
+            Space: O(1)
+        """
+
+        I64 index = 0
+        while index < self.routes.size():
+            Route route = self.routes.get( index )
+            if route.matches( request.method, request.path ):
+                return route.controller.handle( request )
+            index = index + 1
+        raise new RouteNotFoundError( "No route for " + request.method + " " + request.path )
+
+export {
+    Router
+}
