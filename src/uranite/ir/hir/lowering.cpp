@@ -76,6 +76,13 @@ namespace uranite::ir::hir {
 		if( expression->semanticType != nullptr ) {
 			return expression->semanticType;
 		}
+		if( expression->kind == ast::Node::Kind::RegexLiteral ) {
+			semantic::TypeSharedPointer regexType = this->semanticAnalyzer.types().lookupType( semantic::qualname::classes::regexp::Qualified );
+			if( regexType == nullptr ) {
+				regexType = this->semanticAnalyzer.types().lookupType( semantic::qualname::classes::regexp::Name );
+			}
+			return regexType;
+		}
 		if( expression->kind == ast::Node::Kind::SelfExpression ) {
 			if( this->currentOwnerClassName.empty() ) {
 				return nullptr;
@@ -98,7 +105,7 @@ namespace uranite::ir::hir {
 				return nullptr;
 			}
 			std::string memberName = memberAccess.member;
-			auto lookupFieldType = [&]( semantic::TypeSharedPointer type ) -> semantic::TypeSharedPointer {
+			std::function<semantic::TypeSharedPointer( semantic::TypeSharedPointer )> lookupFieldType = [&]( semantic::TypeSharedPointer type ) -> semantic::TypeSharedPointer {
 				if( type->kind == semantic::Type::Kind::Class ) {
 					semantic::ClassTypeSharedPointer classType = std::static_pointer_cast<semantic::ClassType>( type );
 					semantic::FieldInfo* fieldInfo = classType->findField( memberName );
@@ -1446,6 +1453,22 @@ namespace uranite::ir::hir {
 				return std::make_shared<HIRStringLiteral>(
 					stringLiteral.value,
 					expression->semanticType,
+					expression->source
+				);
+			}
+			case ast::Node::Kind::RegexLiteral: {
+				ast::nodes::RegexLiteralExpression& regexLiteral = static_cast<ast::nodes::RegexLiteralExpression&>( *expression );
+				semantic::TypeSharedPointer regexType = expression->semanticType;
+				if( regexType == nullptr || regexType->kind == semantic::Type::Kind::Error ) {
+					regexType = this->semanticAnalyzer.types().lookupType( semantic::qualname::classes::regexp::Qualified );
+					if( regexType == nullptr ) {
+						regexType = this->semanticAnalyzer.types().lookupType( semantic::qualname::classes::regexp::Name );
+					}
+				}
+				return std::make_shared<HIRRegexLiteral>(
+					regexLiteral.pattern,
+					regexLiteral.flags,
+					regexType,
 					expression->source
 				);
 			}
