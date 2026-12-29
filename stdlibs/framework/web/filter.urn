@@ -1,0 +1,69 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/filter.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Filter base for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.filter
+
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+
+public class Filter:
+
+    """
+    Base filter for request/response post-processing.
+    """
+
+    public function Filter( self ) -> Void:
+
+        """
+        Construct filter.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        pass
+
+    public function apply( self, Request request, Response response ) -> Response:
+
+        """
+        Apply filter to a response.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+            response (Response):
+                Response to filter.
+
+        Returns:
+            Response:
+                Filtered response.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return response
+
+export {
+    Filter
+}
