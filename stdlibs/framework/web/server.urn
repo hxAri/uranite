@@ -1,0 +1,213 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/server.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Minimal HTTP server for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.server
+
+from uranite.collection.array-list import ArrayList
+from uranite.framework.web.config import Config
+from uranite.framework.web.exception-handler import ExceptionHandler
+from uranite.framework.web.filter import Filter
+from uranite.framework.web.interceptor import Interceptor
+from uranite.framework.web.middleware import Middleware
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+from uranite.framework.web.router import Router
+from uranite.os.net.socket import recvString, sendString, socketAccept, socketClose, tcpListen
+
+public class Server:
+
+    """
+    Minimal HTTP server using the framework router and middleware pipeline.
+    """
+
+    public Config config
+    public Router router
+    public ArrayList<Middleware> middlewares
+    public ArrayList<Interceptor> interceptors
+    public ArrayList<Filter> filters
+    public ExceptionHandler exceptionHandler
+    public Boolean running
+
+    public function Server( self, Config config, Router router ) -> Void:
+
+        """
+        Construct a server.
+
+        Parameters:
+            config (Config):
+                Server configuration.
+            router (Router):
+                Request router.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.config = config
+        self.router = router
+        self.middlewares = new ArrayList<Middleware>()
+        self.interceptors = new ArrayList<Interceptor>()
+        self.filters = new ArrayList<Filter>()
+        self.exceptionHandler = new ExceptionHandler()
+        self.running = False
+
+    public function addMiddleware( self, Middleware middleware ) -> Void:
+
+        """ Register middleware. """
+
+        self.middlewares.add( middleware )
+
+    public function addInterceptor( self, Interceptor interceptor ) -> Void:
+
+        """ Register interceptor. """
+
+        self.interceptors.add( interceptor )
+
+    public function addFilter( self, Filter filter ) -> Void:
+
+        """ Register filter. """
+
+        self.filters.add( filter )
+
+    public function setExceptionHandler( self, ExceptionHandler handler ) -> Void:
+
+        """ Set exception handler. """
+
+        self.exceptionHandler = handler
+
+    public function parseRequest( self, String raw ) -> Request:
+
+        """
+        Parse a minimal HTTP request.
+
+        Parameters:
+            raw (String):
+                Raw HTTP request text.
+
+        Returns:
+            Request:
+                Parsed request.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        String method = "GET"
+        String path = "/"
+        I64 i = 0
+        String current = ""
+        Boolean gotMethod = False
+        Boolean gotPath = False
+        while i < raw.length() and ( gotMethod == False or gotPath == False ):
+            String ch = raw.substring( i, i + 1 )
+            if ch == " " or ch == "\r" or ch == "\n":
+                if gotMethod == False and current.length() > 0:
+                    method = current
+                    gotMethod = True
+                    current = ""
+                else:
+                    if gotPath == False and current.length() > 0:
+                        path = current
+                        gotPath = True
+                        current = ""
+            else:
+                current = current + ch
+            i = i + 1
+        Request request = new Request( method, path, "" )
+        return request
+
+    public function handle( self, Request request ) -> Response:
+
+        """
+        Handle a request through middleware, interceptors, router, and filters.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+
+        Returns:
+            Response:
+                Outgoing response.
+
+        Complexity:
+            Time: O(n)
+            Space: O(1)
+        """
+
+        Response response = new Response()
+        I64 mi = 0
+        while mi < self.middlewares.size():
+            Middleware middleware = self.middlewares.get( mi )
+            if middleware.handle( request, response ) == False:
+                return response
+            mi = mi + 1
+        I64 ii = 0
+        while ii < self.interceptors.size():
+            Interceptor interceptor = self.interceptors.get( ii )
+            if interceptor.preHandle( request ) == False:
+                response.setStatus( 403 )
+                response.setBody( "Forbidden" )
+                return response
+            ii = ii + 1
+        response = self.router.dispatch( request )
+        I64 pi = 0
+        while pi < self.interceptors.size():
+            Interceptor interceptor = self.interceptors.get( pi )
+            interceptor.postHandle( request, response )
+            pi = pi + 1
+        I64 fi = 0
+        while fi < self.filters.size():
+            Filter filter = self.filters.get( fi )
+            response = filter.apply( request, response )
+            fi = fi + 1
+        return response
+
+    public function start( self ) -> Void:
+
+        """
+        Start listening and serving requests.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        self.running = True
+        I64 fd = tcpListen( self.config.port, self.config.backlog )
+        while self.running:
+            I64 clientFd = socketAccept( fd, 0, 0 )
+            String raw = recvString( clientFd, 65536 )
+            Request request = self.parseRequest( raw )
+            Response response = self.handle( request )
+            sendString( clientFd, response.serialize() )
+            socketClose( clientFd )
+
+    public function stop( self ) -> Void:
+
+        """ Stop the server loop. """
+
+        self.running = False
+
+export {
+    Server
+}
