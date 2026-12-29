@@ -18,6 +18,7 @@
 //
 
 #include <algorithm>
+#include <functional>
 #include <set>
 
 #include "uranite/semantic/typeref.hpp"
@@ -129,7 +130,7 @@ namespace uranite::semantic {
 		if( target->kind == Type::Kind::Class && source->kind == Type::Kind::Class ) {
 			ClassTypeSharedPointer targetClassType = std::static_pointer_cast<ClassType>( target );
 			ClassTypeSharedPointer sourceClassType = std::static_pointer_cast<ClassType>( source );
-			auto checkGenericCompatibility = [&]( const ClassTypeSharedPointer& targetCls, const ClassTypeSharedPointer& sourceCls ) -> bool {
+			std::function<bool( const ClassTypeSharedPointer&, const ClassTypeSharedPointer& )> checkGenericCompatibility = [&]( const ClassTypeSharedPointer& targetCls, const ClassTypeSharedPointer& sourceCls ) -> bool {
 				if( targetCls->genericParameters.empty() == false && sourceCls->genericParameters.empty() == false ) {
 					if( targetCls->genericParameters.size() != sourceCls->genericParameters.size() ) {
 						return false;
