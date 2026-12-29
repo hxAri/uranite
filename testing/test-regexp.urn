@@ -27,7 +27,7 @@
 package uranite.testing.test-regexp
 
 from uranite.collection.array-list import ArrayList
-from uranite.regexp.errors import RegexSyntaxError
+from uranite.regexp.errors import RegExpError, RegexSyntaxError
 from uranite.regexp.match import Match, noMatch
 from uranite.regexp.regexp import RegExp
 from uranite.testing import {
@@ -300,7 +300,8 @@ public class RegExpTest extends TestCase:
 		assertTrue( barAtStart.matched, "anchored alternation second branch matches at start" )
 		assertEqStr( "bar", barAtStart.group(), "anchored alternation second branch group" )
 		Match barLater = anchoredAlt.find( "xxbar" )
-		assertFalse( barLater.matched, "anchored alternation does not scan past start" )
+		assertTrue( barLater.matched, "second alternation branch matches past start (standard precedence)" )
+		assertEqStr( "bar", barLater.group(), "second branch group past start" )
 
 	public function testFindFrom( self ) -> Void:
 
@@ -327,14 +328,16 @@ public class RegExpTest extends TestCase:
 	public function testFindAll( self ) -> Void:
 
 		"""
-		Verify findAll returns all non-overlapping matches in order.
+		Verify findAll yields all non-overlapping matches in order.
 
 		Raises:
 			AssertionError: When findAll results differ.
 		"""
 
 		RegExp digits = new RegExp( "\\d+" )
-		ArrayList<Match> matches = digits.findAll( "a12b345c6dd78" )
+		ArrayList<Match> matches = new ArrayList<Match>()
+		for Match foundMatch in digits.findAll( "a12b345c6dd78" ):
+			matches.add( foundMatch )
 		assertEqI64( 4, matches.length, "findAll count" )
 		assertEqStr( "12", matches[0].group(), "first findAll group" )
 		assertEqStr( "345", matches[1].group(), "second findAll group" )
@@ -344,8 +347,59 @@ public class RegExpTest extends TestCase:
 		assertEqI64( 4, matches[1].start, "second findAll start" )
 
 		RegExp none = new RegExp( "xyz" )
-		ArrayList<Match> empty = none.findAll( "abc" )
+		ArrayList<Match> empty = new ArrayList<Match>()
+		for Match emptyMatch in none.findAll( "abc" ):
+			empty.add( emptyMatch )
 		assertEqI64( 0, empty.length, "findAll empty when no match" )
+
+	public function testFindAllStartAndSearch( self ) -> Void:
+
+		"""
+		Verify findAll accepts a start position and search returns
+		the first match at or after a start position.
+
+		Raises:
+			AssertionError: When start-position search behavior differs.
+		"""
+
+		RegExp digits = new RegExp( "\\d+" )
+		ArrayList<Match> fromOffsetMatches = new ArrayList<Match>()
+		for Match foundMatch in digits.findIter( "a12b345c6dd78", 4 ):
+			fromOffsetMatches.add( foundMatch )
+		assertEqI64( 3, fromOffsetMatches.length, "findAll from offset count" )
+		assertEqStr( "345", fromOffsetMatches[0].group(), "findAll from offset first group" )
+		assertEqStr( "6", fromOffsetMatches[1].group(), "findAll from offset second group" )
+		assertEqStr( "78", fromOffsetMatches[2].group(), "findAll from offset third group" )
+
+		ArrayList<Match> fromZeroMatches = new ArrayList<Match>()
+		for Match zeroMatch in digits.findIter( "a12b34", 0 ):
+			fromZeroMatches.add( zeroMatch )
+		assertEqI64( 2, fromZeroMatches.length, "findAll default/start 0 count" )
+
+		Match searchFirst = digits.search( "a12b34c56" )
+		assertTrue( searchFirst.matched, "search finds first match" )
+		assertEqStr( "12", searchFirst.group(), "search first group" )
+		assertEqI64( 1, searchFirst.start, "search first start" )
+
+		Match searchFrom = digits.search( "a12b34c56", 3 )
+		assertTrue( searchFrom.matched, "search from offset finds match" )
+		assertEqStr( "34", searchFrom.group(), "search from offset group" )
+		assertEqI64( 4, searchFrom.start, "search from offset start" )
+
+		Match searchLater = digits.search( "a12b34c56", 6 )
+		assertTrue( searchLater.matched, "search later offset finds match" )
+		assertEqStr( "56", searchLater.group(), "search later offset group" )
+
+		Match searchAtLast = digits.search( "a12b34c56", 8 )
+		assertTrue( searchAtLast.matched, "search at last digit finds match" )
+		assertEqStr( "6", searchAtLast.group(), "search at last digit group" )
+		assertEqI64( 8, searchAtLast.start, "search at last digit start" )
+
+		Match searchMissing = digits.search( "a12b34c56", 9 )
+		assertFalse( searchMissing.matched, "search past end returns unmatched" )
+
+		Match searchNoMatch = digits.search( "no digits here", 0 )
+		assertFalse( searchNoMatch.matched, "search with no match returns unmatched" )
 
 	public function testReplaceFirstAndAll( self ) -> Void:
 
@@ -464,6 +518,290 @@ public class RegExpTest extends TestCase:
 		RegExp word = /world/
 		assertEqStr( "hello uranite", word.replaceFirst( "hello world", "uranite" ), "literal replaceFirst" )
 
+	public function testRegexLiteralFlagsChainedAndCollections( self ) -> Void:
+
+		"""
+		Verify /pattern/flags literals, chained literal calls, literals
+		passed to and returned from functions, and literals in arrays.
+
+		Raises:
+			AssertionError: When literal flag or collection behavior differs.
+		"""
+
+		assertTrue( /abc/i.test( "ABC" ), "chained literal with i flag matches uppercase" )
+		assertFalse( /abc/.test( "ABC" ), "chained literal without i flag is case sensitive" )
+		RegExp flagged = /abc/gi
+		assertEqStr( "gi", flagged.flags(), "literal flags captured separately" )
+		assertTrue( flagged.hasFlag( "g" ), "hasFlag finds g" )
+		assertFalse( flagged.hasFlag( "m" ), "hasFlag rejects absent m" )
+		assertEqStr( "abc", flagged.pattern(), "pattern() returns literal pattern" )
+		assertTrue( self.applyRegExpForTest( /^a+$/, "aaa" ), "literal passed to function works" )
+		assertEqStr( "42", self.makeDigitsForTest().find( "a42" ).group(), "literal returned from function works" )
+		ArrayList<RegExp> regexList = new ArrayList<RegExp>()
+		regexList.add( /abc/i )
+		regexList.add( new RegExp( "\\d+" ) )
+		assertTrue( regexList.get( 0 ).test( "ABC" ), "literal stored in ArrayList works" )
+		assertEqStr( "/", /\//.find( "a/b" ).group(), "escaped slash literal matches" )
+		assertTrue( /[a/b]+/.test( "a/b" ), "slash inside character class does not end literal" )
+		assertEqStr( "]", /[\]]/.find( "a]b" ).group(), "escaped bracket inside class does not close it" )
+
+	public function applyRegExpForTest( self, RegExp candidateRegExp, String matchingInput ) -> Boolean:
+
+		"""
+		Apply a caller-supplied regex (test helper).
+
+		Parameters:
+			candidateRegExp (RegExp):
+				Candidate regex value.
+			matchingInput (String):
+				Input to test.
+
+		Returns:
+			Boolean:
+				True when the regex tests true.
+
+		Complexity:
+			Time: O(n)
+			Space: O(n)
+		"""
+
+		return candidateRegExp.test( matchingInput )
+
+	public function makeDigitsForTest( self ) -> RegExp:
+
+		"""
+		Create a digit regex literal (test helper).
+
+		Returns:
+			RegExp:
+				A /\\d+/ literal value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return /\d+/
+
+	public function testQuantifierForms( self ) -> Void:
+
+		"""
+		Verify bounded, lazy, and possessive quantifier forms.
+
+		Raises:
+			AssertionError: When quantifier form behavior differs.
+		"""
+
+		assertEqStr( "aaa", new RegExp( "a{2,4}" ).find( "caaab" ).group(), "bounded greedy range" )
+		assertTrue( new RegExp( "a{3}" ).matches( "aaa" ), "bounded exact count" )
+		assertEqStr( "aaaa", new RegExp( "a{2,}" ).find( "baaaa" ).group(), "bounded open range" )
+		assertEqStr( "axxb", new RegExp( "a.*?b" ).find( "axxbxxb" ).group(), "lazy star stops early" )
+		assertEqStr( "a", new RegExp( "ab??" ).find( "ab" ).group(), "lazy question prefers empty" )
+		assertFalse( new RegExp( "a*+a" ).test( "aaa" ), "possessive star does not give back" )
+		assertTrue( new RegExp( "a++b" ).test( "aaab" ), "possessive plus consumes then continues" )
+		assertFalse( new RegExp( "a{1,3}+a" ).test( "aaa" ), "possessive bounded does not give back" )
+		assertEqStr( "abc", new RegExp( "[a-z]+" ).find( "123abc456" ).group(), "character class plus quantifier" )
+
+	public function testGroupsBackrefsAndLookaround( self ) -> Void:
+
+		"""
+		Verify capturing/named groups, backreferences, lookarounds,
+		inline modifiers, comments, and optional group None semantics.
+
+		Raises:
+			AssertionError: When group or assertion behavior differs.
+		"""
+
+		assertTrue( new RegExp( "(?:ab)+c" ).test( "ababc" ), "non-capturing group repeats" )
+		Match namedMatch = new RegExp( "(?<word>\\w+)" ).find( "hi there" )
+		assertEqStr( "hi", namedMatch.namedGroup( "word" ), "named group value" )
+		assertTrue( new RegExp( "(ab)\\1" ).test( "xxabab" ), "numbered backreference" )
+		assertTrue( new RegExp( "(?<w>ab)\\k<w>" ).test( "xxabab" ), "named backreference" )
+		assertTrue( new RegExp( "(AB)\\1", "i" ).test( "abAB" ), "backreference honors i flag" )
+		assertTrue( new RegExp( "foo(?=bar)" ).test( "foobar" ), "positive lookahead" )
+		assertTrue( new RegExp( "foo(?!bar)" ).test( "foobaz" ), "negative lookahead" )
+		assertTrue( new RegExp( "(?<=foo)bar" ).test( "foobar" ), "positive lookbehind" )
+		assertTrue( new RegExp( "(?<!foo)bar" ).test( "xxbar" ), "negative lookbehind" )
+		assertFalse( new RegExp( "(?<!foo)bar" ).test( "foobar" ), "negative lookbehind rejects" )
+		assertTrue( new RegExp( "(?i:abc)" ).test( "AbC" ), "scoped inline modifier" )
+		assertTrue( new RegExp( "(?i)abc" ).test( "ABC" ), "unscoped inline modifier" )
+		assertTrue( new RegExp( "(?i)(?-i:abc)" ).test( "abc" ), "negated inline modifier" )
+		assertTrue( new RegExp( "a(?#note)b" ).test( "ab" ), "comment group" )
+		Match optionalMatch = new RegExp( "(a)|(b)" ).find( "b" )
+		assertTrue( optionalMatch.group( 1 ) == None, "non-participating group is None" )
+		assertEqStr( "b", optionalMatch.group( 2 ), "participating group value" )
+		assertEqI64( 2, optionalMatch.groupCount(), "group count includes optional groups" )
+		assertEqI64( 0, optionalMatch.groupStart( 2 ), "group start offset" )
+		assertEqI64( -1, optionalMatch.groupStart( 1 ), "non-participating group start is -1" )
+
+	public function testAllFlags( self ) -> Void:
+
+		"""
+		Verify all seven flags: i, g, m, s, u, x, and y.
+
+		Raises:
+			AssertionError: When flag behavior differs.
+		"""
+
+		assertTrue( new RegExp( "abc", "i" ).test( "ABC" ), "i flag folds case" )
+		assertFalse( new RegExp( "a.b" ).test( "a\nb" ), "dot excludes newline by default" )
+		assertTrue( new RegExp( "a.b", "s" ).test( "a\nb" ), "s flag makes dot match newline" )
+		assertTrue( new RegExp( "^b", "m" ).test( "a\nb" ), "m flag anchors after newline" )
+		assertTrue( new RegExp( "a$", "m" ).test( "a\nb" ), "m flag anchors before newline" )
+		assertTrue( new RegExp( "\\u{61}bc", "u" ).test( "abc" ), "u flag braced unicode escape" )
+		assertTrue( new RegExp( "a b  # comment\n c", "x" ).test( "abc" ), "x flag ignores whitespace and comments" )
+		RegExp globalDigits = new RegExp( "\\d+", "g" )
+		assertTrue( globalDigits.test( "a12b34" ), "g flag first test" )
+		assertEqI64( 3, globalDigits.lastIndex, "g flag advances lastIndex" )
+		assertTrue( globalDigits.test( "a12b34" ), "g flag second test resumes" )
+		assertEqI64( 6, globalDigits.lastIndex, "g flag lastIndex at end" )
+		globalDigits.reset()
+		assertEqI64( 0, globalDigits.lastIndex, "reset clears lastIndex" )
+		RegExp stickyDigits = new RegExp( "\\d+", "y" )
+		assertTrue( stickyDigits.test( "123" ), "y flag matches at lastIndex" )
+		assertFalse( stickyDigits.test( "123" ), "y flag does not scan ahead" )
+		assertFalse( new RegExp( "^abc$" ).match( "abcd" ), "match() requires whole input" )
+		assertTrue( new RegExp( "^abc$" ).match( "abc" ), "match() accepts whole input" )
+
+	public function testReplaceExpandAndSplitLimit( self ) -> Void:
+
+		"""
+		Verify template expansion, replace variants, replaceWith, and
+		limited split.
+
+		Raises:
+			AssertionError: When replacement behavior differs.
+		"""
+
+		RegExp emailPattern = new RegExp( "(?<user>\\w+)@(\\w+)" )
+		Match emailMatch = emailPattern.find( "user@host" )
+		assertEqStr( "host/user", emailMatch.expand( "$2/$1" ), "expand numbered groups" )
+		assertEqStr( "user!", emailMatch.expand( "${user}!" ), "expand named group" )
+		assertEqStr( "[user@host]", emailMatch.expand( "[$0]" ), "expand whole match via $0" )
+		assertEqStr( "[user@host]", emailMatch.expand( "[$&]" ), "expand whole match via $&" )
+		assertEqStr( "$5", emailMatch.expand( "$$5" ), "expand escaped dollar" )
+		assertEqStr( "host.user", emailPattern.replaceFirst( "user@host", "$2.$1" ), "replaceFirst expands template" )
+		assertEqStr( "a#b#", new RegExp( "\\d", "g" ).replace( "a1b2", "#" ), "replace with g replaces all" )
+		assertEqStr( "a#b2", new RegExp( "\\d" ).replace( "a1b2", "#" ), "replace without g replaces first" )
+		assertEqStr( "a[12]b[3]", new RegExp( "\\d+" ).replaceWith( "a12b3", wrapMatchForTest ), "replaceWith calls callback per match" )
+		ArrayList<String> limitedParts = new RegExp( "," ).split( "a,b,c,d", 2 )
+		assertEqI64( 2, limitedParts.length, "split limit caps segments" )
+		assertEqStr( "b,c,d", limitedParts.get( 1 ), "split limit keeps remainder unsplit" )
+
+	public function testDualVmRoutingAndRedos( self ) -> Void:
+
+		"""
+		Verify Pike VM routing for regular patterns and budget errors
+		for backreference patterns instead of hangs or crashes.
+
+		Raises:
+			AssertionError: When VM routing or budget behavior differs.
+		"""
+
+		String longSubject = ""
+		I64 fillIndex = 0
+		while fillIndex < 35:
+			longSubject = longSubject + "a"
+			fillIndex = fillIndex + 1
+		longSubject = longSubject + "!"
+		RegExp nestedPlus = new RegExp( "(a+)+b" )
+		assertFalse( nestedPlus.program.requiresBacktracking, "regular nested pattern uses Pike VM" )
+		assertFalse( nestedPlus.test( longSubject ), "Pike VM rejects nested-plus subject without error" )
+		RegExp backrefNested = new RegExp( "(a+)+\\1b" )
+		assertTrue( backrefNested.program.requiresBacktracking, "backreference pattern uses backtracking VM" )
+		Boolean budgetRaised = False
+		try:
+			Boolean probeOutcome = backrefNested.test( longSubject )
+			budgetRaised = False
+		except RegExpError as budgetError:
+			budgetRaised = True
+		assertTrue( budgetRaised, "backtracking budget raises RegExpError" )
+
+	public function testUtf8AndZeroLengthMatches( self ) -> Void:
+
+		"""
+		Verify UTF-8 codepoint matching and zero-length loop safety.
+
+		Raises:
+			AssertionError: When UTF-8 or zero-length behavior differs.
+		"""
+
+		assertTrue( new RegExp( "café" ).test( "un café svp" ), "multibyte literal matches" )
+		assertEqStr( "é", new RegExp( ".", "u" ).find( "éx" ).group(), "dot consumes one multibyte codepoint" )
+		assertEqStr( "éé", new RegExp( "é+" ).find( "aéézb" ).group(), "multibyte quantifier consumes codepoints" )
+		I64 xStarCount = 0
+		for Match xStarMatch in new RegExp( "x*" ).findAll( "abx" ):
+			xStarCount = xStarCount + 1
+		assertEqI64( 4, xStarCount, "zero-length findAll advances by codepoint" )
+		assertEqStr( "-a-b--", new RegExp( "x*" ).replaceAll( "abx", "-" ), "zero-length replaceAll advances by codepoint" )
+		I64 emptyPatternCount = 0
+		for Match emptyPatternMatch in new RegExp( "" ).findAll( "ab" ):
+			emptyPatternCount = emptyPatternCount + 1
+		assertEqI64( 3, emptyPatternCount, "empty pattern matches at every boundary" )
+
+	public function testDynamicErrorsAndEscape( self ) -> Void:
+
+		"""
+		Verify dynamic construction errors raise RegExpError and
+		RegExp.escape produces literal patterns.
+
+		Raises:
+			AssertionError: When error or escape behavior differs.
+		"""
+
+		Boolean unknownFlagRaised = False
+		try:
+			RegExp badFlagRegex = new RegExp( "abc", "z" )
+			unknownFlagRaised = False
+		except RegExpError as unknownFlagError:
+			unknownFlagRaised = True
+		assertTrue( unknownFlagRaised, "unknown dynamic flag raises" )
+		Boolean duplicateFlagRaised = False
+		try:
+			RegExp duplicateFlagRegex = new RegExp( "abc", "ii" )
+			duplicateFlagRaised = False
+		except RegExpError as duplicateFlagError:
+			duplicateFlagRaised = True
+		assertTrue( duplicateFlagRaised, "duplicate dynamic flag raises" )
+		Boolean malformedRaised = False
+		try:
+			RegExp malformedRegex = new RegExp( "[abc" )
+			malformedRaised = False
+		except RegExpError as malformedError:
+			malformedRaised = True
+		assertTrue( malformedRaised, "malformed dynamic pattern raises" )
+		Boolean undefinedBackrefRaised = False
+		try:
+			RegExp undefinedBackrefRegex = new RegExp( "\\k<missing>" )
+			undefinedBackrefRaised = False
+		except RegExpError as undefinedBackrefError:
+			undefinedBackrefRaised = True
+		assertTrue( undefinedBackrefRaised, "undefined named backreference raises" )
+		assertEqStr( "a\\.b\\*c", RegExp.escape( "a.b*c" ), "escape backslash-escapes metacharacters" )
+		assertTrue( new RegExp( RegExp.escape( "a.b*c" ) ).test( "xa.b*cx" ), "escaped pattern matches literally" )
+		assertFalse( new RegExp( RegExp.escape( "a.b*c" ) ).test( "axbxc" ), "escaped pattern rejects wildcards" )
+
+
+public function wrapMatchForTest( Match matchValue ) -> String:
+
+	"""
+	Wrap a match text in brackets (replaceWith test callback).
+
+	Parameters:
+		matchValue (Match):
+			Match supplied by replaceWith.
+
+	Returns:
+		String:
+			Bracketed matched text.
+
+	Complexity:
+		Time: O(n)
+		Space: O(n)
+	"""
+
+	return "[" + matchValue.group() + "]"
+
 public function main() -> I32:
 
 	"""
@@ -489,13 +827,22 @@ public function main() -> I32:
 	suite.runCase( "alternation", test, test.testAlternation )
 	suite.runCase( "find from", test, test.testFindFrom )
 	suite.runCase( "find all", test, test.testFindAll )
+	suite.runCase( "find all start and search", test, test.testFindAllStartAndSearch )
 	suite.runCase( "replace first and all", test, test.testReplaceFirstAndAll )
 	suite.runCase( "split", test, test.testSplit )
 	suite.runCase( "escaped literal and empty pattern", test, test.testEscapedLiteralAndEmptyPattern )
 	suite.runCase( "regexp literal creates RegExp for test", test, test.testRegexpLiteralCreatesRegExpForTest )
 	suite.runCase( "regexp literal find and group", test, test.testRegexpLiteralFindAndGroup )
 	suite.runCase( "regexp literal matches and replace", test, test.testRegexpLiteralMatchesAndReplace )
-	assertEqI64( 16, test.setUpCount, "setUp ran once per case" )
-	assertEqI64( 16, test.tearDownCount, "tearDown ran once per case" )
+	suite.runCase( "regexp literal flags chained and collections", test, test.testRegexLiteralFlagsChainedAndCollections )
+	suite.runCase( "quantifier forms", test, test.testQuantifierForms )
+	suite.runCase( "groups backrefs and lookaround", test, test.testGroupsBackrefsAndLookaround )
+	suite.runCase( "all flags", test, test.testAllFlags )
+	suite.runCase( "replace expand and split limit", test, test.testReplaceExpandAndSplitLimit )
+	suite.runCase( "dual vm routing and redos", test, test.testDualVmRoutingAndRedos )
+	suite.runCase( "utf8 and zero length matches", test, test.testUtf8AndZeroLengthMatches )
+	suite.runCase( "dynamic errors and escape", test, test.testDynamicErrorsAndEscape )
+	assertEqI64( 25, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 25, test.tearDownCount, "tearDown ran once per case" )
 	assertEqStr( "uranite.testing.test-regexp.RegExpTest", test.name, "fixture qualified name" )
 	return suite.exitCode()
