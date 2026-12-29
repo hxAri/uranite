@@ -1,0 +1,439 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 18:26
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/vm/backtracking.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Backtracking VM: iterative explicit-stack execution of compiled
+# bytecode for non-regular patterns (backreferences, lookarounds,
+# possessive/atomic quantifiers). The choice stack is a heap list,
+# never the Uranite call stack, and a strict step budget raises
+# RegexRuntimeError instead of hanging on pathological patterns.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.vm.backtracking
+
+from uranite.collection.array-list import ArrayList
+from uranite.regexp.bytecode import AUX_IGNORE_CASE, AUX_MULTILINE, OP_ASSERT, OP_ATOMIC_BEGIN, OP_ATOMIC_END, OP_BACKREF, OP_JMP, OP_LOOKAHEAD_NEG, OP_LOOKAHEAD_POS, OP_LOOKBEHIND_NEG, OP_LOOKBEHIND_POS, OP_MATCH, OP_SAVE, OP_SPLIT, BytecodeInstruction, CompiledProgram
+from uranite.regexp.errors import RegexRuntimeError
+from uranite.regexp.runtime import captureSlotCount, cloneCaptures, evaluateAssert, freshCaptures, instructionMatchesCodepoint, isConsumingOpcode
+from uranite.regexp.text import codepointsEqual
+
+public const I64 FRAME_CHOICE = 0
+"""Frame kind for a queued alternative branch."""
+public const I64 FRAME_ATOMIC_MARKER = 1
+"""Frame kind marking entry into an atomic group."""
+
+public const I64 BACKTRACKING_STEP_BUDGET = 1000000
+"""Maximum VM steps per top-level match attempt before RegExpError."""
+
+public class BtFrame:
+
+    """
+    One explicit-stack frame for the backtracking VM.
+
+    Complexity:
+        Time: O(1)
+        Space: O(g) where g is the capture slot count
+    """
+
+    public I64 kind
+    """FRAME_CHOICE or FRAME_ATOMIC_MARKER."""
+    public I64 pc
+    """Program counter to resume at for choice frames."""
+    public I64 position
+    """Subject codepoint index to resume at."""
+    public ArrayList<I64> captures
+    """Capture vector snapshot for choice frames."""
+
+    public function BtFrame( self, I64 kind, I64 pc, I64 position, ArrayList<I64> captures ) -> Void:
+
+        """
+        Create a stack frame.
+
+        Parameters:
+            kind (I64):
+                FRAME_CHOICE or FRAME_ATOMIC_MARKER.
+            pc (I64):
+                Resume program counter.
+            position (I64):
+                Resume subject position.
+            captures (ArrayList<I64>):
+                Capture snapshot.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.kind = kind
+        self.pc = pc
+        self.position = position
+        self.captures = captures
+
+public class BacktrackingVm:
+
+    """
+    Iterative backtracking execution of a CompiledProgram.
+
+    OP_SPLIT queues its second branch as a choice frame and takes
+    the first branch immediately. OP_ATOMIC_BEGIN queues a marker;
+    OP_ATOMIC_END discards every alternative queued since the
+    marker, giving possessive semantics. Lookahead subprograms run
+    anchored at the current position; lookbehind scans start
+    positions from the subject start so the longest enclosing match
+    wins. Every executed instruction increments a step counter and
+    exceeding BACKTRACKING_STEP_BUDGET raises RegexRuntimeError.
+
+    Complexity:
+        Time: O(s) where s is the explored state count (budget-capped)
+        Space: O(s * g) worst case for the explicit choice stack
+    """
+
+    public CompiledProgram program
+    """Compiled program being executed."""
+    public ArrayList<I64> subjectCodepoints
+    """Decoded subject codepoints."""
+    public Boolean unicodeMode
+    """Whether Unicode-aware assertions apply."""
+    public I64 stepCount
+    """Steps executed in the current top-level attempt."""
+    public I64 subprogramEndPosition
+    """End position of the last subprogram run."""
+
+    public function BacktrackingVm( self, CompiledProgram program, ArrayList<I64> subjectCodepoints ) -> Void:
+
+        """
+        Bind the VM to a program and decoded subject.
+
+        Parameters:
+            program (CompiledProgram):
+                Compiled program (any feature set).
+            subjectCodepoints (ArrayList<I64>):
+                Decoded subject codepoints.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.program = program
+        self.subjectCodepoints = subjectCodepoints
+        self.unicodeMode = program.flagMask % 32 >= 16
+        self.stepCount = 0
+        self.subprogramEndPosition = -1
+
+    public function countStep( self ) -> Void:
+
+        """
+        Advance the step budget and raise when it is exhausted.
+
+        Raises:
+            RegexRuntimeError:
+                When the step budget is exceeded.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.stepCount = self.stepCount + 1
+        if self.stepCount > BACKTRACKING_STEP_BUDGET:
+            raise new RegexRuntimeError( "regex backtracking step budget exceeded", 0 )
+
+    public function runAnchored( self, I64 startPosition ) -> ?ArrayList<I64>:
+
+        """
+        Run the main program anchored at a start position.
+
+        Parameters:
+            startPosition (I64):
+                Codepoint index where matching must begin.
+
+        Returns:
+            ?ArrayList<I64>:
+                Capture vector on success, None on failure.
+
+        Raises:
+            RegexRuntimeError:
+                When the step budget is exceeded.
+
+        Complexity:
+            Time: O(s) budget-capped explored states
+            Space: O(s * g) explicit stack worst case
+        """
+
+        self.stepCount = 0
+        ArrayList<I64> initialCaptures = freshCaptures( captureSlotCount( self.program ) )
+        return self.executeStream( self.program.instructions, startPosition, initialCaptures )
+
+    public function runSubprogram( self, I64 subprogramIndex, I64 startPosition, ArrayList<I64> initialCaptures ) -> ?ArrayList<I64>:
+
+        """
+        Run a lookaround subprogram anchored at a position.
+
+        Parameters:
+            subprogramIndex (I64):
+                Subprogram table index.
+            startPosition (I64):
+                Codepoint index where the subprogram begins.
+            initialCaptures (ArrayList<I64>):
+                Capture vector seed (main captures, cloned by caller).
+
+        Returns:
+            ?ArrayList<I64>:
+                Subprogram captures on success, None on failure.
+                subprogramEndPosition records where it stopped.
+
+        Complexity:
+            Time: O(s) budget-capped explored states
+            Space: O(s * g) explicit stack worst case
+        """
+
+        ArrayList<BytecodeInstruction> subInstructions = self.program.subPrograms.get( subprogramIndex )
+        return self.executeStream( subInstructions, startPosition, initialCaptures )
+
+    public function executeStream( self, ArrayList<BytecodeInstruction> instructions, I64 startPosition, ArrayList<I64> initialCaptures ) -> ?ArrayList<I64>:
+
+        """
+        Execute one instruction stream with an explicit stack.
+
+        Parameters:
+            instructions (ArrayList<BytecodeInstruction>):
+                Stream to execute (main or subprogram).
+            startPosition (I64):
+                Codepoint index to begin at.
+            initialCaptures (ArrayList<I64>):
+                Starting capture vector (owned by this run).
+
+        Returns:
+            ?ArrayList<I64>:
+                Final captures on OP_MATCH, None on exhaustion.
+
+        Raises:
+            RegexRuntimeError:
+                When the shared step budget is exceeded.
+
+        Complexity:
+            Time: O(s) budget-capped explored states
+            Space: O(s * g) explicit stack worst case
+        """
+
+        ArrayList<BtFrame> choiceStack = new ArrayList<BtFrame>()
+        I64 currentPc = 0
+        I64 currentPosition = startPosition
+        ArrayList<I64> currentCaptures = initialCaptures
+        I64 subjectLength = self.subjectCodepoints.length
+        Boolean finishedRun = False
+        ?ArrayList<I64> finalCaptures = None
+        while finishedRun == False:
+            Boolean stepFailed = False
+            Boolean stepMatched = False
+            while stepFailed == False and stepMatched == False:
+                self.countStep()
+                if currentPc < 0 or currentPc >= instructions.length:
+                    stepFailed = True
+                else:
+                    BytecodeInstruction instruction = instructions.get( currentPc )
+                    if instruction.opcode == OP_MATCH:
+                        self.subprogramEndPosition = currentPosition
+                        finalCaptures = currentCaptures
+                        stepMatched = True
+                    elif isConsumingOpcode( instruction.opcode ):
+                        if currentPosition < subjectLength and instructionMatchesCodepoint( instruction, self.program, self.subjectCodepoints.get( currentPosition ) ):
+                            currentPosition = currentPosition + 1
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    elif instruction.opcode == OP_SAVE:
+                        currentCaptures.set( instruction.groupIndex, currentPosition )
+                        currentPc = currentPc + 1
+                    elif instruction.opcode == OP_JMP:
+                        currentPc = instruction.targetX
+                    elif instruction.opcode == OP_SPLIT:
+                        BtFrame alternativeFrame = new BtFrame( FRAME_CHOICE, instruction.targetY, currentPosition, cloneCaptures( currentCaptures ) )
+                        choiceStack.add( alternativeFrame )
+                        currentPc = instruction.targetX
+                    elif instruction.opcode == OP_ASSERT:
+                        Boolean multilineMode = instruction.auxFlags % ( AUX_MULTILINE + AUX_MULTILINE ) >= AUX_MULTILINE
+                        if evaluateAssert( instruction.assertKind, multilineMode, self.subjectCodepoints, currentPosition, self.unicodeMode ):
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    elif instruction.opcode == OP_BACKREF:
+                        Boolean backrefMatched = self.matchBackreference( instruction, currentCaptures, currentPosition )
+                        if backrefMatched:
+                            I64 capturedStart = currentCaptures.get( instruction.groupIndex * 2 )
+                            I64 capturedEnd = currentCaptures.get( instruction.groupIndex * 2 + 1 )
+                            currentPosition = currentPosition + ( capturedEnd - capturedStart )
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    elif instruction.opcode == OP_ATOMIC_BEGIN:
+                        BtFrame markerFrame = new BtFrame( FRAME_ATOMIC_MARKER, currentPc, currentPosition, cloneCaptures( currentCaptures ) )
+                        choiceStack.add( markerFrame )
+                        currentPc = currentPc + 1
+                    elif instruction.opcode == OP_ATOMIC_END:
+                        self.discardAtomicAlternatives( choiceStack )
+                        currentPc = currentPc + 1
+                    elif instruction.opcode == OP_LOOKAHEAD_POS:
+                        ?ArrayList<I64> aheadResult = self.runSubprogram( instruction.subprogramIndex, currentPosition, cloneCaptures( currentCaptures ) )
+                        if aheadResult != None:
+                            currentCaptures = aheadResult
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    elif instruction.opcode == OP_LOOKAHEAD_NEG:
+                        ?ArrayList<I64> aheadNegativeResult = self.runSubprogram( instruction.subprogramIndex, currentPosition, cloneCaptures( currentCaptures ) )
+                        if aheadNegativeResult == None:
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    elif instruction.opcode == OP_LOOKBEHIND_POS:
+                        ?ArrayList<I64> behindResult = self.runLookbehind( instruction.subprogramIndex, currentPosition, currentCaptures )
+                        if behindResult != None:
+                            currentCaptures = behindResult
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    elif instruction.opcode == OP_LOOKBEHIND_NEG:
+                        ?ArrayList<I64> behindNegativeResult = self.runLookbehind( instruction.subprogramIndex, currentPosition, currentCaptures )
+                        if behindNegativeResult == None:
+                            currentPc = currentPc + 1
+                        else:
+                            stepFailed = True
+                    else:
+                        stepFailed = True
+            if stepMatched:
+                finishedRun = True
+            else:
+                Boolean resumedFromStack = False
+                while choiceStack.length > 0 and resumedFromStack == False:
+                    BtFrame resumedFrame = choiceStack.get( choiceStack.length - 1 )
+                    choiceStack.removeAt( choiceStack.length - 1 )
+                    if resumedFrame.kind == FRAME_CHOICE:
+                        currentPc = resumedFrame.pc
+                        currentPosition = resumedFrame.position
+                        currentCaptures = resumedFrame.captures
+                        resumedFromStack = True
+                if resumedFromStack == False:
+                    finishedRun = True
+        return finalCaptures
+
+    public function matchBackreference( self, BytecodeInstruction instruction, ArrayList<I64> captures, I64 currentPosition ) -> Boolean:
+
+        """
+        Test a backreference against the subject at a position.
+
+        Parameters:
+            instruction (BytecodeInstruction):
+                OP_BACKREF instruction.
+            captures (ArrayList<I64>):
+                Current capture vector.
+            currentPosition (I64):
+                Subject codepoint index to test at.
+
+        Returns:
+            Boolean:
+                True when the captured text matches here (an unset
+                group never matches).
+
+        Complexity:
+            Time: O(k) where k is the captured length
+            Space: O(1)
+        """
+
+        I64 capturedStart = captures.get( instruction.groupIndex * 2 )
+        I64 capturedEnd = captures.get( instruction.groupIndex * 2 + 1 )
+        if capturedStart < 0 or capturedEnd < 0:
+            return False
+        Boolean ignoreCase = instruction.auxFlags % ( AUX_IGNORE_CASE + AUX_IGNORE_CASE ) >= AUX_IGNORE_CASE
+        I64 capturedLength = capturedEnd - capturedStart
+        if currentPosition + capturedLength > self.subjectCodepoints.length:
+            return False
+        I64 compareIndex = 0
+        Boolean stillEqual = True
+        while stillEqual and compareIndex < capturedLength:
+            I64 capturedCodepoint = self.subjectCodepoints.get( capturedStart + compareIndex )
+            I64 subjectCodepoint = self.subjectCodepoints.get( currentPosition + compareIndex )
+            if codepointsEqual( capturedCodepoint, subjectCodepoint, ignoreCase ) == False:
+                stillEqual = False
+            compareIndex = compareIndex + 1
+        return stillEqual
+
+    public function discardAtomicAlternatives( self, ArrayList<BtFrame> choiceStack ) -> Void:
+
+        """
+        Drop queued alternatives back to the nearest atomic marker.
+
+        Parameters:
+            choiceStack (ArrayList<BtFrame>):
+                Explicit choice stack, mutated in place.
+
+        Complexity:
+            Time: O(k) where k is the discarded frame count
+            Space: O(1)
+        """
+
+        Boolean foundMarker = False
+        while choiceStack.length > 0 and foundMarker == False:
+            BtFrame topFrame = choiceStack.get( choiceStack.length - 1 )
+            choiceStack.removeAt( choiceStack.length - 1 )
+            if topFrame.kind == FRAME_ATOMIC_MARKER:
+                foundMarker = True
+
+    public function runLookbehind( self, I64 subprogramIndex, I64 endPosition, ArrayList<I64> captures ) -> ?ArrayList<I64>:
+
+        """
+        Try every start position for a lookbehind subprogram.
+
+        Parameters:
+            subprogramIndex (I64):
+                Subprogram table index.
+            endPosition (I64):
+                Subject position the subprogram must end at.
+            captures (ArrayList<I64>):
+                Seed capture vector (cloned per attempt).
+
+        Returns:
+            ?ArrayList<I64>:
+                Captures from the earliest start that ends exactly
+                at endPosition, or None when no start works.
+
+        Complexity:
+            Time: O(n * s) where n is the position count and s the per-attempt state count
+            Space: O(s * g) explicit stack worst case
+        """
+
+        I64 candidateStart = 0
+        while candidateStart <= endPosition:
+            ?ArrayList<I64> candidateResult = self.runSubprogram( subprogramIndex, candidateStart, cloneCaptures( captures ) )
+            if candidateResult != None and self.subprogramEndPosition == endPosition:
+                return candidateResult
+            candidateStart = candidateStart + 1
+        return None
+
+export {
+    BACKTRACKING_STEP_BUDGET,
+    BacktrackingVm,
+    BtFrame,
+    FRAME_ATOMIC_MARKER,
+    FRAME_CHOICE
+}
