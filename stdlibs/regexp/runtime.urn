@@ -1,0 +1,317 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/runtime.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Shared VM runtime helpers: thread state, capture vectors,
+# assertion evaluation, and single-codepoint instruction matching.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.runtime
+
+from uranite.collection.array-list import ArrayList
+from uranite.regexp.ast import ASSERT_CARET, ASSERT_DOLLAR, ASSERT_END, ASSERT_FINAL, ASSERT_NOT_WORD, ASSERT_START, ASSERT_WORD
+from uranite.regexp.bytecode import AUX_IGNORE_CASE, AUX_MULTILINE, AUX_UNICODE, OP_ANY, OP_CHAR, OP_CLASS, OP_SHORTHAND, BytecodeInstruction, CompiledProgram
+from uranite.regexp.text import codepointsEqual, isSpaceCodepoint, isWordCodepoint, shorthandMatches
+
+public class VmThread:
+
+    """
+    One VM thread: a program counter, a subject codepoint position,
+    and a capture vector (slot 2g / 2g+1 hold group g start/end
+    codepoint positions, -1 when unset).
+
+    Complexity:
+        Time: O(1)
+        Space: O(g) where g is the group count
+    """
+
+    public I64 pc
+    """Program counter into the instruction stream."""
+    public I64 position
+    """Subject codepoint index."""
+    public ArrayList<I64> captures
+    """Capture slots, two per group plus group 0."""
+
+    public function VmThread( self, I64 pc, I64 position, ArrayList<I64> captures ) -> Void:
+
+        """
+        Create a thread at a program point.
+
+        Parameters:
+            pc (I64):
+                Program counter.
+            position (I64):
+                Subject codepoint index.
+            captures (ArrayList<I64>):
+                Capture vector owned by this thread.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.pc = pc
+        self.position = position
+        self.captures = captures
+
+public function captureSlotCount( CompiledProgram program ) -> I64:
+
+    """
+    Number of capture slots for a compiled program.
+
+    Parameters:
+        program (CompiledProgram):
+            The compiled program.
+
+    Returns:
+        I64:
+            2 * (groupCount + 1).
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return ( program.groupCount + 1 ) * 2
+
+public function freshCaptures( I64 slotCount ) -> ArrayList<I64>:
+
+    """
+    Create a capture vector with every slot unset (-1).
+
+    Parameters:
+        slotCount (I64):
+            Number of slots to allocate.
+
+    Returns:
+        ArrayList<I64>:
+            Slots initialized to -1.
+
+    Complexity:
+        Time: O(slotCount)
+        Space: O(slotCount)
+    """
+
+    ArrayList<I64> captures = new ArrayList<I64>()
+    I64 slotIndex = 0
+    while slotIndex < slotCount:
+        captures.add( -1 )
+        slotIndex = slotIndex + 1
+    return captures
+
+public function cloneCaptures( ArrayList<I64> captures ) -> ArrayList<I64>:
+
+    """
+    Copy a capture vector.
+
+    Parameters:
+        captures (ArrayList<I64>):
+            Source capture vector.
+
+    Returns:
+        ArrayList<I64>:
+            An independent copy.
+
+    Complexity:
+        Time: O(n) where n is the slot count
+        Space: O(n)
+    """
+
+    ArrayList<I64> copiedCaptures = new ArrayList<I64>()
+    I64 slotIndex = 0
+    while slotIndex < captures.length:
+        copiedCaptures.add( captures.get( slotIndex ) )
+        slotIndex = slotIndex + 1
+    return copiedCaptures
+
+public function cloneThread( VmThread thread ) -> VmThread:
+
+    """
+    Clone a VM thread with its own capture vector copy.
+
+    Parameters:
+        thread (VmThread):
+            Thread to clone.
+
+    Returns:
+        VmThread:
+            Independent thread at the same program point.
+
+    Complexity:
+        Time: O(g) where g is the slot count
+        Space: O(g)
+    """
+
+    return new VmThread( thread.pc, thread.position, cloneCaptures( thread.captures ) )
+
+public function evaluateAssert( I64 assertKind, Boolean multiline, ArrayList<I64> subjectCodepoints, I64 subjectPosition, Boolean unicode ) -> Boolean:
+
+    """
+    Evaluate a zero-width assertion at a subject position.
+
+    Parameters:
+        assertKind (I64):
+            Assertion kind constant from regexp.ast.
+        multiline (Boolean):
+            Whether caret/dollar use line boundaries.
+        subjectCodepoints (ArrayList<I64>):
+            Decoded subject.
+        subjectPosition (I64):
+            Current codepoint index.
+        unicode (Boolean):
+            Whether word characters follow Unicode rules.
+
+    Returns:
+        Boolean:
+            True when the assertion holds here.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    I64 subjectLength = subjectCodepoints.length
+    if assertKind == ASSERT_CARET:
+        if subjectPosition == 0:
+            return True
+        if multiline and subjectPosition > 0 and subjectCodepoints.get( subjectPosition - 1 ) == 10:
+            return True
+        return False
+    if assertKind == ASSERT_DOLLAR:
+        if subjectPosition == subjectLength:
+            return True
+        if multiline and subjectPosition < subjectLength and subjectCodepoints.get( subjectPosition ) == 10:
+            return True
+        return False
+    if assertKind == ASSERT_START:
+        return subjectPosition == 0
+    if assertKind == ASSERT_END:
+        return subjectPosition == subjectLength
+    if assertKind == ASSERT_FINAL:
+        if subjectPosition == subjectLength:
+            return True
+        if subjectPosition == subjectLength - 1 and subjectCodepoints.get( subjectPosition ) == 10:
+            return True
+        return False
+    Boolean previousIsWord = False
+    Boolean nextIsWord = False
+    if subjectPosition > 0:
+        previousIsWord = isWordCodepoint( subjectCodepoints.get( subjectPosition - 1 ), unicode )
+    if subjectPosition < subjectLength:
+        nextIsWord = isWordCodepoint( subjectCodepoints.get( subjectPosition ), unicode )
+    if assertKind == ASSERT_WORD:
+        return previousIsWord != nextIsWord
+    if assertKind == ASSERT_NOT_WORD:
+        return previousIsWord == nextIsWord
+    return False
+
+public function instructionMatchesCodepoint( BytecodeInstruction instruction, CompiledProgram program, I64 codepoint ) -> Boolean:
+
+    """
+    Test a consuming instruction against one subject codepoint.
+
+    Parameters:
+        instruction (BytecodeInstruction):
+            OP_CHAR, OP_ANY, OP_CLASS, or OP_SHORTHAND instruction.
+        program (CompiledProgram):
+            Owning program (for the class table).
+        codepoint (I64):
+            Subject codepoint to test.
+
+    Returns:
+        Boolean:
+            True when the instruction consumes this codepoint.
+
+    Complexity:
+        Time: O(r + s) for classes, O(1) otherwise
+        Space: O(1)
+    """
+
+    Boolean ignoreCase = instruction.auxFlags % ( AUX_IGNORE_CASE + AUX_IGNORE_CASE ) >= AUX_IGNORE_CASE
+    Boolean unicodeMode = instruction.auxFlags % ( AUX_UNICODE + AUX_UNICODE ) >= AUX_UNICODE
+    if instruction.opcode == OP_CHAR:
+        return codepointsEqual( instruction.charValue, codepoint, ignoreCase )
+    if instruction.opcode == OP_ANY:
+        Boolean dotAll = instruction.auxFlags % 4 >= 2 and instruction.auxFlags % 4 < 4
+        dotAll = instruction.auxFlags % ( 2 + 2 ) >= 2
+        if codepoint == 10 and dotAll == False:
+            if codepoint == 10:
+                return False
+        return True
+    if instruction.opcode == OP_CLASS:
+        return program.classes.get( instruction.classIndex ).matches( codepoint, ignoreCase, unicodeMode )
+    if instruction.opcode == OP_SHORTHAND:
+        return shorthandMatches( instruction.charValue, codepoint, unicodeMode )
+    return False
+
+public function isConsumingOpcode( I64 opcode ) -> Boolean:
+
+    """
+    Test whether an opcode consumes one codepoint.
+
+    Parameters:
+        opcode (I64):
+            Opcode constant.
+
+    Returns:
+        Boolean:
+            True for OP_CHAR, OP_ANY, OP_CLASS, OP_SHORTHAND.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return opcode == OP_CHAR or opcode == OP_ANY or opcode == OP_CLASS or opcode == OP_SHORTHAND
+
+public function isSpaceForSkip( I64 codepoint ) -> Boolean:
+
+    """
+    Test ASCII whitespace for x-mode skipping convenience.
+
+    Parameters:
+        codepoint (I64):
+            Codepoint to test.
+
+    Returns:
+        Boolean:
+            True for space, tab, newline, carriage return,
+            form feed, or vertical tab.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    return isSpaceCodepoint( codepoint, False )
+
+export {
+    VmThread,
+    captureSlotCount,
+    cloneCaptures,
+    cloneThread,
+    evaluateAssert,
+    freshCaptures,
+    instructionMatchesCodepoint,
+    isConsumingOpcode,
+    isSpaceForSkip
+}
