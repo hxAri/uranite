@@ -580,6 +580,9 @@ namespace uranite::lexer {
 								prevType != token::Type::LiteralFloat &&
 								prevType != token::Type::LiteralString &&
 								prevType != token::Type::LiteralChar &&
+								prevType != token::Type::LiteralRegex &&
+								prevType != token::Type::Increment &&
+								prevType != token::Type::Decrement &&
 								prevType != token::Type::RightParenthesis &&
 								prevType != token::Type::RightBracket &&
 								prevType != token::Type::KeywordSelf &&
@@ -589,10 +592,14 @@ namespace uranite::lexer {
 								isRegex = true;
 							}
 						}
-						if( isRegex && this->position < this->source.size() && this->source[this->position] != ' ' && this->source[this->position] != '\n' ) {
+						if( isRegex && this->position < this->source.size() && this->source[this->position] != ' ' && this->source[this->position] != '\t' && this->source[this->position] != '\r' && this->source[this->position] != '\n' ) {
 							std::string regexPattern;
+							std::string regexFlags;
 							bool escaped = false;
 							bool inCharClass = false;
+							bool foundClosingSlash = false;
+							bool encounteredNewline = false;
+							size_t charClassStart = 0;
 							while( this->position < this->source.size() ) {
 								char rc = this->source[this->position];
 								if( escaped ) {
@@ -607,19 +614,57 @@ namespace uranite::lexer {
 									this->position++;
 									continue;
 								}
-								if( rc == '[' ) { inCharClass = true; }
-								if( rc == ']' ) { inCharClass = false; }
-								if( rc == '/' && inCharClass == false ) {
-									this->position++;
+								if( rc == '\n' ) {
+									encounteredNewline = true;
 									break;
 								}
-								if( rc == '\n' ) {
+								if( rc == '[' && inCharClass == false ) {
+									inCharClass = true;
+									charClassStart = regexPattern.size();
+								}
+								else if( rc == ']' && inCharClass ) {
+									size_t classContentLength = regexPattern.size() - charClassStart - 1;
+									bool literalCloseBracket = classContentLength == 0 ||
+										( classContentLength == 1 && regexPattern[charClassStart + 1] == '^' );
+									if( literalCloseBracket == false ) {
+										inCharClass = false;
+									}
+								}
+								if( rc == '/' && inCharClass == false ) {
+									foundClosingSlash = true;
+									this->position++;
 									break;
 								}
 								regexPattern+= rc;
 								this->position++;
 							}
-							this->tokens.push_back( token::Token( token::Type::LiteralRegex, operatorSource, regexPattern ) );
+							if( foundClosingSlash == false ) {
+								if( encounteredNewline ) {
+									this->diagnostic.error( operatorSource, "unterminated regex literal: raw newline inside regex literal" );
+								}
+								else {
+									this->diagnostic.error( operatorSource, "unterminated regex literal" );
+								}
+							}
+							else {
+								while( this->position < this->source.size() ) {
+									char flagChar = this->source[this->position];
+									bool isFlagLetter = ( flagChar >= 'a' && flagChar <= 'z' ) || ( flagChar >= 'A' && flagChar <= 'Z' );
+									if( isFlagLetter == false ) {
+										break;
+									}
+									bool isKnownFlag = flagChar == 'i' || flagChar == 'g' || flagChar == 'm' || flagChar == 's' || flagChar == 'u' || flagChar == 'x' || flagChar == 'y';
+									if( isKnownFlag == false ) {
+										this->diagnostic.error( operatorSource, fmt::format( "unknown regex flag \"{}\"", flagChar ) );
+									}
+									else if( regexFlags.find( flagChar ) != std::string::npos ) {
+										this->diagnostic.error( operatorSource, fmt::format( "duplicate regex flag \"{}\"", flagChar ) );
+									}
+									regexFlags+= flagChar;
+									this->position++;
+								}
+							}
+							this->tokens.push_back( token::Token( token::Type::LiteralRegex, operatorSource, regexPattern, regexFlags ) );
 						}
 						else {
 							this->tokens.push_back( token::Token( token::Type::Slash, operatorSource, "/" ) );
