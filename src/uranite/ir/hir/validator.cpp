@@ -541,6 +541,7 @@ namespace uranite::ir::hir {
 			case HIRNodeKind::FloatLiteral:
 			case HIRNodeKind::BooleanLiteral:
 			case HIRNodeKind::StringLiteral:
+			case HIRNodeKind::RegexLiteral:
 			case HIRNodeKind::CharLiteral:
 			case HIRNodeKind::NoneLiteral:
 			case HIRNodeKind::Identifier:
