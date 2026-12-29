@@ -1,0 +1,83 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/static-files.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Static file serving helper for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.static-files
+
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+from uranite.io.file import readFileString
+from uranite.io.path import exists, isFile
+
+public class StaticFiles:
+
+    """
+    Serves static files from a root directory.
+    """
+
+    public String root
+
+    public function StaticFiles( self, String root ) -> Void:
+
+        """
+        Construct a static file handler.
+
+        Parameters:
+            root (String):
+                Root directory for static files.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.root = root
+
+    public function serve( self, Request request ) -> Response:
+
+        """
+        Serve a file for the request path.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+
+        Returns:
+            Response:
+                File response or 404 response.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        String filePath = self.root + request.path
+        Response response = new Response()
+        if exists( filePath ) and isFile( filePath ):
+            response.setStatus( 200 )
+            response.setBody( readFileString( filePath ) )
+            return response
+        response.setStatus( 404 )
+        response.setBody( "Not Found" )
+        return response
+
+export {
+    StaticFiles
+}
