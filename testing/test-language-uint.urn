@@ -1,40 +1,40 @@
-package testing
+package uranite.testing.test-language-uint
 
 from uranite.io.console import putsln
 from uranite.language.uint import UInt
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.testing.assertions import assertEqI64, assertFalse, assertTrue
 
 public function main() -> I32:
     putsln( "UInt Tests" )
     UInt a = new UInt( 100 )
     UInt b = new UInt( 42 )
-    assertEqualI64( 100, a.getValue(), "getValue" )
+    assertEqI64( 100, a.getValue(), "getValue" )
     putsln( "getValue OK" )
     UInt sum = a.add( b )
-    assertEqualI64( 142, sum.getValue(), "add" )
+    assertEqI64( 142, sum.getValue(), "add" )
     UInt diff = a.subtract( b )
-    assertEqualI64( 58, diff.getValue(), "subtract" )
+    assertEqI64( 58, diff.getValue(), "subtract" )
     UInt prod = a.multiply( b )
-    assertEqualI64( 4200, prod.getValue(), "multiply" )
+    assertEqI64( 4200, prod.getValue(), "multiply" )
     UInt quot = a.divide( b )
-    assertEqualI64( 2, quot.getValue(), "divide" )
+    assertEqI64( 2, quot.getValue(), "divide" )
     UInt mod = a.modulo( b )
-    assertEqualI64( 16, mod.getValue(), "modulo" )
+    assertEqI64( 16, mod.getValue(), "modulo" )
     putsln( "arithmetic OK" )
     UInt c = new UInt( 100 )
     assertTrue( a.equals( c ), "equals same" )
     assertFalse( a.equals( b ), "equals diff" )
     putsln( "equals OK" )
-    assertEqualI64( -1, b.compareTo( a ), "compareTo less" )
-    assertEqualI64( 0, a.compareTo( c ), "compareTo equal" )
-    assertEqualI64( 1, a.compareTo( b ), "compareTo greater" )
+    assertEqI64( -1, b.compareTo( a ), "compareTo less" )
+    assertEqI64( 0, a.compareTo( c ), "compareTo equal" )
+    assertEqI64( 1, a.compareTo( b ), "compareTo greater" )
     putsln( "compareTo OK" )
     UInt andResult = a.bitwiseAnd( b )
-    assertEqualI64( 32, andResult.getValue(), "bitwiseAnd" )
+    assertEqI64( 32, andResult.getValue(), "bitwiseAnd" )
     UInt orResult = a.bitwiseOr( b )
-    assertEqualI64( 110, orResult.getValue(), "bitwiseOr" )
+    assertEqI64( 110, orResult.getValue(), "bitwiseOr" )
     UInt xorResult = a.bitwiseXor( b )
-    assertEqualI64( 78, xorResult.getValue(), "bitwiseXor" )
+    assertEqI64( 78, xorResult.getValue(), "bitwiseXor" )
     putsln( "bitwise OK" )
     putsln( "All UInt tests passed" )
     return 0
