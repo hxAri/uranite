@@ -1,0 +1,317 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/ast.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Pattern abstract syntax tree produced by the regex pattern parser
+# and consumed by the bytecode compiler.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.ast
+
+from uranite.collection.array-list import ArrayList
+from uranite.regexp.text import shorthandMatches, foldLower, foldUpper
+
+public const I64 AST_EMPTY = 0
+"""AST node kind for an empty (zero-width, no-op) node."""
+public const I64 AST_CHAR = 1
+"""AST node kind for a single literal codepoint."""
+public const I64 AST_ANY = 2
+"""AST node kind for the dot wildcard."""
+public const I64 AST_CLASS = 3
+"""AST node kind for a bracket character class."""
+public const I64 AST_SHORTHAND = 4
+"""AST node kind for a shorthand escape class."""
+public const I64 AST_ASSERT = 5
+"""AST node kind for a zero-width assertion."""
+public const I64 AST_GROUP = 6
+"""AST node kind for a parenthesized group."""
+public const I64 AST_REPEAT = 7
+"""AST node kind for a quantified node."""
+public const I64 AST_ALTERNATION = 8
+"""AST node kind for a pipe alternation of branches."""
+public const I64 AST_SEQUENCE = 9
+"""AST node kind for a concatenation sequence."""
+public const I64 AST_BACKREF = 10
+"""AST node kind for a numbered or named backreference."""
+public const I64 AST_LOOKAHEAD = 11
+"""AST node kind for a lookahead assertion."""
+public const I64 AST_LOOKBEHIND = 12
+"""AST node kind for a lookbehind assertion."""
+
+public const I64 REPEAT_GREEDY = 0
+"""Quantifier mode for greedy matching."""
+public const I64 REPEAT_LAZY = 1
+"""Quantifier mode for lazy (non-greedy) matching."""
+public const I64 REPEAT_POSSESSIVE = 2
+"""Quantifier mode for possessive matching."""
+
+public const I64 ASSERT_CARET = 0
+"""Assertion kind for ^."""
+public const I64 ASSERT_DOLLAR = 1
+"""Assertion kind for $."""
+public const I64 ASSERT_START = 2
+"""Assertion kind for the absolute start anchor."""
+public const I64 ASSERT_END = 3
+"""Assertion kind for the absolute end anchor."""
+public const I64 ASSERT_FINAL = 4
+"""Assertion kind for the final-newline-tolerant end anchor."""
+public const I64 ASSERT_WORD = 5
+"""Assertion kind for the word boundary."""
+public const I64 ASSERT_NOT_WORD = 6
+"""Assertion kind for the non-word boundary."""
+
+public class CharClassData:
+
+    """
+    A compiled bracket character class: inclusive codepoint ranges,
+    embedded shorthand escapes, and a negation flag.
+
+    Complexity:
+        Time: O(1)
+        Space: O(r + s) where r is the range count and s the shorthand count
+    """
+
+    public ArrayList<I64> rangeLows
+    """Inclusive lower bound of each range."""
+    public ArrayList<I64> rangeHighs
+    """Inclusive upper bound of each range."""
+    public ArrayList<I64> shorthandCodes
+    """Embedded shorthand escape letters (d, D, w, W, s, S) as codepoints."""
+    public Boolean negated
+    """Whether the class was negated with a leading caret."""
+
+    public function CharClassData( self ) -> Void:
+
+        """
+        Create an empty, non-negated character class.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.rangeLows = new ArrayList<I64>()
+        self.rangeHighs = new ArrayList<I64>()
+        self.shorthandCodes = new ArrayList<I64>()
+        self.negated = False
+
+    public function addRange( self, I64 low, I64 high ) -> Void:
+
+        """
+        Add an inclusive codepoint range to the class.
+
+        Parameters:
+            low (I64):
+                Inclusive lower bound.
+            high (I64):
+                Inclusive upper bound.
+
+        Complexity:
+            Time: O(1) amortized
+            Space: O(1)
+        """
+
+        self.rangeLows.add( low )
+        self.rangeHighs.add( high )
+
+    public function addShorthand( self, I64 shorthandCode ) -> Void:
+
+        """
+        Embed a shorthand escape class inside this class.
+
+        Parameters:
+            shorthandCode (I64):
+                ASCII code of the shorthand letter.
+
+        Complexity:
+            Time: O(1) amortized
+            Space: O(1)
+        """
+
+        self.shorthandCodes.add( shorthandCode )
+
+    public function matchesRaw( self, I64 codepoint, Boolean unicode ) -> Boolean:
+
+        """
+        Test a codepoint against the class without case folding.
+
+        Parameters:
+            codepoint (I64):
+                The codepoint to test.
+            unicode (Boolean):
+                Whether Unicode-aware shorthands apply.
+
+        Returns:
+            Boolean:
+                True when the codepoint is inside a range or a
+                shorthand, before negation is applied.
+
+        Complexity:
+            Time: O(r + s) where r is the range count and s the shorthand count
+            Space: O(1)
+        """
+
+        I64 position = 0
+        while position < self.rangeLows.length:
+            if codepoint >= self.rangeLows.get( position ) and codepoint <= self.rangeHighs.get( position ):
+                return True
+            position = position + 1
+        I64 shorthandPosition = 0
+        while shorthandPosition < self.shorthandCodes.length:
+            if shorthandMatches( self.shorthandCodes.get( shorthandPosition ), codepoint, unicode ):
+                return True
+            shorthandPosition = shorthandPosition + 1
+        return False
+
+    public function matches( self, I64 codepoint, Boolean ignoreCase, Boolean unicode ) -> Boolean:
+
+        """
+        Test a codepoint against the class, honoring case folding
+        and negation.
+
+        Parameters:
+            codepoint (I64):
+                The codepoint to test.
+            ignoreCase (Boolean):
+                Whether case-folded variants also match.
+            unicode (Boolean):
+                Whether Unicode-aware shorthands apply.
+
+        Returns:
+            Boolean:
+                True when the codepoint is accepted by the class.
+
+        Complexity:
+            Time: O(r + s) where r is the range count and s the shorthand count
+            Space: O(1)
+        """
+
+        Boolean found = self.matchesRaw( codepoint, unicode )
+        if found == False and ignoreCase:
+            if self.matchesRaw( foldLower( codepoint ), unicode ):
+                found = True
+            elif self.matchesRaw( foldUpper( codepoint ), unicode ):
+                found = True
+        if self.negated:
+            return found == False
+        return found
+
+public class RegexAstNode:
+
+    """
+    One node of the regex pattern AST. Field meaning depends on kind:
+    charValue for AST_CHAR and AST_SHORTHAND, classIndex for
+    AST_CLASS, groupIndex/groupName for groups and backreferences,
+    minCount/maxCount/mode for AST_REPEAT, assertKind for AST_ASSERT,
+    and child/children for composite kinds. flagMask snapshots the
+    active regex flags (i, m, s, u bits) at the node so inline
+    modifiers apply only to their scope. maxCount -1 means unbounded.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1) per node excluding children
+    """
+
+    public I64 kind
+    """AST node kind constant."""
+    public I64 charValue
+    """Literal codepoint (AST_CHAR) or shorthand letter code (AST_SHORTHAND)."""
+    public I64 classIndex
+    """Index into the compiled class table (AST_CLASS), else -1."""
+    public I64 groupIndex
+    """Capture group number for groups and backreferences, -1 when none."""
+    public String groupName
+    """Capture group name for named groups and named backreferences."""
+    public I64 minCount
+    """Minimum repetitions (AST_REPEAT)."""
+    public I64 maxCount
+    """Maximum repetitions (AST_REPEAT), -1 for unbounded."""
+    public I64 mode
+    """Quantifier mode: REPEAT_GREEDY, REPEAT_LAZY, or REPEAT_POSSESSIVE."""
+    public I64 assertKind
+    """Assertion kind constant (AST_ASSERT)."""
+    public I64 flagMask
+    """Snapshot of active flag bits at this node."""
+    public Boolean positive
+    """Polarity for lookaround assertions."""
+    public ?RegexAstNode child
+    """Single child for groups, repeats, assertions, and lookarounds."""
+    public ArrayList<RegexAstNode> children
+    """Branch or sequence children for alternation and sequence nodes."""
+
+    public function RegexAstNode( self, I64 kind, I64 flagMask ) -> Void:
+
+        """
+        Create an AST node with the given kind and flag snapshot.
+
+        Parameters:
+            kind (I64):
+                AST node kind constant.
+            flagMask (I64):
+                Active flag bits at this node.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.kind = kind
+        self.charValue = 0
+        self.classIndex = -1
+        self.groupIndex = -1
+        self.groupName = ""
+        self.minCount = 0
+        self.maxCount = 0
+        self.mode = 0
+        self.assertKind = 0
+        self.flagMask = flagMask
+        self.positive = True
+        self.child = None
+        self.children = new ArrayList<RegexAstNode>()
+
+export {
+    ASSERT_CARET,
+    ASSERT_DOLLAR,
+    ASSERT_END,
+    ASSERT_FINAL,
+    ASSERT_NOT_WORD,
+    ASSERT_START,
+    ASSERT_WORD,
+    AST_ALTERNATION,
+    AST_ANY,
+    AST_ASSERT,
+    AST_BACKREF,
+    AST_CHAR,
+    AST_CLASS,
+    AST_EMPTY,
+    AST_GROUP,
+    AST_LOOKAHEAD,
+    AST_LOOKBEHIND,
+    AST_REPEAT,
+    AST_SEQUENCE,
+    AST_SHORTHAND,
+    CharClassData,
+    REPEAT_GREEDY,
+    REPEAT_LAZY,
+    REPEAT_POSSESSIVE,
+    RegexAstNode
+}
