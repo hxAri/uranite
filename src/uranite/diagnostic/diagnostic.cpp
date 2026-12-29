@@ -49,6 +49,8 @@ namespace uranite::diagnostic {
 		switch( level ) {
 			case Level::Error:
 			case Level::Fatal:
+			case Level::ModuleNotFoundError:
+			case Level::NameError:
 				this->errorCounts++;
 				break;
 			case Level::Warning:
@@ -252,12 +254,16 @@ namespace uranite::diagnostic {
 	
 	std::string toString( Level level ) {
 		switch( level) {
-			case Level::Note:
-				return "Note";
 			case Level::Error:
 				return "Error";
 			case Level::Fatal:
 				return "Fatal";
+			case Level::ModuleNotFoundError:
+				return "ModuleNotFoundError";
+			case Level::NameError:
+				return "NameError";
+			case Level::Note:
+				return "Note";
 			case Level::Warning:
 				return "Warning";
 			default:
