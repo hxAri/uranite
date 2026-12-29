@@ -1,0 +1,288 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 18:26
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/vm/pike.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Pike VM: linear-time NFA simulation of compiled bytecode with
+# epsilon closure, per-position visited dedup, capture propagation,
+# and leftmost-first (Perl-like) priority. Used for every regular
+# pattern (CompiledProgram.requiresBacktracking == False), so
+# pathological patterns such as (a+)+b run in O(n * m) time.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.vm.pike
+
+from uranite.collection.array-list import ArrayList
+from uranite.regexp.bytecode import AUX_MULTILINE, OP_ASSERT, OP_JMP, OP_MATCH, OP_SAVE, OP_SPLIT, BytecodeInstruction, CompiledProgram
+from uranite.regexp.runtime import VmThread, captureSlotCount, cloneCaptures, evaluateAssert, freshCaptures, instructionMatchesCodepoint, isConsumingOpcode
+
+public class PikeVm:
+
+    """
+    Executes a CompiledProgram with the Pike VM algorithm.
+
+    Threads live in priority-ordered lists. Epsilon closure expands
+    JMP/SPLIT/SAVE/ASSERT through an explicit work stack with a
+    generation-stamped visited table (one stamp per subject
+    position), guaranteeing each program point is expanded at most
+    once per position. When a MATCH thread appears, lower-priority
+    threads are cut, preserving leftmost-first semantics while
+    higher-priority threads may still extend the match.
+
+    Complexity:
+        Time: O(n * m) where n is the subject size and m the program size
+        Space: O(m * g) where g is the capture slot count
+    """
+
+    public CompiledProgram program
+    """Compiled program being executed."""
+    public ArrayList<I64> subjectCodepoints
+    """Decoded subject codepoints."""
+    public Boolean unicodeMode
+    """Whether Unicode-aware assertions apply."""
+
+    public function PikeVm( self, CompiledProgram program, ArrayList<I64> subjectCodepoints ) -> Void:
+
+        """
+        Bind the VM to a program and decoded subject.
+
+        Parameters:
+            program (CompiledProgram):
+                Regular compiled program (no backtracking features).
+            subjectCodepoints (ArrayList<I64>):
+                Decoded subject codepoints.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.program = program
+        self.subjectCodepoints = subjectCodepoints
+        self.unicodeMode = program.flagMask % 32 >= 16
+
+    public function newVisitedTable( self ) -> ArrayList<I64>:
+
+        """
+        Allocate a zeroed visited-generation table.
+
+        Returns:
+            ArrayList<I64>:
+                One stamp slot per main-stream instruction.
+
+        Complexity:
+            Time: O(m) where m is the instruction count
+            Space: O(m)
+        """
+
+        ArrayList<I64> visited = new ArrayList<I64>()
+        I64 tableIndex = 0
+        while tableIndex < self.program.instructions.length:
+            visited.add( 0 )
+            tableIndex = tableIndex + 1
+        return visited
+
+    public function addThreadClosure( self, ArrayList<VmThread> threadList, ArrayList<I64> visited, I64 generation, I64 pc, I64 position, ArrayList<I64> captures ) -> Void:
+
+        """
+        Add a thread and its epsilon closure to a thread list.
+
+        Parameters:
+            threadList (ArrayList<VmThread>):
+                Destination priority-ordered thread list.
+            visited (ArrayList<I64>):
+                Generation-stamped visited table.
+            generation (I64):
+                Stamp for the current subject position.
+            pc (I64):
+                Entry program counter.
+            position (I64):
+                Subject codepoint index.
+            captures (ArrayList<I64>):
+                Capture vector for the new thread.
+
+        Complexity:
+            Time: O(m) worst case per call across one closure
+            Space: O(m) work stack
+        """
+
+        ArrayList<VmThread> workStack = new ArrayList<VmThread>()
+        workStack.add( new VmThread( pc, position, captures ) )
+        while workStack.length > 0:
+            VmThread currentThread = workStack.get( workStack.length - 1 )
+            workStack.removeAt( workStack.length - 1 )
+            I64 currentPc = currentThread.pc
+            if currentPc < 0 or currentPc >= self.program.instructions.length:
+                continue
+            if visited.get( currentPc ) == generation:
+                continue
+            visited.set( currentPc, generation )
+            BytecodeInstruction instruction = self.program.instructions.get( currentPc )
+            if instruction.opcode == OP_JMP:
+                workStack.add( new VmThread( instruction.targetX, currentThread.position, currentThread.captures ) )
+            elif instruction.opcode == OP_SPLIT:
+                workStack.add( new VmThread( instruction.targetY, currentThread.position, currentThread.captures ) )
+                workStack.add( new VmThread( instruction.targetX, currentThread.position, currentThread.captures ) )
+            elif instruction.opcode == OP_SAVE:
+                ArrayList<I64> savedCaptures = cloneCaptures( currentThread.captures )
+                savedCaptures.set( instruction.groupIndex, currentThread.position )
+                workStack.add( new VmThread( currentPc + 1, currentThread.position, savedCaptures ) )
+            elif instruction.opcode == OP_ASSERT:
+                Boolean multilineMode = instruction.auxFlags % ( AUX_MULTILINE + AUX_MULTILINE ) >= AUX_MULTILINE
+                if evaluateAssert( instruction.assertKind, multilineMode, self.subjectCodepoints, currentThread.position, self.unicodeMode ):
+                    workStack.add( new VmThread( currentPc + 1, currentThread.position, currentThread.captures ) )
+            else:
+                threadList.add( currentThread )
+
+    public function cutMatchedThreads( self, ArrayList<VmThread> threadList ) -> ?ArrayList<I64>:
+
+        """
+        Record the first MATCH thread and cut lower-priority threads.
+
+        Parameters:
+            threadList (ArrayList<VmThread>):
+                Thread list at the current position, mutated in place.
+
+        Returns:
+            ?ArrayList<I64>:
+                Captures of the highest-priority match, or None.
+
+        Complexity:
+            Time: O(m)
+            Space: O(1)
+        """
+
+        I64 threadIndex = 0
+        while threadIndex < threadList.length:
+            VmThread candidateThread = threadList.get( threadIndex )
+            if candidateThread.pc >= 0 and candidateThread.pc < self.program.instructions.length:
+                BytecodeInstruction candidateInstruction = self.program.instructions.get( candidateThread.pc )
+                if candidateInstruction.opcode == OP_MATCH:
+                    ArrayList<I64> matchedCaptures = candidateThread.captures
+                    while threadList.length > threadIndex:
+                        threadList.removeAt( threadList.length - 1 )
+                    return matchedCaptures
+            threadIndex = threadIndex + 1
+        return None
+
+    public function runAnchored( self, I64 startPosition ) -> ?ArrayList<I64>:
+
+        """
+        Run the program anchored exactly at a start position.
+
+        Parameters:
+            startPosition (I64):
+                Codepoint index where matching must begin.
+
+        Returns:
+            ?ArrayList<I64>:
+                Capture vector on success, None on failure.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(m * g)
+        """
+
+        return self.execute( startPosition, True )
+
+    public function runSearch( self, I64 searchStartPosition ) -> ?ArrayList<I64>:
+
+        """
+        Run an unanchored leftmost-first search from a position.
+
+        Parameters:
+            searchStartPosition (I64):
+                Codepoint index to start searching at.
+
+        Returns:
+            ?ArrayList<I64>:
+                Capture vector of the leftmost-first match, or None.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(m * g)
+        """
+
+        return self.execute( searchStartPosition, False )
+
+    public function execute( self, I64 startPosition, Boolean anchored ) -> ?ArrayList<I64>:
+
+        """
+        Shared Pike VM driver for anchored and searching runs.
+
+        Parameters:
+            startPosition (I64):
+                Codepoint index where the run begins.
+            anchored (Boolean):
+                True to inject the start thread only once.
+
+        Returns:
+            ?ArrayList<I64>:
+                Best capture vector found, or None.
+
+        Complexity:
+            Time: O(n * m)
+            Space: O(m * g)
+        """
+
+        I64 subjectLength = self.subjectCodepoints.length
+        ArrayList<I64> visited = self.newVisitedTable()
+        ArrayList<VmThread> currentList = new ArrayList<VmThread>()
+        I64 generation = 1
+        I64 position = startPosition
+        ?ArrayList<I64> matchedCaptures = None
+        Boolean injectedStartThread = False
+        Boolean runFinished = False
+        while runFinished == False:
+            if matchedCaptures == None:
+                if anchored == False or injectedStartThread == False:
+                    ArrayList<I64> freshVector = freshCaptures( captureSlotCount( self.program ) )
+                    self.addThreadClosure( currentList, visited, generation, 0, position, freshVector )
+                    injectedStartThread = True
+            ?ArrayList<I64> cutCaptures = self.cutMatchedThreads( currentList )
+            if cutCaptures != None:
+                matchedCaptures = cutCaptures
+            if position >= subjectLength:
+                runFinished = True
+            elif currentList.length == 0 and ( anchored or matchedCaptures != None ):
+                runFinished = True
+            else:
+                I64 nextGeneration = generation + 1
+                ArrayList<VmThread> nextList = new ArrayList<VmThread>()
+                I64 threadIndex = 0
+                while threadIndex < currentList.length:
+                    VmThread activeThread = currentList.get( threadIndex )
+                    BytecodeInstruction activeInstruction = self.program.instructions.get( activeThread.pc )
+                    if isConsumingOpcode( activeInstruction.opcode ):
+                        I64 subjectCodepoint = self.subjectCodepoints.get( position )
+                        if instructionMatchesCodepoint( activeInstruction, self.program, subjectCodepoint ):
+                            self.addThreadClosure( nextList, visited, nextGeneration, activeThread.pc + 1, position + 1, activeThread.captures )
+                    threadIndex = threadIndex + 1
+                currentList = nextList
+                generation = nextGeneration
+                position = position + 1
+                if currentList.length == 0 and matchedCaptures != None:
+                    runFinished = True
+        return matchedCaptures
+
+export {
+    PikeVm
+}
