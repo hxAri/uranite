@@ -1,0 +1,66 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/body-parser.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Request body parser for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.body-parser
+
+from uranite.framework.web.request import Request
+
+public class BodyParser:
+
+    """
+    Parses request bodies. Default implementation keeps body as-is.
+    """
+
+    public function BodyParser( self ) -> Void:
+
+        """
+        Construct a body parser.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        pass
+
+    public function parse( self, Request request ) -> Request:
+
+        """
+        Parse request body.
+
+        Parameters:
+            request (Request):
+                Request to parse.
+
+        Returns:
+            Request:
+                Parsed request.
+
+        Complexity:
+            Time: O(n)
+            Space: O(1)
+        """
+
+        return request
+
+export {
+    BodyParser
+}
