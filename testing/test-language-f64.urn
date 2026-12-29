@@ -1,43 +1,43 @@
-package testing
+package uranite.testing.test-language-f64
 
 from uranite.io.console import putsln
 from uranite.language.f64 import F64
 from uranite.language.float import Float
-from uranite.testing.assertions import assertEqualF64, assertEqualI64, assertFalse, assertTrue
+from uranite.testing.assertions import assertEqF64, assertEqI64, assertFalse, assertTrue
 
 public function main() -> I32:
     putsln( "F64 Tests" )
     F64 a = new F64( 1.23456789012345 )
     F64 b = new F64( 9.87654321098765 )
-    assertEqualF64( 1.23456789012345, a.getValue(), 0.0001, "getValue" )
+    assertEqF64( 1.23456789012345, a.getValue(), 0.0001, "getValue" )
     putsln( "getValue OK" )
     Float sum = a.add( b )
-    assertEqualF64( 11.1111111011111, sum.getValue(), 0.001, "add" )
+    assertEqF64( 11.1111111011111, sum.getValue(), 0.001, "add" )
     Float diff = a.subtract( b )
-    assertEqualF64( -8.6419753208642, diff.getValue(), 0.001, "subtract" )
+    assertEqF64( -8.6419753208642, diff.getValue(), 0.001, "subtract" )
     Float quot = a.divide( b )
-    assertEqualF64( 0.124999998, quot.getValue(), 0.001, "divide" )
+    assertEqF64( 0.124999998, quot.getValue(), 0.001, "divide" )
     putsln( "arithmetic OK" )
     F64 neg = new F64( -7.77 )
     Float absVal = neg.abs()
-    assertEqualF64( 7.77, absVal.getValue(), 0.001, "abs" )
+    assertEqF64( 7.77, absVal.getValue(), 0.001, "abs" )
     Float negated = a.negate()
-    assertEqualF64( -1.23456789, negated.getValue(), 0.001, "negate" )
+    assertEqF64( -1.23456789, negated.getValue(), 0.001, "negate" )
     putsln( "abs/negate OK" )
     F64 c = new F64( 1.23456789012345 )
     assertTrue( a.equals( c ), "equals" )
-    assertEqualI64( -1, a.compareTo( b ), "compareTo" )
+    assertEqI64( -1, a.compareTo( b ), "compareTo" )
     Boolean nanCheck = a.isNaN()
     assertFalse( nanCheck, "isNaN" )
     Boolean infCheck = a.isInfinite()
     assertFalse( infCheck, "isInfinite" )
     Float fl = a.floor()
-    assertEqualF64( 1.0, fl.getValue(), 0.001, "floor" )
+    assertEqF64( 1.0, fl.getValue(), 0.001, "floor" )
     Float ce = a.ceil()
-    assertEqualF64( 2.0, ce.getValue(), 0.001, "ceil" )
+    assertEqF64( 2.0, ce.getValue(), 0.001, "ceil" )
     Float rnd = a.round()
-    assertEqualF64( 1.0, rnd.getValue(), 0.001, "round" )
-    assertEqualI64( 1, a.toInt(), "toInt" )
+    assertEqF64( 1.0, rnd.getValue(), 0.001, "round" )
+    assertEqI64( 1, a.toInt(), "toInt" )
     putsln( "floor/ceil/round/toInt OK" )
     putsln( "All F64 tests passed" )
     return 0
