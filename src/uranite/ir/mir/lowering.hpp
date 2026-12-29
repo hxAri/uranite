@@ -109,6 +109,19 @@ namespace uranite::ir::mir {
 		// constructor of the given arity for a parent(...) call.
 		std::string resolveParentConstructorName( const std::string& parentClassName, size_t argumentCount );
 		MIRVariableIdentifier lowerMethodCall( hir::HIRMethodCall& hirMethodCall );
+		/**
+		 * @brief Resolves the generator function base name for a method-call
+		 *        iterable expression such as `for x in obj.gen(...)`.
+		 *
+		 * The base name is the owner class qualified name plus the method
+		 * name (for example `pkg.Class.method`), matching the LLVM function
+		 * name used for generator functions declared inside a class.
+		 *
+		 * @param methodCall The method-call HIR node (receiver plus method name).
+		 * @return The generator function base name, or an empty string when
+		 *         the receiver type cannot be resolved.
+		 */
+		std::string resolveMethodGeneratorBaseName( hir::HIRMethodCall& methodCall );
 		MIRVariableIdentifier lowerFieldAccess( hir::HIRFieldAccess& hirFieldAccess );
 		MIRVariableIdentifier lowerIndexAccess( hir::HIRIndexAccess& hirIndexAccess );
 		MIRVariableIdentifier lowerConstruct( hir::HIRConstruct& hirConstruct );
