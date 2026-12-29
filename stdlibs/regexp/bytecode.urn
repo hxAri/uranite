@@ -1,0 +1,758 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/bytecode.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Bytecode compiler: pattern AST -> CompiledProgram. The compiled
+# program is built once per RegExp construction and executed by the
+# Pike VM (regular patterns) or the backtracking VM (patterns using
+# backreferences, lookarounds, or possessive quantifiers).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License that published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.bytecode
+
+from uranite.collection.array-list import ArrayList
+from uranite.regexp.ast import {
+    AST_ALTERNATION,
+    AST_ANY,
+    AST_ASSERT,
+    AST_BACKREF,
+    AST_CHAR,
+    AST_CLASS,
+    AST_GROUP,
+    AST_LOOKAHEAD,
+    AST_LOOKBEHIND,
+    AST_REPEAT,
+    AST_SEQUENCE,
+    AST_SHORTHAND,
+    CharClassData,
+    REPEAT_LAZY,
+    REPEAT_POSSESSIVE,
+    RegexAstNode
+}
+from uranite.regexp.text import FLAG_DOT_ALL, FLAG_IGNORE_CASE, FLAG_MULTILINE, FLAG_UNICODE
+
+public const I64 OP_MATCH = 0
+"""Accept: the program matched; capture slots hold the result."""
+public const I64 OP_CHAR = 1
+"""Consume one codepoint equal to charValue (case-folded when aux bit 1 is set)."""
+public const I64 OP_ANY = 2
+"""Consume any one codepoint (aux bit 4: dot-all allows newline)."""
+public const I64 OP_CLASS = 3
+"""Consume one codepoint accepted by classes[classIndex]."""
+public const I64 OP_SHORTHAND = 4
+"""Consume one codepoint accepted by the shorthand in charValue."""
+public const I64 OP_ASSERT = 5
+"""Zero-width assertion of kind assertKind (aux bit 8: multiline)."""
+public const I64 OP_JMP = 6
+"""Unconditional jump to targetX."""
+public const I64 OP_SPLIT = 7
+"""Branch: try targetX first, then targetY (priority order kept in fields)."""
+public const I64 OP_SAVE = 8
+"""Record the current position into capture slot groupIndex."""
+public const I64 OP_BACKREF = 9
+"""Consume the codepoints previously captured by group groupIndex."""
+public const I64 OP_LOOKAHEAD_POS = 10
+"""Zero-width positive lookahead running subprogram subprogramIndex."""
+public const I64 OP_LOOKAHEAD_NEG = 11
+"""Zero-width negative lookahead running subprogram subprogramIndex."""
+public const I64 OP_LOOKBEHIND_POS = 12
+"""Zero-width positive lookbehind running subprogram subprogramIndex."""
+public const I64 OP_LOOKBEHIND_NEG = 13
+"""Zero-width negative lookbehind running subprogram subprogramIndex."""
+public const I64 OP_ATOMIC_BEGIN = 14
+"""Begin an atomic group (possessive quantifier body)."""
+public const I64 OP_ATOMIC_END = 15
+"""End an atomic group, discarding alternatives queued inside it."""
+
+public const I64 AUX_IGNORE_CASE = 1
+"""Instruction aux bit: case-insensitive comparison."""
+public const I64 AUX_DOT_ALL = 2
+"""Instruction aux bit: dot matches newline."""
+public const I64 AUX_MULTILINE = 4
+"""Instruction aux bit: multiline anchors."""
+public const I64 AUX_UNICODE = 8
+"""Instruction aux bit: Unicode-aware classes."""
+
+public class BytecodeInstruction:
+
+    """
+    One compiled regex instruction with its operands.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    public I64 opcode
+    """Opcode constant (OP_*)."""
+    public I64 charValue
+    """Literal codepoint or shorthand letter, where applicable."""
+    public I64 classIndex
+    """Character class table index for OP_CLASS, else -1."""
+    public I64 groupIndex
+    """Capture slot for OP_SAVE, group number for OP_BACKREF, else -1."""
+    public I64 assertKind
+    """Assertion kind for OP_ASSERT."""
+    public I64 targetX
+    """Primary jump/branch target (higher priority for OP_SPLIT)."""
+    public I64 targetY
+    """Secondary branch target for OP_SPLIT."""
+    public I64 auxFlags
+    """AUX_* bits captured from the pattern flags at compile time."""
+    public I64 subprogramIndex
+    """Lookaround subprogram index, else -1."""
+
+    public function BytecodeInstruction( self, I64 opcode ) -> Void:
+
+        """
+        Create an instruction with the given opcode.
+
+        Parameters:
+            opcode (I64):
+                Opcode constant (OP_*).
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.opcode = opcode
+        self.charValue = 0
+        self.classIndex = -1
+        self.groupIndex = -1
+        self.assertKind = 0
+        self.targetX = -1
+        self.targetY = -1
+        self.auxFlags = 0
+        self.subprogramIndex = -1
+
+public class CompiledProgram:
+
+    """
+    A fully compiled regex program: main instruction stream,
+    lookaround subprograms, the character class table, group
+    metadata, flags, and whether execution requires the
+    backtracking VM. Built once per RegExp and reused for every
+    matching operation on that RegExp.
+
+    Complexity:
+        Time: O(1) to construct the holder
+        Space: O(m + c) where m is the instruction count and c the class count
+    """
+
+    public ArrayList<BytecodeInstruction> instructions
+    """Main instruction stream; index 0 is the entry point."""
+    public ArrayList<ArrayList<BytecodeInstruction>> subPrograms
+    """Lookaround subprograms by index; each ends with OP_MATCH."""
+    public ArrayList<CharClassData> classes
+    """Character class table referenced by OP_CLASS instructions."""
+    public I64 groupCount
+    """Number of capturing groups, excluding group 0."""
+    public ArrayList<String> groupNames
+    """Group name per capture group (index group number - 1); empty when unnamed."""
+    public I64 flagMask
+    """Flag bits from regexp.text for the whole pattern."""
+    public String flagString
+    """Original flag string supplied at construction."""
+    public Boolean requiresBacktracking
+    """True when the pattern uses backreferences, lookarounds, or possessive quantifiers."""
+
+    public function CompiledProgram( self ) -> Void:
+
+        """
+        Create an empty compiled program holder.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.instructions = new ArrayList<BytecodeInstruction>()
+        self.subPrograms = new ArrayList<ArrayList<BytecodeInstruction>>()
+        self.classes = new ArrayList<CharClassData>()
+        self.groupCount = 0
+        self.groupNames = new ArrayList<String>()
+        self.flagMask = 0
+        self.flagString = ""
+        self.requiresBacktracking = False
+
+public class BytecodeCompiler:
+
+    """
+    Lowers a RegexAstNode tree into a CompiledProgram.
+
+    Alternation and quantifiers become OP_SPLIT/OP_JMP graphs with
+    branch priority recorded in targetX/targetY (greedy prefers the
+    consuming branch, lazy the exiting branch). Bounded repeats are
+    expanded (required copies plus nested optional copies).
+    Possessive repeats are wrapped in OP_ATOMIC_BEGIN/END.
+    Lookarounds compile their bodies into separate subprograms that
+    share the main capture numbering.
+
+    Complexity:
+        Time: O(n + q) where n is the AST size and q the total expanded repeat count
+        Space: O(m) where m is the emitted instruction count
+    """
+
+    public CompiledProgram program
+    """Program under construction."""
+
+    public function BytecodeCompiler( self ) -> Void:
+
+        """
+        Create a compiler with no program yet.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.program = new CompiledProgram()
+
+    public function maskHasBit( self, I64 mask, I64 bit ) -> Boolean:
+
+        """
+        Test one bit in a flag mask.
+
+        Parameters:
+            mask (I64):
+                The flag mask.
+            bit (I64):
+                The single-bit flag value.
+
+        Returns:
+            Boolean:
+                True when the bit is set.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return mask % ( bit + bit ) >= bit
+
+    public function auxForNode( self, RegexAstNode node ) -> I64:
+
+        """
+        Compute instruction aux flags from a node flag snapshot.
+
+        Parameters:
+            node (RegexAstNode):
+                AST node whose flagMask is consulted.
+
+        Returns:
+            I64:
+                AUX_* bit mask for instructions emitted from node.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 auxValue = 0
+        if self.maskHasBit( node.flagMask, FLAG_IGNORE_CASE ):
+            auxValue = auxValue + AUX_IGNORE_CASE
+        if self.maskHasBit( node.flagMask, FLAG_DOT_ALL ):
+            auxValue = auxValue + AUX_DOT_ALL
+        if self.maskHasBit( node.flagMask, FLAG_MULTILINE ):
+            auxValue = auxValue + AUX_MULTILINE
+        if self.maskHasBit( node.flagMask, FLAG_UNICODE ):
+            auxValue = auxValue + AUX_UNICODE
+        return auxValue
+
+    public function addInstruction( self, ArrayList<BytecodeInstruction> instructions, BytecodeInstruction instruction ) -> I64:
+
+        """
+        Append an instruction and return its index.
+
+        Parameters:
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+            instruction (BytecodeInstruction):
+                Instruction to append.
+
+        Returns:
+            I64:
+                Index of the appended instruction.
+
+        Complexity:
+            Time: O(1) amortized
+            Space: O(1)
+        """
+
+        I64 instructionIndex = instructions.length
+        instructions.add( instruction )
+        return instructionIndex
+
+    public function compile( self, RegexAstNode rootNode, ArrayList<CharClassData> classes, I64 groupCount, ArrayList<String> groupNames, I64 flagMask, String flagString ) -> CompiledProgram:
+
+        """
+        Compile an AST into a CompiledProgram.
+
+        Parameters:
+            rootNode (RegexAstNode):
+                Pattern AST root from PatternParser.
+            classes (ArrayList<CharClassData>):
+                Character class table from the parser.
+            groupCount (I64):
+                Total capture group count.
+            groupNames (ArrayList<String>):
+                Group name per group number minus one.
+            flagMask (I64):
+                Whole-pattern flag bits.
+            flagString (String):
+                Original flag string.
+
+        Returns:
+            CompiledProgram:
+                The compiled program, ready for either VM.
+
+        Complexity:
+            Time: O(n + q) where n is the AST size and q the expanded repeat count
+            Space: O(m) where m is the instruction count
+        """
+
+        CompiledProgram compiledProgram = new CompiledProgram()
+        compiledProgram.classes = classes
+        compiledProgram.groupCount = groupCount
+        compiledProgram.groupNames = groupNames
+        compiledProgram.flagMask = flagMask
+        compiledProgram.flagString = flagString
+        compiledProgram.requiresBacktracking = self.detectBacktrackingRequirement( rootNode )
+        self.program = compiledProgram
+        ArrayList<BytecodeInstruction> mainInstructions = compiledProgram.instructions
+        BytecodeInstruction saveStart = new BytecodeInstruction( OP_SAVE )
+        saveStart.groupIndex = 0
+        mainInstructions.add( saveStart )
+        self.emitNode( rootNode, mainInstructions )
+        BytecodeInstruction saveEnd = new BytecodeInstruction( OP_SAVE )
+        saveEnd.groupIndex = 1
+        mainInstructions.add( saveEnd )
+        mainInstructions.add( new BytecodeInstruction( OP_MATCH ) )
+        return compiledProgram
+
+    public function detectBacktrackingRequirement( self, RegexAstNode node ) -> Boolean:
+
+        """
+        Test whether an AST subtree needs the backtracking VM.
+
+        Parameters:
+            node (RegexAstNode):
+                AST subtree root.
+
+        Returns:
+            Boolean:
+                True when the subtree contains a backreference, a
+                lookaround, or a possessive quantifier.
+
+        Complexity:
+            Time: O(n) where n is the subtree size
+            Space: O(depth) recursion
+        """
+
+        if node.kind == AST_BACKREF or node.kind == AST_LOOKAHEAD or node.kind == AST_LOOKBEHIND:
+            return True
+        if node.kind == AST_REPEAT and node.mode == REPEAT_POSSESSIVE:
+            return True
+        if node.child != None:
+            RegexAstNode childNode = node.child
+            if self.detectBacktrackingRequirement( childNode ):
+                return True
+        I64 childIndex = 0
+        while childIndex < node.children.length:
+            if self.detectBacktrackingRequirement( node.children.get( childIndex ) ):
+                return True
+            childIndex = childIndex + 1
+        return False
+
+    public function emitSave( self, ArrayList<BytecodeInstruction> instructions, I64 slotIndex ) -> Void:
+
+        """
+        Emit one OP_SAVE for a capture slot boundary.
+
+        Parameters:
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+            slotIndex (I64):
+                Capture slot number (2 * group, or 2 * group + 1).
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        BytecodeInstruction saveInstruction = new BytecodeInstruction( OP_SAVE )
+        saveInstruction.groupIndex = slotIndex
+        instructions.add( saveInstruction )
+
+    public function emitNode( self, RegexAstNode node, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit bytecode for one AST node into a stream.
+
+        Parameters:
+            node (RegexAstNode):
+                AST node to compile.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list (main stream or subprogram).
+
+        Complexity:
+            Time: O(n + q) over the subtree
+            Space: O(1) plus emitted instructions
+        """
+
+        if node.kind == AST_CHAR:
+            BytecodeInstruction charInstruction = new BytecodeInstruction( OP_CHAR )
+            charInstruction.charValue = node.charValue
+            charInstruction.auxFlags = self.auxForNode( node )
+            instructions.add( charInstruction )
+            return
+        if node.kind == AST_ANY:
+            BytecodeInstruction anyInstruction = new BytecodeInstruction( OP_ANY )
+            anyInstruction.auxFlags = self.auxForNode( node )
+            instructions.add( anyInstruction )
+            return
+        if node.kind == AST_CLASS:
+            BytecodeInstruction classInstruction = new BytecodeInstruction( OP_CLASS )
+            classInstruction.classIndex = node.classIndex
+            classInstruction.auxFlags = self.auxForNode( node )
+            instructions.add( classInstruction )
+            return
+        if node.kind == AST_SHORTHAND:
+            BytecodeInstruction shorthandInstruction = new BytecodeInstruction( OP_SHORTHAND )
+            shorthandInstruction.charValue = node.charValue
+            shorthandInstruction.auxFlags = self.auxForNode( node )
+            instructions.add( shorthandInstruction )
+            return
+        if node.kind == AST_ASSERT:
+            BytecodeInstruction assertInstruction = new BytecodeInstruction( OP_ASSERT )
+            assertInstruction.assertKind = node.assertKind
+            assertInstruction.auxFlags = self.auxForNode( node )
+            instructions.add( assertInstruction )
+            return
+        if node.kind == AST_BACKREF:
+            BytecodeInstruction backrefInstruction = new BytecodeInstruction( OP_BACKREF )
+            backrefInstruction.groupIndex = node.groupIndex
+            backrefInstruction.auxFlags = self.auxForNode( node )
+            instructions.add( backrefInstruction )
+            return
+        if node.kind == AST_GROUP:
+            if node.groupIndex >= 0:
+                self.emitSave( instructions, node.groupIndex * 2 )
+                if node.child != None:
+                    RegexAstNode groupChild = node.child
+                    self.emitNode( groupChild, instructions )
+                self.emitSave( instructions, node.groupIndex * 2 + 1 )
+            elif node.child != None:
+                RegexAstNode plainChild = node.child
+                self.emitNode( plainChild, instructions )
+            return
+        if node.kind == AST_SEQUENCE:
+            I64 sequenceIndex = 0
+            while sequenceIndex < node.children.length:
+                self.emitNode( node.children.get( sequenceIndex ), instructions )
+                sequenceIndex = sequenceIndex + 1
+            return
+        if node.kind == AST_ALTERNATION:
+            self.emitAlternation( node, instructions )
+            return
+        if node.kind == AST_REPEAT:
+            self.emitRepeat( node, instructions )
+            return
+        if node.kind == AST_LOOKAHEAD:
+            I64 aheadIndex = self.compileSubprogram( node )
+            BytecodeInstruction aheadInstruction = new BytecodeInstruction( OP_LOOKAHEAD_POS )
+            if node.positive == False:
+                aheadInstruction.opcode = OP_LOOKAHEAD_NEG
+            aheadInstruction.subprogramIndex = aheadIndex
+            instructions.add( aheadInstruction )
+            return
+        if node.kind == AST_LOOKBEHIND:
+            I64 behindIndex = self.compileSubprogram( node )
+            BytecodeInstruction behindInstruction = new BytecodeInstruction( OP_LOOKBEHIND_POS )
+            if node.positive == False:
+                behindInstruction.opcode = OP_LOOKBEHIND_NEG
+            behindInstruction.subprogramIndex = behindIndex
+            instructions.add( behindInstruction )
+            return
+
+    public function compileSubprogram( self, RegexAstNode node ) -> I64:
+
+        """
+        Compile a lookaround body into its own subprogram stream.
+
+        Parameters:
+            node (RegexAstNode):
+                Lookaround AST node holding the body in child.
+
+        Returns:
+            I64:
+                Index of the new subprogram in the program table.
+
+        Complexity:
+            Time: O(n) over the body
+            Space: O(m) emitted instructions
+        """
+
+        ArrayList<BytecodeInstruction> subInstructions = new ArrayList<BytecodeInstruction>()
+        if node.child != None:
+            RegexAstNode bodyNode = node.child
+            self.emitNode( bodyNode, subInstructions )
+        subInstructions.add( new BytecodeInstruction( OP_MATCH ) )
+        I64 subprogramIndex = self.program.subPrograms.length
+        self.program.subPrograms.add( subInstructions )
+        return subprogramIndex
+
+    public function emitAlternation( self, RegexAstNode node, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit an alternation as chained OP_SPLIT/OP_JMP blocks.
+
+        Parameters:
+            node (RegexAstNode):
+                AST_ALTERNATION node whose children are branches.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+
+        Complexity:
+            Time: O(n) over all branches
+            Space: O(b) where b is the branch count
+        """
+
+        ArrayList<I64> jumpPatches = new ArrayList<I64>()
+        I64 branchIndex = 0
+        while branchIndex < node.children.length - 1:
+            BytecodeInstruction splitInstruction = new BytecodeInstruction( OP_SPLIT )
+            I64 splitIndex = instructions.length
+            instructions.add( splitInstruction )
+            splitInstruction.targetX = instructions.length
+            self.emitNode( node.children.get( branchIndex ), instructions )
+            BytecodeInstruction jumpInstruction = new BytecodeInstruction( OP_JMP )
+            I64 jumpIndex = instructions.length
+            instructions.add( jumpInstruction )
+            jumpPatches.add( jumpIndex )
+            splitInstruction.targetY = instructions.length
+            branchIndex = branchIndex + 1
+        if node.children.length > 0:
+            self.emitNode( node.children.get( node.children.length - 1 ), instructions )
+        I64 endIndex = instructions.length
+        I64 patchIndex = 0
+        while patchIndex < jumpPatches.length:
+            instructions.get( jumpPatches.get( patchIndex ) ).targetX = endIndex
+            patchIndex = patchIndex + 1
+
+    public function emitRepeat( self, RegexAstNode node, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit a quantified node, wrapping possessive bodies atomically.
+
+        Parameters:
+            node (RegexAstNode):
+                AST_REPEAT node.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+
+        Complexity:
+            Time: O(q) where q is the expanded repetition count
+            Space: O(1) plus emitted instructions
+        """
+
+        if node.child == None:
+            return
+        RegexAstNode childNode = node.child
+        if node.mode == REPEAT_POSSESSIVE:
+            instructions.add( new BytecodeInstruction( OP_ATOMIC_BEGIN ) )
+            self.emitRepeatBody( childNode, node.minCount, node.maxCount, False, instructions )
+            instructions.add( new BytecodeInstruction( OP_ATOMIC_END ) )
+            return
+        self.emitRepeatBody( childNode, node.minCount, node.maxCount, node.mode == REPEAT_LAZY, instructions )
+
+    public function emitRepeatBody( self, RegexAstNode childNode, I64 minimumCount, I64 maximumCount, Boolean lazyMode, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit the expansion of one quantifier over its child.
+
+        Parameters:
+            childNode (RegexAstNode):
+                The quantified atom.
+            minimumCount (I64):
+                Required repetitions.
+            maximumCount (I64):
+                Maximum repetitions, -1 for unbounded.
+            lazyMode (Boolean):
+                Whether optional branches prefer skipping.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+
+        Complexity:
+            Time: O(q) where q is the expanded repetition count
+            Space: O(1) plus emitted instructions
+        """
+
+        if maximumCount == 0:
+            return
+        if maximumCount < 0:
+            if minimumCount <= 0:
+                self.emitStarLoop( childNode, lazyMode, instructions )
+                return
+            I64 requiredIndex = 1
+            while requiredIndex < minimumCount:
+                self.emitNode( childNode, instructions )
+                requiredIndex = requiredIndex + 1
+            self.emitNode( childNode, instructions )
+            self.emitPlusTail( childNode, lazyMode, instructions )
+            return
+        I64 requiredCopies = 0
+        while requiredCopies < minimumCount:
+            self.emitNode( childNode, instructions )
+            requiredCopies = requiredCopies + 1
+        self.emitOptionalCopies( childNode, maximumCount - minimumCount, lazyMode, instructions )
+
+    public function emitStarLoop( self, RegexAstNode childNode, Boolean lazyMode, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit a zero-or-more loop over a child atom.
+
+        Parameters:
+            childNode (RegexAstNode):
+                The loop body atom.
+            lazyMode (Boolean):
+                Whether the exit branch has priority.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+
+        Complexity:
+            Time: O(n) over the child
+            Space: O(1) plus emitted instructions
+        """
+
+        BytecodeInstruction splitInstruction = new BytecodeInstruction( OP_SPLIT )
+        I64 splitIndex = instructions.length
+        instructions.add( splitInstruction )
+        I64 bodyStartIndex = instructions.length
+        self.emitNode( childNode, instructions )
+        BytecodeInstruction jumpInstruction = new BytecodeInstruction( OP_JMP )
+        jumpInstruction.targetX = splitIndex
+        instructions.add( jumpInstruction )
+        I64 afterIndex = instructions.length
+        if lazyMode:
+            splitInstruction.targetX = afterIndex
+            splitInstruction.targetY = bodyStartIndex
+        else:
+            splitInstruction.targetX = bodyStartIndex
+            splitInstruction.targetY = afterIndex
+
+    public function emitPlusTail( self, RegexAstNode childNode, Boolean lazyMode, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit the loop tail of a one-or-more repetition whose first
+        copy has already been emitted.
+
+        Parameters:
+            childNode (RegexAstNode):
+                The loop body atom.
+            lazyMode (Boolean):
+                Whether the exit branch has priority.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+
+        Complexity:
+            Time: O(n) over the child
+            Space: O(1) plus emitted instructions
+        """
+
+        BytecodeInstruction splitInstruction = new BytecodeInstruction( OP_SPLIT )
+        I64 splitIndex = instructions.length
+        instructions.add( splitInstruction )
+        I64 bodyStartIndex = instructions.length
+        self.emitNode( childNode, instructions )
+        BytecodeInstruction jumpInstruction = new BytecodeInstruction( OP_JMP )
+        jumpInstruction.targetX = splitIndex
+        instructions.add( jumpInstruction )
+        I64 afterIndex = instructions.length
+        if lazyMode:
+            splitInstruction.targetX = afterIndex
+            splitInstruction.targetY = bodyStartIndex
+        else:
+            splitInstruction.targetX = bodyStartIndex
+            splitInstruction.targetY = afterIndex
+
+    public function emitOptionalCopies( self, RegexAstNode childNode, I64 copyCount, Boolean lazyMode, ArrayList<BytecodeInstruction> instructions ) -> Void:
+
+        """
+        Emit nested optional copies for bounded repetitions.
+
+        Parameters:
+            childNode (RegexAstNode):
+                The optional atom.
+            copyCount (I64):
+                How many optional copies remain.
+            lazyMode (Boolean):
+                Whether skipping has branch priority.
+            instructions (ArrayList<BytecodeInstruction>):
+                Target instruction list.
+
+        Complexity:
+            Time: O(copyCount * n) where n is the child size
+            Space: O(copyCount) recursion depth
+        """
+
+        if copyCount <= 0:
+            return
+        BytecodeInstruction splitInstruction = new BytecodeInstruction( OP_SPLIT )
+        instructions.add( splitInstruction )
+        I64 bodyStartIndex = instructions.length
+        self.emitNode( childNode, instructions )
+        self.emitOptionalCopies( childNode, copyCount - 1, lazyMode, instructions )
+        I64 afterIndex = instructions.length
+        if lazyMode:
+            splitInstruction.targetX = afterIndex
+            splitInstruction.targetY = bodyStartIndex
+        else:
+            splitInstruction.targetX = bodyStartIndex
+            splitInstruction.targetY = afterIndex
+
+export {
+    AUX_DOT_ALL,
+    AUX_IGNORE_CASE,
+    AUX_MULTILINE,
+    AUX_UNICODE,
+    BytecodeCompiler,
+    BytecodeInstruction,
+    CompiledProgram,
+    OP_ANY,
+    OP_ASSERT,
+    OP_ATOMIC_BEGIN,
+    OP_ATOMIC_END,
+    OP_BACKREF,
+    OP_CHAR,
+    OP_CLASS,
+    OP_JMP,
+    OP_LOOKAHEAD_NEG,
+    OP_LOOKAHEAD_POS,
+    OP_LOOKBEHIND_NEG,
+    OP_LOOKBEHIND_POS,
+    OP_MATCH,
+    OP_SAVE,
+    OP_SHORTHAND,
+    OP_SPLIT
+}
