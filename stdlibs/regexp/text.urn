@@ -1,0 +1,420 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/text.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# UTF-8 decoding and codepoint classification helpers shared by the
+# pattern parser and both regex virtual machines.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.text
+
+from uranite.collection.array-list import ArrayList
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import readByteAt, stringToPtr
+from uranite.regexp.errors import RegexSyntaxError
+
+public const I64 FLAG_IGNORE_CASE = 1
+"""Flag bit for case-insensitive matching (i)."""
+public const I64 FLAG_GLOBAL = 2
+"""Flag bit for global matching (g)."""
+public const I64 FLAG_MULTILINE = 4
+"""Flag bit for multiline anchors (m)."""
+public const I64 FLAG_DOT_ALL = 8
+"""Flag bit for dot-all matching (s)."""
+public const I64 FLAG_UNICODE = 16
+"""Flag bit for Unicode mode (u)."""
+public const I64 FLAG_EXTENDED = 32
+"""Flag bit for extended whitespace-ignoring mode (x)."""
+public const I64 FLAG_STICKY = 64
+"""Flag bit for sticky matching (y)."""
+
+public class DecodedText:
+
+    """
+    A string decoded into Unicode codepoints with a byte-offset table.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n) where n is the codepoint count
+    """
+
+    public ArrayList<I64> codepoints
+    """Decoded codepoints in order."""
+    public ArrayList<I64> byteOffsets
+    """Byte offset of each codepoint, plus a final end offset entry."""
+
+    public function DecodedText( self, ArrayList<I64> codepoints, ArrayList<I64> byteOffsets ) -> Void:
+
+        """
+        Store decoded codepoints and their byte offsets.
+
+        Parameters:
+            codepoints (ArrayList<I64>):
+                Decoded codepoints.
+            byteOffsets (ArrayList<I64>):
+                Byte offset per codepoint plus the final end offset.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.codepoints = codepoints
+        self.byteOffsets = byteOffsets
+
+public function decodeText( String content, Boolean strict ) -> DecodedText:
+
+    """
+    Decode a string into Unicode codepoints.
+
+    Parameters:
+        content (String):
+            The string to decode.
+        strict (Boolean):
+            When True, malformed UTF-8 raises RegexSyntaxError;
+            otherwise each malformed byte decodes as its own
+            codepoint equal to the byte value.
+
+    Returns:
+        DecodedText:
+            Codepoints and per-codepoint byte offsets.
+
+    Raises:
+        RegexSyntaxError:
+            When strict decoding encounters malformed UTF-8.
+
+    Complexity:
+        Time: O(n) where n is the byte length
+        Space: O(n)
+    """
+
+    ArrayList<I64> codepoints = new ArrayList<I64>()
+    ArrayList<I64> byteOffsets = new ArrayList<I64>()
+    I64 contentLength = stringLen( content )
+    I64 contentPointer = stringToPtr( content )
+    I64 byteIndex = 0
+    while byteIndex < contentLength:
+        I64 firstByte = readByteAt( contentPointer, byteIndex )
+        I64 codepoint = firstByte
+        I64 sequenceLength = 1
+        Boolean validSequence = True
+        if firstByte >= 194 and firstByte <= 223:
+            sequenceLength = 2
+            codepoint = firstByte - 192
+        elif firstByte >= 224 and firstByte <= 239:
+            sequenceLength = 3
+            codepoint = firstByte - 224
+        elif firstByte >= 240 and firstByte <= 244:
+            sequenceLength = 4
+            codepoint = firstByte - 240
+        elif firstByte >= 128:
+            validSequence = False
+        if validSequence and sequenceLength > 1:
+            I64 continuationIndex = 1
+            while continuationIndex < sequenceLength:
+                if byteIndex + continuationIndex >= contentLength:
+                    validSequence = False
+                    continuationIndex = sequenceLength
+                else:
+                    I64 continuationByte = readByteAt( contentPointer, byteIndex + continuationIndex )
+                    if continuationByte < 128 or continuationByte > 191:
+                        validSequence = False
+                        continuationIndex = sequenceLength
+                    else:
+                        codepoint = codepoint * 64 + ( continuationByte - 128 )
+                        continuationIndex = continuationIndex + 1
+            if validSequence and sequenceLength == 3 and codepoint < 2048:
+                validSequence = False
+            if validSequence and sequenceLength == 4 and codepoint < 65536:
+                validSequence = False
+            if validSequence and codepoint >= 55296 and codepoint <= 57343:
+                validSequence = False
+            if validSequence and codepoint > 1114111:
+                validSequence = False
+        if validSequence == False:
+            if strict:
+                raise new RegexSyntaxError( "invalid UTF-8 sequence", byteIndex )
+            codepoint = firstByte
+            sequenceLength = 1
+        byteOffsets.add( byteIndex )
+        codepoints.add( codepoint )
+        byteIndex = byteIndex + sequenceLength
+    byteOffsets.add( contentLength )
+    return new DecodedText( codepoints, byteOffsets )
+
+public function foldLower( I64 codepoint ) -> I64:
+
+    """
+    Map a codepoint to its simple lowercase folding.
+
+    Parameters:
+        codepoint (I64):
+            The codepoint to fold.
+
+    Returns:
+        I64:
+            The lowercase-folded codepoint (ASCII, Latin-1, Greek,
+            and Cyrillic ranges; identity outside those ranges).
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if codepoint >= 65 and codepoint <= 90:
+        return codepoint + 32
+    if codepoint >= 192 and codepoint <= 214:
+        return codepoint + 32
+    if codepoint >= 913 and codepoint <= 929:
+        return codepoint + 32
+    if codepoint == 931:
+        return 963
+    if codepoint >= 1040 and codepoint <= 1071:
+        return codepoint + 32
+    return codepoint
+
+public function foldUpper( I64 codepoint ) -> I64:
+
+    """
+    Map a codepoint to its simple uppercase folding.
+
+    Parameters:
+        codepoint (I64):
+            The codepoint to fold.
+
+    Returns:
+        I64:
+            The uppercase-folded codepoint (ASCII, Latin-1, Greek,
+            and Cyrillic ranges; identity outside those ranges).
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if codepoint >= 97 and codepoint <= 122:
+        return codepoint - 32
+    if codepoint >= 224 and codepoint <= 246:
+        return codepoint - 32
+    if codepoint >= 945 and codepoint <= 961:
+        return codepoint - 32
+    if codepoint == 963:
+        return 931
+    if codepoint >= 1072 and codepoint <= 1103:
+        return codepoint - 32
+    return codepoint
+
+public function codepointsEqual( I64 first, I64 second, Boolean ignoreCase ) -> Boolean:
+
+    """
+    Compare two codepoints, optionally case-insensitively.
+
+    Parameters:
+        first (I64):
+            First codepoint.
+        second (I64):
+            Second codepoint.
+        ignoreCase (Boolean):
+            Whether to fold case before comparing.
+
+    Returns:
+        Boolean:
+            True when the codepoints are equal under the folding.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if first == second:
+        return True
+    if ignoreCase == False:
+        return False
+    return foldLower( first ) == foldLower( second )
+
+public function isDigitCodepoint( I64 codepoint, Boolean unicode ) -> Boolean:
+
+    """
+    Test whether a codepoint is a digit.
+
+    Parameters:
+        codepoint (I64):
+            The codepoint to test.
+        unicode (Boolean):
+            Whether Unicode digit ranges count as digits.
+
+    Returns:
+        Boolean:
+            True for ASCII digits, plus selected Unicode decimal
+            digit blocks when unicode is set.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if codepoint >= 48 and codepoint <= 57:
+        return True
+    if unicode == False:
+        return False
+    if codepoint >= 1632 and codepoint <= 1641:
+        return True
+    if codepoint >= 1776 and codepoint <= 1785:
+        return True
+    if codepoint >= 2406 and codepoint <= 2415:
+        return True
+    if codepoint >= 65296 and codepoint <= 65305:
+        return True
+    return False
+
+public function isSpaceCodepoint( I64 codepoint, Boolean unicode ) -> Boolean:
+
+    """
+    Test whether a codepoint is whitespace.
+
+    Parameters:
+        codepoint (I64):
+            The codepoint to test.
+        unicode (Boolean):
+            Whether Unicode space separators count as whitespace.
+
+    Returns:
+        Boolean:
+            True for ASCII whitespace, plus Unicode spaces when set.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if codepoint == 32 or codepoint == 9 or codepoint == 10 or codepoint == 11 or codepoint == 12 or codepoint == 13:
+        return True
+    if unicode == False:
+        return False
+    if codepoint == 160 or codepoint == 5760 or codepoint == 8232 or codepoint == 8233 or codepoint == 8239 or codepoint == 8287 or codepoint == 12288:
+        return True
+    if codepoint >= 8192 and codepoint <= 8202:
+        return True
+    return False
+
+public function isWordCodepoint( I64 codepoint, Boolean unicode ) -> Boolean:
+
+    """
+    Test whether a codepoint is a word character.
+
+    Parameters:
+        codepoint (I64):
+            The codepoint to test.
+        unicode (Boolean):
+            Whether non-ASCII letters count as word characters.
+
+    Returns:
+        Boolean:
+            True for ASCII letters, digits, and underscore, plus
+            non-ASCII codepoints outside whitespace and punctuation
+            blocks when unicode is set.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if codepoint >= 48 and codepoint <= 57:
+        return True
+    if codepoint >= 65 and codepoint <= 90:
+        return True
+    if codepoint >= 97 and codepoint <= 122:
+        return True
+    if codepoint == 95:
+        return True
+    if unicode == False:
+        return False
+    if codepoint < 128:
+        return False
+    if isSpaceCodepoint( codepoint, True ):
+        return False
+    if codepoint >= 8192 and codepoint <= 8303:
+        return False
+    if codepoint >= 9728 and codepoint <= 9983:
+        return False
+    if codepoint >= 12288 and codepoint <= 12351:
+        return False
+    if codepoint >= 65024 and codepoint <= 65103:
+        return False
+    if codepoint >= 65281 and codepoint <= 65295:
+        return False
+    return True
+
+public function shorthandMatches( I64 shorthandCode, I64 codepoint, Boolean unicode ) -> Boolean:
+
+    """
+    Test a codepoint against a shorthand class escape.
+
+    Parameters:
+        shorthandCode (I64):
+            ASCII code of the escape letter: d, D, w, W, s, or S.
+        codepoint (I64):
+            The codepoint to test.
+        unicode (Boolean):
+            Whether Unicode-aware class definitions apply.
+
+    Returns:
+        Boolean:
+            True when the codepoint belongs to the shorthand class.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if shorthandCode == 100:
+        return isDigitCodepoint( codepoint, unicode )
+    if shorthandCode == 68:
+        return isDigitCodepoint( codepoint, unicode ) == False
+    if shorthandCode == 119:
+        return isWordCodepoint( codepoint, unicode )
+    if shorthandCode == 87:
+        return isWordCodepoint( codepoint, unicode ) == False
+    if shorthandCode == 115:
+        return isSpaceCodepoint( codepoint, unicode )
+    if shorthandCode == 83:
+        return isSpaceCodepoint( codepoint, unicode ) == False
+    return False
+
+export {
+    DecodedText,
+    FLAG_DOT_ALL,
+    FLAG_EXTENDED,
+    FLAG_GLOBAL,
+    FLAG_IGNORE_CASE,
+    FLAG_MULTILINE,
+    FLAG_STICKY,
+    FLAG_UNICODE,
+    codepointsEqual,
+    decodeText,
+    foldLower,
+    foldUpper,
+    isDigitCodepoint,
+    isSpaceCodepoint,
+    isWordCodepoint,
+    shorthandMatches
+}
