@@ -1969,6 +1969,15 @@ namespace uranite::ir::mir {
 						hir::HIRIdentifier& genIdent = static_cast<hir::HIRIdentifier&>( *genCall.calleeExpression );
 						generatorFuncName = genIdent.identifierName;
 					}
+					else if( genCall.calleeExpression != nullptr &&
+						genCall.calleeExpression->nodeKind == hir::HIRNodeKind::MethodCall ) {
+						hir::HIRMethodCall& calleeMethodCall = static_cast<hir::HIRMethodCall&>( *genCall.calleeExpression );
+						generatorFuncName = this->resolveMethodGeneratorBaseName( calleeMethodCall );
+					}
+				}
+				else if( hirLoop.iterableExpression->nodeKind == hir::HIRNodeKind::MethodCall ) {
+					hir::HIRMethodCall& methodCall = static_cast<hir::HIRMethodCall&>( *hirLoop.iterableExpression );
+					generatorFuncName = this->resolveMethodGeneratorBaseName( methodCall );
 				}
 				bool genHasDualVariable = hirLoop.loopVariableName2.empty() == false;
 				semantic::TypeSharedPointer yieldType = nullptr;
@@ -3632,6 +3641,29 @@ namespace uranite::ir::mir {
 				constantInstruction.destinationVariable = resultVariable;
 				return this->emitInstruction( constantInstruction );
 			}
+			case hir::HIRNodeKind::RegexLiteral: {
+				hir::HIRRegexLiteral& regexLiteral = static_cast<hir::HIRRegexLiteral&>( *hirExpression );
+				semantic::TypeSharedPointer regexType = regexLiteral.resolvedType;
+				if( regexType == nullptr && this->typeRegistry != nullptr ) {
+					regexType = this->typeRegistry->lookupType( semantic::qualname::classes::regexp::Qualified );
+					if( regexType == nullptr ) {
+						regexType = this->typeRegistry->lookupType( semantic::qualname::classes::regexp::Name );
+					}
+				}
+				if( regexType == nullptr ) {
+					this->diagnosticEngine.error(
+						regexLiteral.sourceLocation,
+						"regex literal requires type \"uranite.regexp.regexp.RegExp\"; import it with \"from uranite.regexp.regexp import RegExp\""
+					);
+					return INVALID_VARIABLE_IDENTIFIER;
+				}
+				semantic::TypeSharedPointer stringType = this->typeRegistry != nullptr ? this->typeRegistry->getString() : nullptr;
+				std::vector<std::pair<std::string, hir::HIRNodeSharedPointer>> constructorArguments;
+				constructorArguments.push_back( { semantic::qualname::fields::Other, std::make_shared<hir::HIRStringLiteral>( regexLiteral.patternValue, stringType, regexLiteral.sourceLocation ) } );
+				constructorArguments.push_back( { semantic::qualname::fields::Other, std::make_shared<hir::HIRStringLiteral>( regexLiteral.flagsValue, stringType, regexLiteral.sourceLocation ) } );
+				hir::HIRConstruct regexConstruct( regexType, std::move( constructorArguments ), regexLiteral.sourceLocation );
+				return this->lowerConstruct( regexConstruct );
+			}
 			case hir::HIRNodeKind::CharLiteral: {
 				hir::HIRCharLiteral& charLiteral = static_cast<hir::HIRCharLiteral&>( *hirExpression );
 				MIRInstruction constantInstruction( MIRInstructionKind::ConstantChar );
@@ -5175,7 +5207,7 @@ namespace uranite::ir::mir {
 			return this->emitInstruction( callInstruction );
 		}
 		MIRInstructionKind instructionKind = MIRInstructionKind::NoOperation;
-		auto isFloatType = []( const semantic::TypeSharedPointer& type ) -> bool {
+		std::function<bool( const semantic::TypeSharedPointer& )> isFloatType = []( const semantic::TypeSharedPointer& type ) -> bool {
 			return type != nullptr &&
 				( type->kind == semantic::Type::Kind::Float ||
 				  ( type->kind == semantic::Type::Kind::Class &&
@@ -5201,18 +5233,18 @@ namespace uranite::ir::mir {
 				isFloatOperation = isFloatType( this->currentFunction->variableDescriptorTable[rightVariable].variableType );
 			}
 		}
-		auto isStringType = []( const semantic::TypeSharedPointer& type ) -> bool {
+		std::function<bool( const semantic::TypeSharedPointer& )> isStringType = []( const semantic::TypeSharedPointer& type ) -> bool {
 			return type != nullptr &&
 				( type->kind == semantic::Type::Kind::String ||
 				  ( type->kind == semantic::Type::Kind::Class && type->name == semantic::qualname::classes::string::Name ) );
 		};
-		auto isStringHIRNode = [&]( const hir::HIRNodeSharedPointer& node ) -> bool {
+		std::function<bool( const hir::HIRNodeSharedPointer& )> isStringHIRNode = [&]( const hir::HIRNodeSharedPointer& node ) -> bool {
 			if( node == nullptr ) { return false; }
 			if( node->nodeKind == hir::HIRNodeKind::StringLiteral ) { return true; }
 			if( isStringType( node->resolvedType ) ) { return true; }
 			return false;
 		};
-		auto isStringMIRVariable = [&]( MIRVariableIdentifier variable ) -> bool {
+		std::function<bool( MIRVariableIdentifier )> isStringMIRVariable = [&]( MIRVariableIdentifier variable ) -> bool {
 			std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::iterator descriptorIterator = this->currentFunction->variableDescriptorTable.find( variable );
 			if( descriptorIterator != this->currentFunction->variableDescriptorTable.end() ) {
 				return isStringType( descriptorIterator->second.variableType );
@@ -5713,6 +5745,34 @@ namespace uranite::ir::mir {
 			return resultVariable;
 		}
 		return this->emitInstruction( callInstruction );
+	}
+	
+	std::string MIRLowering::resolveMethodGeneratorBaseName( hir::HIRMethodCall& methodCall ) {
+		std::string ownerClassName;
+		if( methodCall.receiverObject != nullptr ) {
+			semantic::TypeSharedPointer receiverType = methodCall.receiverObject->resolvedType;
+			if( receiverType == nullptr &&
+				methodCall.receiverObject->nodeKind == hir::HIRNodeKind::Identifier ) {
+				hir::HIRIdentifier& ident = static_cast<hir::HIRIdentifier&>( *methodCall.receiverObject );
+				std::unordered_map<std::string, MIRVariableIdentifier>::iterator variableLookup = this->variableNameMap.find( ident.identifierName );
+				if( variableLookup != this->variableNameMap.end() &&
+					this->currentFunction != nullptr ) {
+					std::unordered_map<MIRVariableIdentifier, MIRVariableDescriptor>::const_iterator descriptorLookup = this->currentFunction->variableDescriptorTable.find( variableLookup->second );
+					if( descriptorLookup != this->currentFunction->variableDescriptorTable.end() &&
+						descriptorLookup->second.variableType != nullptr ) {
+						receiverType = descriptorLookup->second.variableType;
+					}
+				}
+			}
+			if( receiverType != nullptr ) {
+				ownerClassName = receiverType->qualified.empty() == false ? receiverType->qualified : receiverType->name;
+				size_t genericPosition = ownerClassName.find( '<' );
+				if( genericPosition != std::string::npos ) {
+					ownerClassName = ownerClassName.substr( 0, genericPosition );
+				}
+			}
+		}
+		return fmt::format( "{}.{}", ownerClassName, methodCall.methodName );
 	}
 	
 	MIRVariableIdentifier MIRLowering::lowerMethodCall( hir::HIRMethodCall& hirMethodCall ) {
