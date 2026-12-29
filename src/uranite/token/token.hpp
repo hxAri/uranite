@@ -396,6 +396,9 @@ namespace uranite::token {
 		/** @brief The raw lexeme string captured from the source text. */
 		std::string value;
 		
+		/** @brief Regex literal flags captured after the closing slash; empty for non-regex tokens. */
+		std::string flags;
+		
 		/**
 		 * @brief Default constructor.
 		 * Initializes the token as an End-Of-File (`Type::Eof`) marker with an empty source and null value.
@@ -416,10 +419,12 @@ namespace uranite::token {
 		Token(
 			Type type,
 			const lookup::SourceSharedPointer& source,
-			const std::string& value
+			const std::string& value,
+			const std::string& flags = ""
 		) : type( type ),
 			source( source ),
-			value( value ) {
+			value( value ),
+			flags( flags ) {
 		}
 		
 		/**
