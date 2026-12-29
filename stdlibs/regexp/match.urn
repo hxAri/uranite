@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-04 00:20
+# @update 2026-12-29 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/match.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -16,20 +16,40 @@
 # the Free Software Foundation, either version 3 of the License, or
 # any later version.
 #
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
 
 package uranite.regexp.match
 
+from uranite.collection.array-list import ArrayList
+from uranite.collection.hash-map import HashMap
 from uranite.functions.builtin import substring
+from uranite.io.syscall import stringLen
+from uranite.os.arch.native.memory import readByteAt, stringToPtr
+from uranite.regexp.errors import RegExpError
 
 public class Match:
 
     """
     Result of a regex match operation. Contains the original text,
-    the start and end positions of the matched region, and whether
-    a match was found at all.
+    the start and end positions of the matched region, every capture
+    slot as byte offsets into the original text, the names of named
+    capture groups, and whether a match was found at all.
+
+    Capture slots are indexed by group number: slot 0 is the whole
+    match, slots 1..N are the capturing groups in opening-parenthesis
+    order. A slot holding -1 for its start did not participate in the
+    match and yields None (not an empty string) from group accessors.
+
+    Complexity:
+        Time: O(1)
+        Space: O(g) where g is the number of capture groups
     """
 
     public String text
@@ -40,10 +60,17 @@ public class Match:
     """Byte offset where the match ends (exclusive)."""
     public Boolean matched
     """Whether a match was found."""
+    public ArrayList<I64> captureStarts
+    """Byte-offset start per capture slot, or -1 when the group did not participate."""
+    public ArrayList<I64> captureEnds
+    """Byte-offset end per capture slot, or -1 when the group did not participate."""
+    public ArrayList<String> groupNames
+    """Capture group names in group order; group i (1-based) is at index i - 1, empty when unnamed."""
 
     public function Match( self, String text, I64 start, I64 end, Boolean matched ) -> Void:
+
         """
-        Construct a match result.
+        Construct a match result without capture detail beyond group 0.
 
         Parameters:
             text (String):
@@ -54,41 +81,459 @@ public class Match:
                 Byte offset where the match ends.
             matched (Boolean):
                 Whether a match was found.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
         """
+
         self.text = text
         self.start = start
         self.end = end
         self.matched = matched
+        self.captureStarts = new ArrayList<I64>()
+        self.captureEnds = new ArrayList<I64>()
+        self.groupNames = new ArrayList<String>()
+        if matched:
+            self.captureStarts.add( start )
+            self.captureEnds.add( end )
+        else:
+            self.captureStarts.add( -1 )
+            self.captureEnds.add( -1 )
+
+    public function Match( self, String text, I64 start, I64 end, Boolean matched, ArrayList<I64> captureStarts, ArrayList<I64> captureEnds, ArrayList<String> groupNames ) -> Void:
+
+        """
+        Construct a match result with full capture detail.
+
+        Parameters:
+            text (String):
+                The original input text.
+            start (I64):
+                Byte offset where the match begins.
+            end (I64):
+                Byte offset where the match ends.
+            matched (Boolean):
+                Whether a match was found.
+            captureStarts (ArrayList<I64>):
+                Byte-offset start per capture slot, slot 0 first.
+            captureEnds (ArrayList<I64>):
+                Byte-offset end per capture slot, slot 0 first.
+            groupNames (ArrayList<String>):
+                Capture group names in group order, empty string when unnamed.
+
+        Complexity:
+            Time: O(1)
+            Space: O(g) where g is the number of capture groups
+        """
+
+        self.text = text
+        self.start = start
+        self.end = end
+        self.matched = matched
+        self.captureStarts = captureStarts
+        self.captureEnds = captureEnds
+        self.groupNames = groupNames
 
     public function group( self ) -> String:
+
         """
         Extract the matched substring from the original text.
 
         Returns:
-            The substring from start to end of the match.
+            String:
+                The substring from start to end of the match, or an
+                empty string when no match was found.
+
+        Complexity:
+            Time: O(n) where n is the matched length
+            Space: O(n)
         """
+
         return substring( self.text, self.start, self.end )
 
+    public function value( self ) -> String:
+
+        """
+        Return the whole matched text (group 0).
+
+        Returns:
+            String:
+                The substring from start to end of the match.
+
+        Complexity:
+            Time: O(n) where n is the matched length
+            Space: O(n)
+        """
+
+        return self.group()
+
+    public function text( self ) -> String:
+
+        """
+        Return the original input text that was searched.
+
+        Returns:
+            String:
+                The searched input text.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.text
+
+    public function start( self ) -> I64:
+
+        """
+        Return the byte offset where the match begins.
+
+        Returns:
+            I64:
+                Inclusive byte offset of the match start.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.start
+
+    public function end( self ) -> I64:
+
+        """
+        Return the byte offset where the match ends.
+
+        Returns:
+            I64:
+                Exclusive byte offset of the match end.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.end
+
     public function length( self ) -> I64:
+
         """
         Return the length of the matched region in bytes.
 
         Returns:
-            The number of bytes in the match (end - start).
+            I64:
+                The number of bytes in the match (end - start).
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
         """
+
         return self.end - self.start
 
+    public function groupCount( self ) -> I64:
+
+        """
+        Return the number of capturing groups, excluding group 0.
+
+        Returns:
+            I64:
+                The capturing group count.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 slotCount = self.captureStarts.length
+        if slotCount <= 1:
+            return 0
+        return slotCount - 1
+
+    public function group( self, I64 index ) -> ?String:
+
+        """
+        Return the text captured by a numbered group.
+
+        Parameters:
+            index (I64):
+                Group number; 0 is the whole match, 1..N are captures.
+
+        Returns:
+            ?String:
+                The captured substring, or None when the group did not
+                participate in the match.
+
+        Raises:
+            RegExpError:
+                When index is negative or exceeds the group count.
+
+        Complexity:
+            Time: O(n) where n is the captured length
+            Space: O(n)
+        """
+
+        if index < 0 or index > self.groupCount():
+            raise new RegExpError( "capture group index out of range", index )
+        I64 groupStart = self.captureStarts.get( index )
+        I64 groupEnd = self.captureEnds.get( index )
+        if groupStart < 0 or groupEnd < 0:
+            return None
+        return substring( self.text, groupStart, groupEnd )
+
+    public function namedGroup( self, String name ) -> ?String:
+
+        """
+        Return the text captured by a named group.
+
+        Parameters:
+            name (String):
+                The capture group name from a (?<name>...) group.
+
+        Returns:
+            ?String:
+                The captured substring, or None when the named group
+                did not participate in the match.
+
+        Raises:
+            RegExpError:
+                When no group carries the given name.
+
+        Complexity:
+            Time: O(g * n) where g is the group count and n the name length
+            Space: O(n)
+        """
+
+        I64 position = 0
+        while position < self.groupNames.length:
+            if self.groupNames.get( position ) == name:
+                return self.group( position + 1 )
+            position = position + 1
+        raise new RegExpError( "unknown capture group name", 0 )
+
+    public function groupStart( self, I64 index ) -> I64:
+
+        """
+        Return the byte offset where a captured group starts.
+
+        Parameters:
+            index (I64):
+                Group number; 0 is the whole match.
+
+        Returns:
+            I64:
+                Inclusive byte offset, or -1 when the group did not
+                participate in the match.
+
+        Raises:
+            RegExpError:
+                When index is negative or exceeds the group count.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if index < 0 or index > self.groupCount():
+            raise new RegExpError( "capture group index out of range", index )
+        return self.captureStarts.get( index )
+
+    public function groupEnd( self, I64 index ) -> I64:
+
+        """
+        Return the byte offset where a captured group ends.
+
+        Parameters:
+            index (I64):
+                Group number; 0 is the whole match.
+
+        Returns:
+            I64:
+                Exclusive byte offset, or -1 when the group did not
+                participate in the match.
+
+        Raises:
+            RegExpError:
+                When index is negative or exceeds the group count.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if index < 0 or index > self.groupCount():
+            raise new RegExpError( "capture group index out of range", index )
+        return self.captureEnds.get( index )
+
+    public function groups( self ) -> ArrayList<?String>:
+
+        """
+        Return every capture group value in group order.
+
+        Returns:
+            ArrayList<?String>:
+                One entry per capturing group (excluding group 0);
+                None marks a group that did not participate.
+
+        Complexity:
+            Time: O(n * g) where n is the average captured length
+            Space: O(n * g)
+        """
+
+        ArrayList<?String> results = new ArrayList<?String>()
+        I64 position = 1
+        while position <= self.groupCount():
+            results.add( self.group( position ) )
+            position = position + 1
+        return results
+
+    public function namedGroups( self ) -> HashMap<String, String>:
+
+        """
+        Return every named capture group by name.
+
+        Returns:
+            HashMap<String, String>:
+                Named group values for groups that participated in
+                the match; named groups that did not participate are
+                omitted (test with containsKey).
+
+        Complexity:
+            Time: O(g * n) where g is the group count
+            Space: O(g * n)
+        """
+
+        HashMap<String, String> results = new HashMap<String, String>()
+        I64 position = 0
+        while position < self.groupNames.length:
+            String groupName = self.groupNames.get( position )
+            if groupName != "":
+                ?String namedValue = self.group( position + 1 )
+                if namedValue != None:
+                    results.set( groupName, namedValue )
+            position = position + 1
+        return results
+
+    public function expand( self, String template ) -> String:
+
+        """
+        Expand a replacement template against this match.
+
+        Supported references are $0 and $& for the whole match,
+        $1 through $N for numbered groups (a two-digit reference is
+        used only when that group exists, otherwise the first digit
+        is taken as the group and the second stays literal), ${name}
+        for named groups, and $$ for a literal dollar sign. A group
+        that exists but did not participate expands to the empty
+        string. A lone trailing dollar sign stays literal.
+
+        Parameters:
+            template (String):
+                The replacement template text.
+
+        Returns:
+            String:
+                The template with every reference substituted.
+
+        Raises:
+            RegExpError:
+                When the template references a group number or name
+                that does not exist in this match.
+
+        Complexity:
+            Time: O(n + m) where n is the template length and m the total expanded length
+            Space: O(m)
+        """
+
+        String result = ""
+        I64 templateLength = stringLen( template )
+        I64 position = 0
+        while position < templateLength:
+            I64 currentByte = 0
+            if templateLength > 0:
+                currentByte = self.byteAt( template, position )
+            if currentByte == 36 and position + 1 < templateLength:
+                I64 nextByte = self.byteAt( template, position + 1 )
+                if nextByte == 36:
+                    result = result + "$"
+                    position = position + 2
+                elif nextByte == 38:
+                    result = result + self.group()
+                    position = position + 2
+                elif nextByte == 123:
+                    I64 nameStart = position + 2
+                    I64 nameEnd = nameStart
+                    while nameEnd < templateLength and self.byteAt( template, nameEnd ) != 125:
+                        nameEnd = nameEnd + 1
+                    if nameEnd >= templateLength:
+                        raise new RegExpError( "unterminated ${name} reference in replacement template", position )
+                    String groupName = substring( template, nameStart, nameEnd )
+                    ?String namedValue = self.namedGroup( groupName )
+                    if namedValue != None:
+                        result = result + namedValue
+                    position = nameEnd + 1
+                elif nextByte >= 48 and nextByte <= 57:
+                    I64 firstDigit = nextByte - 48
+                    I64 chosenGroup = firstDigit
+                    I64 consumed = 2
+                    if position + 2 < templateLength:
+                        I64 secondByte = self.byteAt( template, position + 2 )
+                        if secondByte >= 48 and secondByte <= 57:
+                            I64 twoDigitGroup = firstDigit * 10 + ( secondByte - 48 )
+                            if twoDigitGroup <= self.groupCount():
+                                chosenGroup = twoDigitGroup
+                                consumed = 3
+                    if chosenGroup > self.groupCount():
+                        raise new RegExpError( "replacement template references undefined capture group", position )
+                    ?String groupValue = self.group( chosenGroup )
+                    if groupValue != None:
+                        result = result + groupValue
+                    position = position + consumed
+                else:
+                    result = result + "$"
+                    position = position + 1
+            else:
+                result = result + substring( template, position, position + 1 )
+                position = position + 1
+        return result
+
+    public function byteAt( self, String content, I64 index ) -> I64:
+
+        """
+        Read one byte of a string by byte offset.
+
+        Parameters:
+            content (String):
+                The string to read.
+            index (I64):
+                Zero-based byte offset.
+
+        Returns:
+            I64:
+                The unsigned byte value at the offset.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return readByteAt( stringToPtr( content ), index )
+
 public function noMatch() -> Match:
+
     """
     Create a Match representing no match found.
 
     Returns:
-        A Match with matched set to False, empty text, and zero positions.
-    
+        Match:
+            A Match with matched set to False, empty text, and zero positions.
+
     Complexity:
         Time: O(1)
         Space: O(1)
     """
+
     return new Match( "", 0, 0, False )
 
 export {
