@@ -257,6 +257,11 @@ namespace uranite::ir::hir {
 				this->outputStream << " \"" << literal.stringValue << "\"" << std::endl;
 				break;
 			}
+			case HIRNodeKind::RegexLiteral: {
+				HIRRegexLiteral& literal = static_cast<HIRRegexLiteral&>( *node );
+				this->outputStream << " /" << literal.patternValue << "/" << literal.flagsValue << std::endl;
+				break;
+			}
 			case HIRNodeKind::Identifier: {
 				HIRIdentifier& identifier = static_cast<HIRIdentifier&>( *node );
 				this->outputStream << " \"" << identifier.identifierName << "\"" << std::endl;
@@ -351,6 +356,7 @@ namespace uranite::ir::hir {
 			case HIRNodeKind::FloatLiteral: return "FloatLiteral";
 			case HIRNodeKind::BooleanLiteral: return "BooleanLiteral";
 			case HIRNodeKind::StringLiteral: return "StringLiteral";
+		case HIRNodeKind::RegexLiteral: return "RegexLiteral";
 			case HIRNodeKind::CharLiteral: return "CharLiteral";
 			case HIRNodeKind::NoneLiteral: return "NoneLiteral";
 			case HIRNodeKind::Identifier: return "Identifier";
