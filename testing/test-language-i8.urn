@@ -1,41 +1,41 @@
-package testing
+package uranite.testing.test-language-i8
 
 from uranite.io.console import putsln
 from uranite.language.i8 import I8
 from uranite.language.int import Int
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.testing.assertions import assertEqI64, assertTrue
 
 public function main() -> I32:
     putsln( "I8 Tests" )
     I8 a = new I8( 42 )
     I8 b = new I8( 10 )
-    assertEqualI64( 42, a.getValue(), "getValue" )
+    assertEqI64( 42, a.getValue(), "getValue" )
     putsln( "getValue OK" )
     Int sum = a.add( b )
-    assertEqualI64( 52, sum.getValue(), "add" )
+    assertEqI64( 52, sum.getValue(), "add" )
     Int diff = a.subtract( b )
-    assertEqualI64( 32, diff.getValue(), "subtract" )
+    assertEqI64( 32, diff.getValue(), "subtract" )
     Int prod = a.multiply( b )
-    assertEqualI64( 420, prod.getValue(), "multiply" )
+    assertEqI64( 420, prod.getValue(), "multiply" )
     Int quot = a.divide( b )
-    assertEqualI64( 4, quot.getValue(), "divide" )
+    assertEqI64( 4, quot.getValue(), "divide" )
     Int mod = a.modulo( b )
-    assertEqualI64( 2, mod.getValue(), "modulo" )
+    assertEqI64( 2, mod.getValue(), "modulo" )
     putsln( "arithmetic OK" )
     I8 neg = new I8( -5 )
     Int absVal = neg.abs()
-    assertEqualI64( 5, absVal.getValue(), "abs" )
+    assertEqI64( 5, absVal.getValue(), "abs" )
     Int negated = a.negate()
-    assertEqualI64( -42, negated.getValue(), "negate" )
+    assertEqI64( -42, negated.getValue(), "negate" )
     putsln( "abs/negate OK" )
     I8 c = new I8( 42 )
     assertTrue( a.equals( c ), "equals" )
-    assertEqualI64( 1, a.compareTo( b ), "compareTo" )
+    assertEqI64( 1, a.compareTo( b ), "compareTo" )
     putsln( "equals/compareTo OK" )
     Int minVal = a.min( b )
-    assertEqualI64( 10, minVal.getValue(), "min" )
+    assertEqI64( 10, minVal.getValue(), "min" )
     Int maxVal = a.max( b )
-    assertEqualI64( 42, maxVal.getValue(), "max" )
+    assertEqI64( 42, maxVal.getValue(), "max" )
     putsln( "min/max OK" )
     putsln( "All I8 tests passed" )
     return 0
