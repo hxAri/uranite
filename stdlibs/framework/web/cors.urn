@@ -1,0 +1,80 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/cors.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# CORS middleware for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.cors
+
+from uranite.framework.web.middleware import Middleware
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+
+public class CorsMiddleware extends Middleware:
+
+    """
+    Adds CORS headers to responses.
+    """
+
+    public String allowOrigin
+
+    public function CorsMiddleware( self, String allowOrigin ) -> Void:
+
+        """
+        Construct CORS middleware.
+
+        Parameters:
+            allowOrigin (String):
+                Allowed origin value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent()
+        self.allowOrigin = allowOrigin
+
+    public function handle( self, Request request, Response response ) -> Boolean:
+
+        """
+        Add CORS headers.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+            response (Response):
+                Response to mutate.
+
+        Returns:
+            Boolean:
+                True to continue.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        response.setHeader( "Access-Control-Allow-Origin", self.allowOrigin )
+        response.setHeader( "Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS" )
+        response.setHeader( "Access-Control-Allow-Headers", "Content-Type,Authorization" )
+        return True
+
+export {
+    CorsMiddleware
+}
