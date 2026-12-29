@@ -1,0 +1,82 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/auth.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Authentication middleware for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.auth
+
+from uranite.framework.web.middleware import Middleware
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+
+public class AuthMiddleware extends Middleware:
+
+    """
+    Simple token authentication middleware.
+    """
+
+    public String expectedToken
+
+    public function AuthMiddleware( self, String expectedToken ) -> Void:
+
+        """
+        Construct auth middleware.
+
+        Parameters:
+            expectedToken (String):
+                Expected bearer token value.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent()
+        self.expectedToken = expectedToken
+
+    public function handle( self, Request request, Response response ) -> Boolean:
+
+        """
+        Validate Authorization header.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+            response (Response):
+                Response to mutate on failure.
+
+        Returns:
+            Boolean:
+                True when authorized.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        String token = request.getHeader( "Authorization" )
+        if token == self.expectedToken:
+            return True
+        response.setStatus( 401 )
+        response.setBody( "Unauthorized" )
+        return False
+
+export {
+    AuthMiddleware
+}
