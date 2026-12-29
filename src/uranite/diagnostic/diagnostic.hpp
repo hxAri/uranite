@@ -34,6 +34,8 @@ namespace uranite::diagnostic {
 	enum class Level {
 		Error,
 		Fatal,
+		ModuleNotFoundError,
+		NameError,
 		Note,
 		Warning
 	};
