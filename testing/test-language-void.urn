@@ -1,7 +1,7 @@
-package testing
+package uranite.testing.test-language-void
 
 from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64
+from uranite.testing.assertions import assertEqI64
 
 public class VoidTestState:
     public static I64 callCount = 0
@@ -14,7 +14,7 @@ public function doSomething( Int x ) -> Void:
 
 public function sideEffect( Int a, Int b ) -> Void:
     I64 sum = a + b
-    assertEqualI64( 30, sum, "sideEffect sum" )
+    assertEqI64( 30, sum, "sideEffect sum" )
     VoidTestState.callCount = VoidTestState.callCount + 1
 
 public function multipleArgs( Int a, String b, F64 c ) -> Void:
@@ -32,7 +32,7 @@ public function main() -> I32:
     sideEffect( 10, 20 )
     multipleArgs( 1, "test", 3.14 )
     nested()
-    assertEqualI64( 7, VoidTestState.callCount, "all void functions called" )
+    assertEqI64( 7, VoidTestState.callCount, "all void functions called" )
     putsln( "void calls OK" )
     putsln( "All Void tests passed" )
     return 0
