@@ -432,6 +432,14 @@ namespace uranite::semantic::qualname {
 			static inline const std::string Qualified = "uranite.math.errors.UnderflowError";
 			static constexpr const char* Name = "UnderflowError";
 		};
+		namespace regexp {
+			static inline const std::string Qualified = "uranite.regexp.regexp.RegExp";
+			static constexpr const char* Package = "uranite.regexp.regexp";
+			static constexpr const char* Name = "RegExp";
+			namespace methods {
+				static constexpr const char* Escape = "escape";
+			};
+		};
 	};
 	
 	namespace interfaces {
