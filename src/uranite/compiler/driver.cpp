@@ -520,7 +520,7 @@ namespace uranite::compiler {
 						formattedModulePath += importDeclaration->path[pathIndex];
 					}
 					std::string errorMessage = fmt::format( "cannot import name \"{}\" from \"{}\"", importItem.name, formattedModulePath );
-					this->diagnostic.error( importDeclaration->source, errorMessage );
+					this->diagnostic.emit( diagnostic::Level::ModuleNotFoundError, importDeclaration->source, errorMessage );
 				}
 			}
 		}
@@ -656,8 +656,7 @@ namespace uranite::compiler {
 					}
 					formattedPathIdentifier+= importDeclaration->path[pathIndex];
 				}
-				std::string errorMessage = fmt::format( "no module named \"{}\"", formattedPathIdentifier );
-				this->diagnostic.error( importDeclaration->source, errorMessage );
+				this->diagnostic.emit( diagnostic::Level::ModuleNotFoundError, importDeclaration->source, fmt::format( "no module named \"{}\"", formattedPathIdentifier ) );
 				continue;
 			}
 			if( this->loadModule( resolvedModulePath, program, importDeclaration.get() ) == false ) {
