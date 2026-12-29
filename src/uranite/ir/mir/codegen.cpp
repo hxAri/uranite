@@ -871,6 +871,7 @@ namespace uranite::ir::mir {
 					walkBase = baseClassPtr->baseClass;
 				}
 			}
+			
 			// Create master vtable: slots 0..2 = metadata (__name__, __package__, __qualified__), slots 3..N+2 = itables
 			int numGlobalInterfaces = static_cast<int>( this->interfaceGlobalIndex.size() );
 			if( numGlobalInterfaces == 0 ) {
@@ -1271,9 +1272,6 @@ namespace uranite::ir::mir {
 					}
 				}
 				if( typesMatch == false ) {
-					// Different overload sharing the same base name: pick the
-					// pre-declared function whose signature matches, whether it
-					// is still a declaration or already a definition.
 					llvm::Function* typedOverload = this->selectOverloadByParameterTypes( llvmFunctionName, desiredParameterTypes );
 					if( typedOverload != nullptr ) {
 						llvmFunction = typedOverload;
@@ -1643,9 +1641,6 @@ namespace uranite::ir::mir {
 			const MIRInstruction& lastInstruction = basicBlock.blockInstructions.back();
 			if( lastInstruction.instructionKind == MIRInstructionKind::InvokeFunction &&
 				this->blockMap.count( lastInstruction.trueBranchTarget ) > 0 ) {
-				// The callee was inlined by codegen, so no invoke was emitted:
-				// bridge to the invoke's normal continuation explicitly,
-				// otherwise the continuation block becomes unreachable.
 				this->irBuilder.CreateBr( this->blockMap[lastInstruction.trueBranchTarget] );
 			}
 		}
@@ -4779,7 +4774,6 @@ namespace uranite::ir::mir {
 					plan.abiTypes.push_back( hfaArrayType );
 					int requiredRegisters = static_cast<int>( hfaInfo.elementCount );
 					if( requiredRegisters > this->remainingSseRegisters ) {
-						// Whole-aggregate spill: remaining FP registers are consumed, no backfill.
 						plan.spilledToStack = true;
 						this->remainingSseRegisters = 0;
 					}
@@ -4911,6 +4905,7 @@ namespace uranite::ir::mir {
 	void MIRCodegen::appendCAbiArgument( semantic::TypeSharedPointer parameterType, llvm::Value* argumentValue, std::vector<llvm::Type*>& paramTypes, std::vector<llvm::Value*>& arguments ) {
 		CAbiParameterPlan plan = this->planCAbiParameter( parameterType );
 		if( plan.passedByReferenceCopy == true ) {
+			
 			// AAPCS64 >16B composite: pass a pointer to a private copy so
 			// callee mutations cannot affect caller storage.
 			llvm::Value* copyValue = argumentValue;
@@ -10397,7 +10392,7 @@ namespace uranite::ir::mir {
 		if( unionType == nullptr || unionType->kind != semantic::Type::Kind::Union || valueType == nullptr ) {
 			return -1;
 		}
-		auto normalizeName = []( const std::string& name ) -> std::string {
+		std::function<std::string( const std::string& )> normalizeName = []( const std::string& name ) -> std::string {
 			std::string result = name;
 			size_t genericPosition = result.find( '<' );
 			if( genericPosition != std::string::npos ) {
@@ -10405,18 +10400,18 @@ namespace uranite::ir::mir {
 			}
 			return result;
 		};
-		auto isIntegerName = []( const std::string& name ) -> bool {
+		std::function<bool( const std::string& )> isIntegerName = []( const std::string& name ) -> bool {
 			return name == "Int" || name == "I64" || name == "I32" || name == "I16" || name == "I8" ||
 				name == "UInt" || name == "U64" || name == "U32" || name == "U16" || name == "U8" ||
 				name == "Byte" || name == "UByte" || name == "Short" || name == "UShort" || name == "Long" || name == "ULong" || name == "Integer";
 		};
-		auto isFloatName = []( const std::string& name ) -> bool {
+		std::function<bool( const std::string& )> isFloatName = []( const std::string& name ) -> bool {
 			return name == "Float" || name == "Double" || name == "F64" || name == "F32" || name == "f64" || name == "f32";
 		};
-		auto isBoolName = []( const std::string& name ) -> bool {
+		std::function<bool( const std::string& )> isBoolName = []( const std::string& name ) -> bool {
 			return name == "Bool" || name == "Boolean";
 		};
-		auto isCharName = []( const std::string& name ) -> bool {
+		std::function<bool( const std::string& )> isCharName = []( const std::string& name ) -> bool {
 			return name == "Char";
 		};
 		semantic::UnionType* unionTypePointer = static_cast<semantic::UnionType*>( unionType.get() );
@@ -11259,7 +11254,7 @@ namespace uranite::ir::mir {
 							walkClass = nullptr;
 						}
 					}
-					for( auto ancestorIterator = ancestorClasses.rbegin(); ancestorIterator != ancestorClasses.rend(); ++ancestorIterator ) {
+					for( std::reverse_iterator<std::vector<uranite::semantic::ClassTypeSharedPointer>::iterator> ancestorIterator = ancestorClasses.rbegin(); ancestorIterator != ancestorClasses.rend(); ++ancestorIterator ) {
 						if( ( *ancestorIterator )->astDeclaration == nullptr ) {
 							continue;
 						}
@@ -12296,7 +12291,7 @@ namespace uranite::ir::mir {
 		if( targetType == nullptr ) {
 			return candidates;
 		}
-		auto stripGenericSuffix = []( const std::string& name ) -> std::string {
+		std::function<std::string( const std::string& )> stripGenericSuffix = []( const std::string& name ) -> std::string {
 			size_t bracketPosition = name.find( '<' );
 			if( bracketPosition != std::string::npos ) {
 				return name.substr( 0, bracketPosition );
