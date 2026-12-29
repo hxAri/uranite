@@ -1,0 +1,1365 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-29 00:00
+# @update 2026-12-29 00:00
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/parser.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Recursive-descent pattern parser: pattern text -> RegexAstNode AST.
+# Handles literals, escapes, classes, quantifiers (greedy, lazy,
+# possessive), groups, alternation, backreferences, lookarounds,
+# inline modifiers, comments, and the x-mode whitespace rules.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.regexp.parser
+
+from uranite.collection.array-list import ArrayList
+from uranite.memory.allocator import alloc
+from uranite.os.arch.native.memory import ptrToString, writeByteAt
+from uranite.regexp.ast import {
+    ASSERT_CARET,
+    ASSERT_DOLLAR,
+    ASSERT_END,
+    ASSERT_FINAL,
+    ASSERT_NOT_WORD,
+    ASSERT_START,
+    ASSERT_WORD,
+    AST_ALTERNATION,
+    AST_ANY,
+    AST_ASSERT,
+    AST_BACKREF,
+    AST_CHAR,
+    AST_CLASS,
+    AST_EMPTY,
+    AST_GROUP,
+    AST_LOOKAHEAD,
+    AST_LOOKBEHIND,
+    AST_REPEAT,
+    AST_SEQUENCE,
+    AST_SHORTHAND,
+    CharClassData,
+    REPEAT_GREEDY,
+    REPEAT_LAZY,
+    REPEAT_POSSESSIVE,
+    RegexAstNode
+}
+from uranite.regexp.errors import RegexSyntaxError
+from uranite.regexp.text import {
+    DecodedText,
+    FLAG_DOT_ALL,
+    FLAG_EXTENDED,
+    FLAG_GLOBAL,
+    FLAG_IGNORE_CASE,
+    FLAG_MULTILINE,
+    FLAG_STICKY,
+    FLAG_UNICODE,
+    decodeText
+}
+
+public class PatternParser:
+
+    """
+    Parses a regex pattern string into a RegexAstNode tree.
+
+    The parser decodes the pattern to codepoints once, then makes a
+    single recursive-descent pass. Character classes are collected
+    into a class table (later copied into CompiledProgram), capture
+    numbering follows opening-parenthesis order, flag state is
+    scoped per group, and backreferences are resolved (numbered
+    bounds-checked, named looked up) after the full parse so forward
+    references are handled exactly like backward ones.
+
+    Complexity:
+        Time: O(n) where n is the pattern codepoint count
+        Space: O(n) for the AST plus class table
+    """
+
+    public ArrayList<I64> codepoints
+    """Pattern decoded to codepoints."""
+    public I64 position
+    """Current codepoint index in the pattern."""
+    public I64 patternLength
+    """Pattern codepoint count."""
+    public I64 groupCount
+    """Number of capturing groups seen so far."""
+    public ArrayList<CharClassData> classes
+    """Character class table in order of appearance."""
+    public ArrayList<String> namedNames
+    """Named capture group names in group order."""
+    public ArrayList<I64> namedIndices
+    """Capture group number per entry in namedNames."""
+    public Boolean flagIgnoreCase
+    """Current i flag state."""
+    public Boolean flagGlobal
+    """Current g flag state."""
+    public Boolean flagMultiline
+    """Current m flag state."""
+    public Boolean flagDotAll
+    """Current s flag state."""
+    public Boolean flagUnicode
+    """Current u flag state."""
+    public Boolean flagExtended
+    """Current x flag state."""
+    public Boolean flagSticky
+    """Current y flag state."""
+    public I64 classItemValue
+    """Last parsed class item codepoint, or -1 for shorthand items."""
+    public I64 classItemShorthand
+    """Last parsed class item shorthand letter, or -1 for single codepoints."""
+    public I64 braceQuantifierMinimum
+    """Minimum of the lookahead-parsed brace quantifier."""
+    public I64 braceQuantifierMaximum
+    """Maximum of the lookahead-parsed brace quantifier, -1 for unbounded."""
+
+    public function PatternParser( self, String pattern, I64 baseFlagMask ) -> Void:
+
+        """
+        Prepare a parser for a pattern under base flags.
+
+        Parameters:
+            pattern (String):
+                The regex pattern text.
+            baseFlagMask (I64):
+                Flag bits (see regexp.text FLAG_* constants) active
+                for the whole pattern.
+
+        Complexity:
+            Time: O(n) where n is the pattern length in bytes
+            Space: O(n)
+        """
+
+        self.flagIgnoreCase = self.maskHasBit( baseFlagMask, FLAG_IGNORE_CASE )
+        self.flagGlobal = self.maskHasBit( baseFlagMask, FLAG_GLOBAL )
+        self.flagMultiline = self.maskHasBit( baseFlagMask, FLAG_MULTILINE )
+        self.flagDotAll = self.maskHasBit( baseFlagMask, FLAG_DOT_ALL )
+        self.flagUnicode = self.maskHasBit( baseFlagMask, FLAG_UNICODE )
+        self.flagExtended = self.maskHasBit( baseFlagMask, FLAG_EXTENDED )
+        self.flagSticky = self.maskHasBit( baseFlagMask, FLAG_STICKY )
+        DecodedText decoded = decodeText( pattern, self.flagUnicode )
+        self.codepoints = decoded.codepoints
+        self.position = 0
+        self.patternLength = decoded.codepoints.length
+        self.groupCount = 0
+        self.classes = new ArrayList<CharClassData>()
+        self.namedNames = new ArrayList<String>()
+        self.namedIndices = new ArrayList<I64>()
+        self.classItemValue = -1
+        self.classItemShorthand = -1
+        self.braceQuantifierMinimum = 0
+        self.braceQuantifierMaximum = 0
+
+    public function maskHasBit( self, I64 mask, I64 bit ) -> Boolean:
+
+        """
+        Test one bit in a flag mask.
+
+        Parameters:
+            mask (I64):
+                The flag mask.
+            bit (I64):
+                The single-bit flag value.
+
+        Returns:
+            Boolean:
+                True when the bit is set.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return mask % ( bit + bit ) >= bit
+
+    public function currentFlagMask( self ) -> I64:
+
+        """
+        Snapshot the current flag state as a flag mask.
+
+        Returns:
+            I64:
+                Mask of currently active flags.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 maskValue = 0
+        if self.flagIgnoreCase:
+            maskValue = maskValue + FLAG_IGNORE_CASE
+        if self.flagGlobal:
+            maskValue = maskValue + FLAG_GLOBAL
+        if self.flagMultiline:
+            maskValue = maskValue + FLAG_MULTILINE
+        if self.flagDotAll:
+            maskValue = maskValue + FLAG_DOT_ALL
+        if self.flagUnicode:
+            maskValue = maskValue + FLAG_UNICODE
+        if self.flagExtended:
+            maskValue = maskValue + FLAG_EXTENDED
+        if self.flagSticky:
+            maskValue = maskValue + FLAG_STICKY
+        return maskValue
+
+    public function parse( self ) -> RegexAstNode:
+
+        """
+        Parse the whole pattern into an AST.
+
+        Returns:
+            RegexAstNode:
+                The root AST node.
+
+        Raises:
+            RegexSyntaxError:
+                On any malformed pattern construct, with the
+                pattern offset of the failure.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        self.position = 0
+        RegexAstNode rootNode = self.parseAlternation()
+        if self.position < self.patternLength:
+            if self.peekCodepoint() == 41:
+                raise new RegexSyntaxError( "unmatched closing parenthesis", self.position )
+            raise new RegexSyntaxError( "unexpected trailing pattern", self.position )
+        self.validateBackreferences( rootNode )
+        return rootNode
+
+    public function peekCodepoint( self ) -> I64:
+
+        """
+        Return the current codepoint, or -1 at end of pattern.
+
+        Returns:
+            I64:
+                Current codepoint or -1.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.position >= self.patternLength:
+            return -1
+        return self.codepoints.get( self.position )
+
+    public function peekAt( self, I64 offset ) -> I64:
+
+        """
+        Return the codepoint ahead of the cursor.
+
+        Parameters:
+            offset (I64):
+                Codepoints ahead of the current position.
+
+        Returns:
+            I64:
+                The codepoint at position + offset, or -1.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 targetIndex = self.position + offset
+        if targetIndex < 0 or targetIndex >= self.patternLength:
+            return -1
+        return self.codepoints.get( targetIndex )
+
+    public function makeNode( self, I64 kind ) -> RegexAstNode:
+
+        """
+        Create an AST node stamped with the current flags.
+
+        Parameters:
+            kind (I64):
+                AST node kind constant.
+
+        Returns:
+            RegexAstNode:
+                A fresh node with the current flag snapshot.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return new RegexAstNode( kind, self.currentFlagMask() )
+
+    public function skipIgnored( self ) -> Void:
+
+        """
+        Skip whitespace and comments when x mode is active.
+
+        Complexity:
+            Time: O(k) where k is the skipped codepoint count
+            Space: O(1)
+        """
+
+        if self.flagExtended == False:
+            return
+        Boolean stillSkipping = True
+        while stillSkipping and self.position < self.patternLength:
+            I64 currentCodepoint = self.peekCodepoint()
+            if currentCodepoint == 32 or currentCodepoint == 9 or currentCodepoint == 10 or currentCodepoint == 11 or currentCodepoint == 12 or currentCodepoint == 13:
+                self.position = self.position + 1
+            elif currentCodepoint == 35:
+                while self.position < self.patternLength and self.peekCodepoint() != 10:
+                    self.position = self.position + 1
+            else:
+                stillSkipping = False
+
+    public function parseAlternation( self ) -> RegexAstNode:
+
+        """
+        Parse a pipe-separated alternation at the current level.
+
+        Returns:
+            RegexAstNode:
+                A single branch node, an AST_ALTERNATION node, or an
+                AST_EMPTY node for an empty alternation segment.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        ArrayList<RegexAstNode> branches = new ArrayList<RegexAstNode>()
+        branches.add( self.parseSequence() )
+        while self.peekCodepoint() == 124:
+            self.position = self.position + 1
+            branches.add( self.parseSequence() )
+        if branches.length == 1:
+            return branches.get( 0 )
+        RegexAstNode alternationNode = self.makeNode( AST_ALTERNATION )
+        I64 branchIndex = 0
+        while branchIndex < branches.length:
+            alternationNode.children.add( branches.get( branchIndex ) )
+            branchIndex = branchIndex + 1
+        return alternationNode
+
+    public function parseSequence( self ) -> RegexAstNode:
+
+        """
+        Parse a concatenation of quantified atoms.
+
+        Returns:
+            RegexAstNode:
+                AST_EMPTY for an empty sequence, the single node for
+                a one-element sequence, else an AST_SEQUENCE node.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        ArrayList<RegexAstNode> elements = new ArrayList<RegexAstNode>()
+        Boolean atBoundary = False
+        while atBoundary == False:
+            self.skipIgnored()
+            I64 currentCodepoint = self.peekCodepoint()
+            if currentCodepoint < 0 or currentCodepoint == 124 or currentCodepoint == 41:
+                atBoundary = True
+            else:
+                elements.add( self.parseRepeated() )
+        if elements.length == 0:
+            return self.makeNode( AST_EMPTY )
+        if elements.length == 1:
+            return elements.get( 0 )
+        RegexAstNode sequenceNode = self.makeNode( AST_SEQUENCE )
+        I64 elementIndex = 0
+        while elementIndex < elements.length:
+            sequenceNode.children.add( elements.get( elementIndex ) )
+            elementIndex = elementIndex + 1
+        return sequenceNode
+
+    public function isQuantifierStart( self ) -> Boolean:
+
+        """
+        Test whether a quantifier begins at the cursor.
+
+        Returns:
+            Boolean:
+                True for *, +, ?, or a syntactically valid brace
+                quantifier ahead.
+
+        Complexity:
+            Time: O(k) where k is the brace spec length
+            Space: O(k)
+        """
+
+        I64 currentCodepoint = self.peekCodepoint()
+        if currentCodepoint == 42 or currentCodepoint == 43 or currentCodepoint == 63:
+            return True
+        if currentCodepoint == 123:
+            return self.tryParseBraceQuantifier()
+        return False
+
+    public function tryParseBraceQuantifier( self ) -> Boolean:
+
+        """
+        Lookahead-parse a {n}, {n,} or {n,m} spec at the cursor
+        without consuming it; records bounds in the brace fields.
+
+        Returns:
+            Boolean:
+                True when a syntactically valid brace quantifier is
+                ahead (range order is validated by the caller path
+                that consumes it).
+
+        Complexity:
+            Time: O(k) where k is the spec length
+            Space: O(k)
+        """
+
+        I64 scanIndex = self.position + 1
+        I64 minimumValue = 0
+        Boolean hasMinimumDigit = False
+        Boolean stillScanningMinimum = True
+        while stillScanningMinimum and scanIndex < self.patternLength:
+            I64 scanCodepoint = self.codepoints.get( scanIndex )
+            if scanCodepoint >= 48 and scanCodepoint <= 57:
+                minimumValue = minimumValue * 10 + ( scanCodepoint - 48 )
+                hasMinimumDigit = True
+                scanIndex = scanIndex + 1
+            else:
+                stillScanningMinimum = False
+        if hasMinimumDigit == False:
+            return False
+        if scanIndex >= self.patternLength:
+            return False
+        I64 closingCodepoint = self.codepoints.get( scanIndex )
+        if closingCodepoint == 125:
+            self.braceQuantifierMinimum = minimumValue
+            self.braceQuantifierMaximum = minimumValue
+            return True
+        if closingCodepoint != 44:
+            return False
+        scanIndex = scanIndex + 1
+        I64 maximumValue = 0
+        Boolean hasMaximumDigit = False
+        Boolean stillScanningMaximum = True
+        while stillScanningMaximum and scanIndex < self.patternLength:
+            I64 scanCodepoint = self.codepoints.get( scanIndex )
+            if scanCodepoint >= 48 and scanCodepoint <= 57:
+                maximumValue = maximumValue * 10 + ( scanCodepoint - 48 )
+                hasMaximumDigit = True
+                scanIndex = scanIndex + 1
+            else:
+                stillScanningMaximum = False
+        if scanIndex >= self.patternLength:
+            return False
+        if self.codepoints.get( scanIndex ) != 125:
+            return False
+        self.braceQuantifierMinimum = minimumValue
+        if hasMaximumDigit:
+            self.braceQuantifierMaximum = maximumValue
+        else:
+            self.braceQuantifierMaximum = -1
+        return True
+
+    public function consumeBraceQuantifier( self ) -> Void:
+
+        """
+        Consume a brace quantifier previously validated by
+        tryParseBraceQuantifier, validating range order.
+
+        Raises:
+            RegexSyntaxError:
+                When the maximum is below the minimum.
+
+        Complexity:
+            Time: O(k)
+            Space: O(1)
+        """
+
+        if self.braceQuantifierMaximum >= 0 and self.braceQuantifierMaximum < self.braceQuantifierMinimum:
+            raise new RegexSyntaxError( "quantifier range minimum exceeds maximum", self.position )
+        while self.position < self.patternLength and self.peekCodepoint() != 125:
+            self.position = self.position + 1
+        if self.position < self.patternLength:
+            self.position = self.position + 1
+
+    public function parseRepeated( self ) -> RegexAstNode:
+
+        """
+        Parse one atom plus its optional quantifier suffix.
+
+        Returns:
+            RegexAstNode:
+                The atom, wrapped in AST_REPEAT when quantified.
+
+        Raises:
+            RegexSyntaxError:
+                On quantifier-without-atom and double quantifiers.
+
+        Complexity:
+            Time: O(n) worst case over the whole parse
+            Space: O(1) per atom
+        """
+
+        I64 atomOffset = self.position
+        RegexAstNode atomNode = self.parseAtom()
+        Boolean quantifiable = atomNode.kind != AST_ASSERT and atomNode.kind != AST_EMPTY
+        self.skipIgnored()
+        if self.isQuantifierStart() == False:
+            return atomNode
+        if quantifiable == False:
+            raise new RegexSyntaxError( "quantifier cannot follow assertion or empty group", atomOffset )
+        I64 minimumCount = 0
+        I64 maximumCount = 0
+        I64 quantifierCodepoint = self.peekCodepoint()
+        if quantifierCodepoint == 42:
+            self.position = self.position + 1
+            minimumCount = 0
+            maximumCount = -1
+        elif quantifierCodepoint == 43:
+            self.position = self.position + 1
+            minimumCount = 1
+            maximumCount = -1
+        elif quantifierCodepoint == 63:
+            self.position = self.position + 1
+            minimumCount = 0
+            maximumCount = 1
+        else:
+            minimumCount = self.braceQuantifierMinimum
+            maximumCount = self.braceQuantifierMaximum
+            self.consumeBraceQuantifier()
+        I64 repeatMode = REPEAT_GREEDY
+        self.skipIgnored()
+        I64 suffixCodepoint = self.peekCodepoint()
+        if suffixCodepoint == 63:
+            repeatMode = REPEAT_LAZY
+            self.position = self.position + 1
+        elif suffixCodepoint == 43:
+            repeatMode = REPEAT_POSSESSIVE
+            self.position = self.position + 1
+        RegexAstNode repeatNode = self.makeNode( AST_REPEAT )
+        repeatNode.child = atomNode
+        repeatNode.minCount = minimumCount
+        repeatNode.maxCount = maximumCount
+        repeatNode.mode = repeatMode
+        self.skipIgnored()
+        if self.isQuantifierStart():
+            raise new RegexSyntaxError( "double quantifier", self.position )
+        return repeatNode
+
+    public function parseAtom( self ) -> RegexAstNode:
+
+        """
+        Parse a single unquantified atom.
+
+        Returns:
+            RegexAstNode:
+                The atom node.
+
+        Raises:
+            RegexSyntaxError:
+                On quantifiers appearing where an atom is expected.
+
+        Complexity:
+            Time: O(k) where k is the atom length
+            Space: O(k)
+        """
+
+        I64 currentCodepoint = self.peekCodepoint()
+        if currentCodepoint == 40:
+            return self.parseGroup()
+        if currentCodepoint == 91:
+            return self.parseCharacterClass()
+        if currentCodepoint == 46:
+            self.position = self.position + 1
+            return self.makeNode( AST_ANY )
+        if currentCodepoint == 94:
+            self.position = self.position + 1
+            RegexAstNode caretNode = self.makeNode( AST_ASSERT )
+            caretNode.assertKind = ASSERT_CARET
+            return caretNode
+        if currentCodepoint == 36:
+            self.position = self.position + 1
+            RegexAstNode dollarNode = self.makeNode( AST_ASSERT )
+            dollarNode.assertKind = ASSERT_DOLLAR
+            return dollarNode
+        if currentCodepoint == 92:
+            return self.parseEscapeAtom()
+        if currentCodepoint == 42 or currentCodepoint == 43 or currentCodepoint == 63:
+            raise new RegexSyntaxError( "quantifier without preceding atom", self.position )
+        if currentCodepoint == 123 and self.tryParseBraceQuantifier():
+            raise new RegexSyntaxError( "quantifier without preceding atom", self.position )
+        self.position = self.position + 1
+        RegexAstNode charNode = self.makeNode( AST_CHAR )
+        charNode.charValue = currentCodepoint
+        return charNode
+
+    public function saveFlagState( self ) -> ArrayList<I64>:
+
+        """
+        Snapshot the seven flag booleans as 0/1 values.
+
+        Returns:
+            ArrayList<I64>:
+                Seven entries in i, g, m, s, u, x, y order.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        ArrayList<I64> savedFlags = new ArrayList<I64>()
+        if self.flagIgnoreCase:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        if self.flagGlobal:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        if self.flagMultiline:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        if self.flagDotAll:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        if self.flagUnicode:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        if self.flagExtended:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        if self.flagSticky:
+            savedFlags.add( 1 )
+        else:
+            savedFlags.add( 0 )
+        return savedFlags
+
+    public function restoreFlagState( self, ArrayList<I64> savedFlags ) -> Void:
+
+        """
+        Restore flag booleans from a saveFlagState snapshot.
+
+        Parameters:
+            savedFlags (ArrayList<I64>):
+                Seven 0/1 entries in i, g, m, s, u, x, y order.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.flagIgnoreCase = savedFlags.get( 0 ) == 1
+        self.flagGlobal = savedFlags.get( 1 ) == 1
+        self.flagMultiline = savedFlags.get( 2 ) == 1
+        self.flagDotAll = savedFlags.get( 3 ) == 1
+        self.flagUnicode = savedFlags.get( 4 ) == 1
+        self.flagExtended = savedFlags.get( 5 ) == 1
+        self.flagSticky = savedFlags.get( 6 ) == 1
+
+    public function applyInlineFlagLetter( self, I64 letterCodepoint, Boolean value ) -> Boolean:
+
+        """
+        Set one flag from an inline-modifier letter.
+
+        Parameters:
+            letterCodepoint (I64):
+                Flag letter codepoint.
+            value (Boolean):
+                Whether to enable the flag.
+
+        Returns:
+            Boolean:
+                False when the letter is not a modifier flag.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if letterCodepoint == 105:
+            self.flagIgnoreCase = value
+            return True
+        if letterCodepoint == 103:
+            self.flagGlobal = value
+            return True
+        if letterCodepoint == 109:
+            self.flagMultiline = value
+            return True
+        if letterCodepoint == 115:
+            self.flagDotAll = value
+            return True
+        if letterCodepoint == 117:
+            self.flagUnicode = value
+            return True
+        if letterCodepoint == 120:
+            self.flagExtended = value
+            return True
+        if letterCodepoint == 121:
+            self.flagSticky = value
+            return True
+        return False
+
+    public function encodeCodepoints( self, I64 startIndex, I64 endIndex ) -> String:
+
+        """
+        Encode a codepoint slice back to a UTF-8 string.
+
+        Parameters:
+            startIndex (I64):
+                First codepoint index (inclusive).
+            endIndex (I64):
+                Last codepoint index (exclusive).
+
+        Returns:
+            String:
+                The encoded substring.
+
+        Complexity:
+            Time: O(n) where n is the slice length
+            Space: O(n)
+        """
+
+        I64 estimatedBytes = ( endIndex - startIndex ) * 4 + 1
+        I64 buffer = alloc( estimatedBytes )
+        I64 writePosition = 0
+        I64 scanIndex = startIndex
+        while scanIndex < endIndex:
+            I64 codepoint = self.codepoints.get( scanIndex )
+            if codepoint < 128:
+                writeByteAt( buffer, writePosition, codepoint )
+                writePosition = writePosition + 1
+            elif codepoint < 2048:
+                writeByteAt( buffer, writePosition, 192 + codepoint / 64 )
+                writePosition = writePosition + 1
+                writeByteAt( buffer, writePosition, 128 + codepoint % 64 )
+                writePosition = writePosition + 1
+            elif codepoint < 65536:
+                writeByteAt( buffer, writePosition, 224 + codepoint / 4096 )
+                writePosition = writePosition + 1
+                writeByteAt( buffer, writePosition, 128 + ( codepoint / 64 ) % 64 )
+                writePosition = writePosition + 1
+                writeByteAt( buffer, writePosition, 128 + codepoint % 64 )
+                writePosition = writePosition + 1
+            else:
+                writeByteAt( buffer, writePosition, 240 + codepoint / 262144 )
+                writePosition = writePosition + 1
+                writeByteAt( buffer, writePosition, 128 + ( codepoint / 4096 ) % 64 )
+                writePosition = writePosition + 1
+                writeByteAt( buffer, writePosition, 128 + ( codepoint / 64 ) % 64 )
+                writePosition = writePosition + 1
+                writeByteAt( buffer, writePosition, 128 + codepoint % 64 )
+                writePosition = writePosition + 1
+            scanIndex = scanIndex + 1
+        writeByteAt( buffer, writePosition, 0 )
+        return ptrToString( buffer )
+
+    public function addNamedGroup( self, String groupName, I64 groupIndex, I64 errorOffset ) -> Void:
+
+        """
+        Register a named capture group, rejecting duplicates.
+
+        Parameters:
+            groupName (String):
+                The group name.
+            groupIndex (I64):
+                Its capture group number.
+            errorOffset (I64):
+                Pattern offset for the duplicate error.
+
+        Raises:
+            RegexSyntaxError:
+                On a duplicate group name.
+
+        Complexity:
+            Time: O(g) for the duplicate scan
+            Space: O(1)
+        """
+
+        I64 nameIndex = 0
+        while nameIndex < self.namedNames.length:
+            if self.namedNames.get( nameIndex ) == groupName:
+                raise new RegexSyntaxError( "duplicate capture group name", errorOffset )
+            nameIndex = nameIndex + 1
+        self.namedNames.add( groupName )
+        self.namedIndices.add( groupIndex )
+
+    public function parseGroupName( self, I64 groupStartOffset ) -> String:
+
+        """
+        Parse and consume a capture group name up to '>'.
+
+        Parameters:
+            groupStartOffset (I64):
+                Pattern offset of the opening group for errors.
+
+        Returns:
+            String:
+                The validated group name.
+
+        Raises:
+            RegexSyntaxError:
+                On unterminated or invalid names.
+
+        Complexity:
+            Time: O(n) where n is the name length
+            Space: O(n)
+        """
+
+        I64 nameStart = self.position
+        while self.position < self.patternLength and self.peekCodepoint() != 62:
+            self.position = self.position + 1
+        if self.position >= self.patternLength:
+            raise new RegexSyntaxError( "unterminated capture group name", groupStartOffset )
+        I64 nameLength = self.position - nameStart
+        if nameLength == 0:
+            raise new RegexSyntaxError( "empty capture group name", groupStartOffset )
+        I64 firstCodepoint = self.codepoints.get( nameStart )
+        Boolean firstIsLetter = ( firstCodepoint >= 65 and firstCodepoint <= 90 ) or ( firstCodepoint >= 97 and firstCodepoint <= 122 ) or firstCodepoint == 95
+        if firstIsLetter == False:
+            raise new RegexSyntaxError( "invalid capture group name", groupStartOffset )
+        I64 nameIndex = nameStart + 1
+        while nameIndex < self.position:
+            I64 nameCodepoint = self.codepoints.get( nameIndex )
+            Boolean nameIsLetter = ( nameCodepoint >= 65 and nameCodepoint <= 90 ) or ( nameCodepoint >= 97 and nameCodepoint <= 122 ) or nameCodepoint == 95
+            Boolean nameIsDigit = nameCodepoint >= 48 and nameCodepoint <= 57
+            if nameIsLetter == False and nameIsDigit == False:
+                raise new RegexSyntaxError( "invalid capture group name", groupStartOffset )
+            nameIndex = nameIndex + 1
+        String groupName = self.encodeCodepoints( nameStart, self.position )
+        self.position = self.position + 1
+        return groupName
+
+    public function expectGroupClose( self, I64 groupStartOffset ) -> Void:
+
+        """
+        Consume the closing parenthesis of a group.
+
+        Parameters:
+            groupStartOffset (I64):
+                Pattern offset of the opening parenthesis.
+
+        Raises:
+            RegexSyntaxError:
+                When the group is unterminated.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        if self.peekCodepoint() != 41:
+            raise new RegexSyntaxError( "unmatched opening parenthesis", groupStartOffset )
+        self.position = self.position + 1
+
+    public function parseGroup( self ) -> RegexAstNode:
+
+        """
+        Parse a parenthesized group of any supported form.
+
+        Returns:
+            RegexAstNode:
+                AST_GROUP for capturing, non-capturing, named, and
+                scoped-modifier groups; AST_LOOKAHEAD or
+                AST_LOOKBEHIND for assertions; AST_EMPTY for inline
+                modifiers and comments.
+
+        Raises:
+            RegexSyntaxError:
+                On malformed group extensions.
+
+        Complexity:
+            Time: O(n) over the group body
+            Space: O(n)
+        """
+
+        I64 groupStartOffset = self.position
+        ArrayList<I64> savedFlags = self.saveFlagState()
+        self.position = self.position + 1
+        if self.peekCodepoint() != 63:
+            self.groupCount = self.groupCount + 1
+            I64 captureIndex = self.groupCount
+            RegexAstNode capturingInner = self.parseAlternation()
+            self.expectGroupClose( groupStartOffset )
+            self.restoreFlagState( savedFlags )
+            RegexAstNode capturingNode = self.makeNode( AST_GROUP )
+            capturingNode.child = capturingInner
+            capturingNode.groupIndex = captureIndex
+            return capturingNode
+        self.position = self.position + 1
+        I64 extensionCodepoint = self.peekCodepoint()
+        if extensionCodepoint == 58:
+            self.position = self.position + 1
+            RegexAstNode plainInner = self.parseAlternation()
+            self.expectGroupClose( groupStartOffset )
+            self.restoreFlagState( savedFlags )
+            RegexAstNode plainNode = self.makeNode( AST_GROUP )
+            plainNode.child = plainInner
+            plainNode.groupIndex = -1
+            return plainNode
+        if extensionCodepoint == 61 or extensionCodepoint == 33:
+            self.position = self.position + 1
+            RegexAstNode aheadInner = self.parseAlternation()
+            self.expectGroupClose( groupStartOffset )
+            self.restoreFlagState( savedFlags )
+            RegexAstNode aheadNode = self.makeNode( AST_LOOKAHEAD )
+            aheadNode.child = aheadInner
+            aheadNode.positive = extensionCodepoint == 61
+            return aheadNode
+        if extensionCodepoint == 60:
+            self.position = self.position + 1
+            I64 lookbehindCodepoint = self.peekCodepoint()
+            if lookbehindCodepoint == 61 or lookbehindCodepoint == 33:
+                self.position = self.position + 1
+                RegexAstNode behindInner = self.parseAlternation()
+                self.expectGroupClose( groupStartOffset )
+                self.restoreFlagState( savedFlags )
+                RegexAstNode behindNode = self.makeNode( AST_LOOKBEHIND )
+                behindNode.child = behindInner
+                behindNode.positive = lookbehindCodepoint == 61
+                return behindNode
+            String capturedName = self.parseGroupName( groupStartOffset )
+            self.groupCount = self.groupCount + 1
+            I64 namedCaptureIndex = self.groupCount
+            self.addNamedGroup( capturedName, namedCaptureIndex, groupStartOffset )
+            RegexAstNode namedInner = self.parseAlternation()
+            self.expectGroupClose( groupStartOffset )
+            self.restoreFlagState( savedFlags )
+            RegexAstNode namedNode = self.makeNode( AST_GROUP )
+            namedNode.child = namedInner
+            namedNode.groupIndex = namedCaptureIndex
+            namedNode.groupName = capturedName
+            return namedNode
+        if extensionCodepoint == 35:
+            while self.position < self.patternLength and self.peekCodepoint() != 41:
+                self.position = self.position + 1
+            if self.position >= self.patternLength:
+                raise new RegexSyntaxError( "unterminated comment group", groupStartOffset )
+            self.position = self.position + 1
+            self.restoreFlagState( savedFlags )
+            return self.makeNode( AST_EMPTY )
+        Boolean negatedModifier = False
+        Boolean sawModifierLetter = False
+        while self.position < self.patternLength:
+            I64 modifierCodepoint = self.peekCodepoint()
+            if modifierCodepoint == 41 or modifierCodepoint == 58:
+                break
+            if modifierCodepoint == 45:
+                if negatedModifier:
+                    raise new RegexSyntaxError( "invalid inline modifier group", groupStartOffset )
+                negatedModifier = True
+                self.position = self.position + 1
+            else:
+                Boolean applied = self.applyInlineFlagLetter( modifierCodepoint, negatedModifier == False )
+                if applied == False:
+                    raise new RegexSyntaxError( "invalid inline modifier group", groupStartOffset )
+                sawModifierLetter = True
+                self.position = self.position + 1
+        if self.position >= self.patternLength:
+            raise new RegexSyntaxError( "unterminated inline modifier group", groupStartOffset )
+        if sawModifierLetter == False and negatedModifier == False:
+            raise new RegexSyntaxError( "invalid inline modifier group", groupStartOffset )
+        if self.peekCodepoint() == 41:
+            self.position = self.position + 1
+            return self.makeNode( AST_EMPTY )
+        self.position = self.position + 1
+        RegexAstNode scopedInner = self.parseAlternation()
+        self.expectGroupClose( groupStartOffset )
+        self.restoreFlagState( savedFlags )
+        RegexAstNode scopedNode = self.makeNode( AST_GROUP )
+        scopedNode.child = scopedInner
+        scopedNode.groupIndex = -1
+        return scopedNode
+
+    public function parseHexDigits( self, I64 digitCount, I64 escapeOffset ) -> I64:
+
+        """
+        Parse a fixed number of hex digits into a codepoint.
+
+        Parameters:
+            digitCount (I64):
+                How many hex digits to consume.
+            escapeOffset (I64):
+                Pattern offset of the escape for errors.
+
+        Returns:
+            I64:
+                The parsed codepoint value.
+
+        Raises:
+            RegexSyntaxError:
+                On missing or non-hex digits.
+
+        Complexity:
+            Time: O(digitCount)
+            Space: O(1)
+        """
+
+        I64 parsedValue = 0
+        I64 digitIndex = 0
+        while digitIndex < digitCount:
+            I64 digitCodepoint = self.peekCodepoint()
+            I64 digitValue = -1
+            if digitCodepoint >= 48 and digitCodepoint <= 57:
+                digitValue = digitCodepoint - 48
+            elif digitCodepoint >= 97 and digitCodepoint <= 102:
+                digitValue = digitCodepoint - 87
+            elif digitCodepoint >= 65 and digitCodepoint <= 70:
+                digitValue = digitCodepoint - 55
+            if digitValue < 0:
+                raise new RegexSyntaxError( "invalid hexadecimal escape", escapeOffset )
+            parsedValue = parsedValue * 16 + digitValue
+            self.position = self.position + 1
+            digitIndex = digitIndex + 1
+        return parsedValue
+
+    public function parseBracedHex( self, I64 escapeOffset ) -> I64:
+
+        """
+        Parse a {hex} codepoint escape body including braces.
+
+        Parameters:
+            escapeOffset (I64):
+                Pattern offset of the escape for errors.
+
+        Returns:
+            I64:
+                The parsed codepoint value.
+
+        Raises:
+            RegexSyntaxError:
+                On malformed braced escapes or out-of-range values.
+
+        Complexity:
+            Time: O(n) where n is the digit count
+            Space: O(1)
+        """
+
+        if self.peekCodepoint() != 123:
+            raise new RegexSyntaxError( "invalid braced hexadecimal escape", escapeOffset )
+        self.position = self.position + 1
+        I64 parsedValue = 0
+        I64 digitCount = 0
+        Boolean stillReading = True
+        while stillReading:
+            I64 digitCodepoint = self.peekCodepoint()
+            if digitCodepoint == 125:
+                stillReading = False
+            else:
+                I64 digitValue = -1
+                if digitCodepoint >= 48 and digitCodepoint <= 57:
+                    digitValue = digitCodepoint - 48
+                elif digitCodepoint >= 97 and digitCodepoint <= 102:
+                    digitValue = digitCodepoint - 87
+                elif digitCodepoint >= 65 and digitCodepoint <= 70:
+                    digitValue = digitCodepoint - 55
+                if digitValue < 0:
+                    raise new RegexSyntaxError( "invalid braced hexadecimal escape", escapeOffset )
+                parsedValue = parsedValue * 16 + digitValue
+                if parsedValue > 1114111:
+                    raise new RegexSyntaxError( "hexadecimal escape codepoint out of range", escapeOffset )
+                digitCount = digitCount + 1
+                self.position = self.position + 1
+        if digitCount == 0:
+            raise new RegexSyntaxError( "empty braced hexadecimal escape", escapeOffset )
+        self.position = self.position + 1
+        return parsedValue
+
+    public function parseEscapeValue( self, I64 escapeLetter, I64 escapeOffset ) -> I64:
+
+        """
+        Resolve a char-valued escape letter to its codepoint,
+        consuming any hex digits for x and u escapes.
+
+        Parameters:
+            escapeLetter (I64):
+                The letter after the backslash.
+            escapeOffset (I64):
+                Pattern offset of the backslash for errors.
+
+        Returns:
+            I64:
+                The escaped codepoint.
+
+        Raises:
+            RegexSyntaxError:
+                On malformed hex escapes or, in unicode mode,
+                unknown letter escapes.
+
+        Complexity:
+            Time: O(k) where k is the escape length
+            Space: O(1)
+        """
+
+        if escapeLetter == 110:
+            return 10
+        if escapeLetter == 114:
+            return 13
+        if escapeLetter == 116:
+            return 9
+        if escapeLetter == 102:
+            return 12
+        if escapeLetter == 118:
+            return 11
+        if escapeLetter == 48:
+            return 0
+        if escapeLetter == 120:
+            if self.peekCodepoint() == 123:
+                return self.parseBracedHex( escapeOffset )
+            return self.parseHexDigits( 2, escapeOffset )
+        if escapeLetter == 117:
+            if self.peekCodepoint() == 123:
+                return self.parseBracedHex( escapeOffset )
+            return self.parseHexDigits( 4, escapeOffset )
+        if escapeLetter == 99:
+            I64 controlLetter = self.peekCodepoint()
+            if controlLetter < 0:
+                raise new RegexSyntaxError( "incomplete control escape", escapeOffset )
+            self.position = self.position + 1
+            if controlLetter >= 97 and controlLetter <= 122:
+                return controlLetter - 96
+            if controlLetter >= 65 and controlLetter <= 90:
+                return controlLetter - 64
+            return controlLetter % 32
+        Boolean letterIsAlpha = ( escapeLetter >= 65 and escapeLetter <= 90 ) or ( escapeLetter >= 97 and escapeLetter <= 122 )
+        if letterIsAlpha and self.flagUnicode:
+            raise new RegexSyntaxError( "invalid escape sequence in unicode mode", escapeOffset )
+        return escapeLetter
+
+    public function parseEscapeAtom( self ) -> RegexAstNode:
+
+        """
+        Parse a backslash escape in atom position.
+
+        Returns:
+            RegexAstNode:
+                AST_CHAR, AST_SHORTHAND, AST_ASSERT, or AST_BACKREF.
+
+        Raises:
+            RegexSyntaxError:
+                On trailing backslash and malformed escapes.
+
+        Complexity:
+            Time: O(k) where k is the escape length
+            Space: O(k)
+        """
+
+        I64 escapeOffset = self.position
+        self.position = self.position + 1
+        I64 escapeLetter = self.peekCodepoint()
+        if escapeLetter < 0:
+            raise new RegexSyntaxError( "trailing backslash", escapeOffset )
+        self.position = self.position + 1
+        if escapeLetter == 100 or escapeLetter == 68 or escapeLetter == 119 or escapeLetter == 87 or escapeLetter == 115 or escapeLetter == 83:
+            RegexAstNode shorthandNode = self.makeNode( AST_SHORTHAND )
+            shorthandNode.charValue = escapeLetter
+            return shorthandNode
+        if escapeLetter == 98:
+            RegexAstNode boundaryNode = self.makeNode( AST_ASSERT )
+            boundaryNode.assertKind = ASSERT_WORD
+            return boundaryNode
+        if escapeLetter == 66:
+            RegexAstNode notBoundaryNode = self.makeNode( AST_ASSERT )
+            notBoundaryNode.assertKind = ASSERT_NOT_WORD
+            return notBoundaryNode
+        if escapeLetter == 65:
+            RegexAstNode startNode = self.makeNode( AST_ASSERT )
+            startNode.assertKind = ASSERT_START
+            return startNode
+        if escapeLetter == 122:
+            RegexAstNode endNode = self.makeNode( AST_ASSERT )
+            endNode.assertKind = ASSERT_END
+            return endNode
+        if escapeLetter == 90:
+            RegexAstNode finalNode = self.makeNode( AST_ASSERT )
+            finalNode.assertKind = ASSERT_FINAL
+            return finalNode
+        if escapeLetter == 107:
+            if self.peekCodepoint() != 60:
+                raise new RegexSyntaxError( "invalid named backreference", escapeOffset )
+            self.position = self.position + 1
+            String referenceName = self.parseGroupName( escapeOffset )
+            RegexAstNode namedReferenceNode = self.makeNode( AST_BACKREF )
+            namedReferenceNode.groupName = referenceName
+            namedReferenceNode.groupIndex = -1
+            return namedReferenceNode
+        if escapeLetter >= 49 and escapeLetter <= 57:
+            I64 referenceNumber = escapeLetter - 48
+            while True:
+                I64 nextDigit = self.peekCodepoint()
+                if nextDigit >= 48 and nextDigit <= 57:
+                    referenceNumber = referenceNumber * 10 + ( nextDigit - 48 )
+                    self.position = self.position + 1
+                else:
+                    break
+            RegexAstNode numberedReferenceNode = self.makeNode( AST_BACKREF )
+            numberedReferenceNode.groupIndex = referenceNumber
+            return numberedReferenceNode
+        I64 escapedValue = self.parseEscapeValue( escapeLetter, escapeOffset )
+        RegexAstNode charEscapeNode = self.makeNode( AST_CHAR )
+        charEscapeNode.charValue = escapedValue
+        return charEscapeNode
+
+    public function parseClassEscapeItem( self ) -> Void:
+
+        """
+        Parse one escape inside a character class into the class
+        item fields (single codepoint or shorthand letter).
+
+        Raises:
+            RegexSyntaxError:
+                On trailing backslash or malformed hex escapes.
+
+        Complexity:
+            Time: O(k) where k is the escape length
+            Space: O(1)
+        """
+
+        I64 escapeOffset = self.position
+        self.position = self.position + 1
+        I64 escapeLetter = self.peekCodepoint()
+        if escapeLetter < 0:
+            raise new RegexSyntaxError( "trailing backslash in character class", escapeOffset )
+        self.position = self.position + 1
+        self.classItemShorthand = -1
+        self.classItemValue = -1
+        if escapeLetter == 100 or escapeLetter == 68 or escapeLetter == 119 or escapeLetter == 87 or escapeLetter == 115 or escapeLetter == 83:
+            self.classItemShorthand = escapeLetter
+            return
+        if escapeLetter == 98:
+            self.classItemValue = 8
+            return
+        self.classItemValue = self.parseEscapeValue( escapeLetter, escapeOffset )
+
+    public function parseCharacterClass( self ) -> RegexAstNode:
+
+        """
+        Parse a bracket character class into the class table.
+
+        Returns:
+            RegexAstNode:
+                AST_CLASS node referencing the new table entry.
+
+        Raises:
+            RegexSyntaxError:
+                On unterminated classes, reversed ranges, and
+                shorthand range endpoints.
+
+        Complexity:
+            Time: O(n) where n is the class length
+            Space: O(n)
+        """
+
+        I64 classStartOffset = self.position
+        self.position = self.position + 1
+        CharClassData classData = new CharClassData()
+        if self.peekCodepoint() == 94:
+            classData.negated = True
+            self.position = self.position + 1
+        Boolean firstClassItem = True
+        Boolean closedClass = False
+        while closedClass == False:
+            if self.position >= self.patternLength:
+                raise new RegexSyntaxError( "unterminated character class", classStartOffset )
+            I64 currentCodepoint = self.peekCodepoint()
+            if currentCodepoint == 93 and firstClassItem == False:
+                self.position = self.position + 1
+                closedClass = True
+            else:
+                if currentCodepoint == 92:
+                    self.parseClassEscapeItem()
+                else:
+                    self.position = self.position + 1
+                    self.classItemValue = currentCodepoint
+                    self.classItemShorthand = -1
+                firstClassItem = False
+                Boolean isRangeCandidate = self.classItemShorthand < 0 and self.peekCodepoint() == 45 and self.peekAt( 1 ) != 93 and self.peekAt( 1 ) >= 0
+                if isRangeCandidate:
+                    self.position = self.position + 1
+                    I64 rangeLowValue = self.classItemValue
+                    if self.peekCodepoint() == 92:
+                        self.parseClassEscapeItem()
+                    else:
+                        self.classItemValue = self.peekCodepoint()
+                        self.classItemShorthand = -1
+                        self.position = self.position + 1
+                    if self.classItemShorthand >= 0:
+                        raise new RegexSyntaxError( "shorthand cannot be a character class range endpoint", classStartOffset )
+                    if self.classItemValue < rangeLowValue:
+                        raise new RegexSyntaxError( "invalid character class range", classStartOffset )
+                    classData.addRange( rangeLowValue, self.classItemValue )
+                elif self.classItemShorthand >= 0:
+                    classData.addShorthand( self.classItemShorthand )
+                else:
+                    classData.addRange( self.classItemValue, self.classItemValue )
+        I64 classTableIndex = self.classes.length
+        self.classes.add( classData )
+        RegexAstNode classNode = self.makeNode( AST_CLASS )
+        classNode.classIndex = classTableIndex
+        return classNode
+
+    public function validateBackreferences( self, RegexAstNode node ) -> Void:
+
+        """
+        Resolve named backreferences and bounds-check numbered ones.
+
+        Parameters:
+            node (RegexAstNode):
+                AST subtree to validate in place.
+
+        Raises:
+            RegexSyntaxError:
+                On references to undefined groups.
+
+        Complexity:
+            Time: O(n * g) worst case where g is the group count
+            Space: O(n) recursion depth
+        """
+
+        if node.kind == AST_BACKREF:
+            if node.groupName != "":
+                I64 nameIndex = 0
+                Boolean resolvedReference = False
+                while nameIndex < self.namedNames.length:
+                    if self.namedNames.get( nameIndex ) == node.groupName:
+                        node.groupIndex = self.namedIndices.get( nameIndex )
+                        resolvedReference = True
+                        nameIndex = self.namedNames.length
+                    else:
+                        nameIndex = nameIndex + 1
+                if resolvedReference == False:
+                    raise new RegexSyntaxError( "backreference to undefined named group", self.position )
+            elif node.groupIndex > self.groupCount or node.groupIndex < 1:
+                raise new RegexSyntaxError( "backreference to undefined group", self.position )
+        if node.child != None:
+            RegexAstNode childNode = node.child
+            self.validateBackreferences( childNode )
+        I64 childIndex = 0
+        while childIndex < node.children.length:
+            self.validateBackreferences( node.children.get( childIndex ) )
+            childIndex = childIndex + 1
+
+export {
+    PatternParser
+}
