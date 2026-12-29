@@ -1,0 +1,72 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/logger-middleware.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Logging middleware for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.logger-middleware
+
+from uranite.framework.web.middleware import Middleware
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+from uranite.io.console import putsln
+
+public class LoggerMiddleware extends Middleware:
+
+    """
+    Logs incoming requests.
+    """
+
+    public function LoggerMiddleware( self ) -> Void:
+
+        """
+        Construct logger middleware.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent()
+
+    public function handle( self, Request request, Response response ) -> Boolean:
+
+        """
+        Log request method and path.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+            response (Response):
+                Response object.
+
+        Returns:
+            Boolean:
+                Always True.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        putsln( request.method + " " + request.path )
+        return True
+
+export {
+    LoggerMiddleware
+}
