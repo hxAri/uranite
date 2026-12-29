@@ -3740,10 +3740,7 @@ namespace uranite::ir::mir {
 						return this->emitInstruction( loadInstruction );
 					}
 					if( this->isResolvableIdentifierName( identifier.identifierName ) == false ) {
-						this->diagnosticEngine.error(
-							identifier.sourceLocation,
-							fmt::format( "undefined identifier \"{}\"", identifier.identifierName )
-						);
+						this->diagnosticEngine.emit( diagnostic::Level::NameError, identifier.sourceLocation, fmt::format( "undefined identifier \"{}\"", identifier.identifierName ) );
 						return INVALID_VARIABLE_IDENTIFIER;
 					}
 				}
