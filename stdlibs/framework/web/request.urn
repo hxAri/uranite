@@ -1,0 +1,104 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/request.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# HTTP request model for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.request
+
+from uranite.collection.hash-map import HashMap
+
+public class Request:
+
+    """
+    Represents an incoming HTTP request in the web framework.
+    """
+
+    public String method
+    public String path
+    public String body
+    public HashMap<String, String> headers
+    public HashMap<String, String> params
+
+    public function Request( self, String method, String path, String body ) -> Void:
+
+        """
+        Construct a request.
+
+        Parameters:
+            method (String):
+                HTTP method.
+            path (String):
+                Request path.
+            body (String):
+                Request body.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.method = method
+        self.path = path
+        self.body = body
+        self.headers = new HashMap<String, String>()
+        self.params = new HashMap<String, String>()
+
+    public function setHeader( self, String name, String value ) -> Void:
+
+        """ Set a request header. """
+
+        self.headers.put( name, value )
+
+    public function getHeader( self, String name ) -> String:
+
+        """
+        Get a request header value.
+
+        Returns:
+            String:
+                Header value, or empty string when missing.
+        """
+
+        if self.headers.containsKey( name ):
+            return self.headers.get( name )
+        return ""
+
+    public function setParam( self, String name, String value ) -> Void:
+
+        """ Set a route parameter. """
+
+        self.params.put( name, value )
+
+    public function getParam( self, String name ) -> String:
+
+        """
+        Get a route parameter.
+
+        Returns:
+            String:
+                Parameter value, or empty string when missing.
+        """
+
+        if self.params.containsKey( name ):
+            return self.params.get( name )
+        return ""
+
+export {
+    Request
+}
