@@ -1,7 +1,7 @@
-package testing
+package uranite.testing.test-language-none
 
 from uranite.io.console import putsln
-from uranite.testing.assertions import assertEqualI64, assertEqualStr, assertFalse, assertTrue
+from uranite.testing.assertions import assertEqI64, assertEqStr, assertFalse, assertTrue
 
 public function maybeValue( Boolean give ) -> ?Int:
     if give:
@@ -27,7 +27,7 @@ public function main() -> I32:
     putsln( "nullable string OK" )
     ?String ms = maybeString( True )
     assertTrue( ms != None, "ms has value" )
-    assertEqualStr( "hello", ms, "ms value" )
+    assertEqStr( "hello", ms, "ms value" )
     ?String msNone = maybeString( False )
     assertTrue( msNone == None, "msNone is None" )
     putsln( "nullable function return OK" )
