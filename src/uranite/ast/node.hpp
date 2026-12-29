@@ -1797,11 +1797,19 @@ namespace uranite::ast {
 		 */
 		struct RegexLiteralExpression : Expression {
 			std::string pattern;
+			std::string flags;
+			RegexLiteralExpression(
+				const std::string& pattern,
+				const std::string& flags,
+				const lookup::SourceSharedPointer& source
+			) : Expression( Node::Kind::RegexLiteral, source ),
+				pattern( pattern ),
+				flags( flags ) {
+			}
 			RegexLiteralExpression(
 				const std::string& pattern,
 				const lookup::SourceSharedPointer& source
-			) : Expression( Node::Kind::RegexLiteral, source ),
-				pattern( pattern ) {
+			) : RegexLiteralExpression( pattern, "", source ) {
 			}
 		};
 		
