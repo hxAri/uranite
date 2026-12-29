@@ -585,7 +585,7 @@ namespace uranite::compiler {
 				existingEnumNames.insert( static_cast<const ast::nodes::EnumDeclaration&>( *existingDeclaration ).name );
 			}
 		}
-		auto tryLoad = [&]( const std::string& relativePath ) {
+		std::function<void( const std::string& )> tryLoad = [&]( const std::string& relativePath ) {
 			std::filesystem::path modulePath = std::filesystem::path( modulesDir ) / relativePath;
 			if( std::filesystem::exists( modulePath ) ) {
 				this->loadModule( modulePath.string(), program );
@@ -1276,7 +1276,11 @@ namespace uranite::compiler {
 			}
 			if( this->options.dumpTokens ) {
 				for( const token::Token& currentToken : tokenStream ) {
-					fmt::print( "  [{:>4}:{:<3}] {:<15} \"{}\"\n", currentToken.source->location->line, currentToken.source->location->column, token::toString( currentToken.type ), currentToken.value );
+					std::string tokenDisplayValue = currentToken.value;
+					if( currentToken.type == token::Type::LiteralRegex ) {
+						tokenDisplayValue = fmt::format( "/{}/{}", currentToken.value, currentToken.flags );
+					}
+					fmt::print( "  [{:>4}:{:<3}] {:<15} \"{}\"\n", currentToken.source->location->line, currentToken.source->location->column, token::toString( currentToken.type ), tokenDisplayValue );
 				}
 				if( this->options.output.kind == Output::Kind::Tokens ) {
 					return 0;
