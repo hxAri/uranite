@@ -1,0 +1,69 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/middleware.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Middleware base for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.middleware
+
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+
+public class Middleware:
+
+    """
+    Base middleware. Middleware can inspect or modify request/response.
+    """
+
+    public function Middleware( self ) -> Void:
+
+        """
+        Construct middleware.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        pass
+
+    public function handle( self, Request request, Response response ) -> Boolean:
+
+        """
+        Process a request before controller dispatch.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+            response (Response):
+                Response to mutate when short-circuiting.
+
+        Returns:
+            Boolean:
+                True to continue, False to short-circuit.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return True
+
+export {
+    Middleware
+}
