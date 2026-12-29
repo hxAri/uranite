@@ -1,8 +1,8 @@
-package testing
+package uranite.testing.test-language-char
 
 from uranite.io.console import putsln
 from uranite.language.char import Char
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.testing.assertions import assertEqI64, assertFalse, assertTrue
 
 public function main() -> I32:
     putsln( "Char Tests" )
@@ -11,7 +11,7 @@ public function main() -> I32:
     Char d = new Char( '5' )
     Char sp = new Char( ' ' )
     Char aVal = a.getValue()
-    assertEqualI64( 65, aVal as I64, "getValue A" )
+    assertEqI64( 65, aVal as I64, "getValue A" )
     putsln( "getValue OK" )
     Boolean aIsAlpha = a.isAlpha()
     assertTrue( aIsAlpha, "isAlpha(A)" )
@@ -33,13 +33,13 @@ public function main() -> I32:
     assertFalse( aIsWs, "not isWhitespace(A)" )
     putsln( "is* methods OK" )
     Char upper = z.toUpper()
-    assertEqualI64( 90, upper as I64, "toUpper(z)=Z" )
+    assertEqI64( 90, upper as I64, "toUpper(z)=Z" )
     Char upperA = a.toUpper()
-    assertEqualI64( 65, upperA as I64, "toUpper(A)=A" )
+    assertEqI64( 65, upperA as I64, "toUpper(A)=A" )
     Char lower = a.toLower()
-    assertEqualI64( 97, lower as I64, "toLower(A)=a" )
+    assertEqI64( 97, lower as I64, "toLower(A)=a" )
     Char lowerZ = z.toLower()
-    assertEqualI64( 122, lowerZ as I64, "toLower(z)=z" )
+    assertEqI64( 122, lowerZ as I64, "toLower(z)=z" )
     putsln( "toUpper/toLower OK" )
     putsln( "All Char tests passed" )
     return 0
