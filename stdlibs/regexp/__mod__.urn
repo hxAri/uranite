@@ -19,13 +19,15 @@
 
 package uranite.regexp
 
-from uranite.regexp.errors import RegexRuntimeError, RegexSyntaxError
+from uranite.regexp.errors import RegExpError, RegexRuntimeError, RegexSyntaxError
 from uranite.regexp.match import Match, noMatch
-from uranite.regexp.regexp import RegExp
+from uranite.regexp.regexp import RegExp, RegExpMatchIterator
 
 export {
     Match,
     RegExp,
+    RegExpError,
+    RegExpMatchIterator,
     RegexRuntimeError,
     RegexSyntaxError,
     noMatch
