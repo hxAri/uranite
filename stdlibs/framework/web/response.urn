@@ -1,0 +1,115 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/response.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# HTTP response model for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.response
+
+from uranite.collection.hash-map import HashMap
+from uranite.convert.convert import intToString
+from uranite.string.builder import StringBuilder
+
+public class Response:
+
+    """
+    Represents an HTTP response produced by the web framework.
+    """
+
+    public I64 status
+    public String body
+    public HashMap<String, String> headers
+
+    public function Response( self ) -> Void:
+
+        """
+        Construct a default 200 response.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.status = 200
+        self.body = ""
+        self.headers = new HashMap<String, String>()
+        self.headers.put( "Content-Type", "text/plain; charset=utf-8" )
+
+    public function setStatus( self, I64 status ) -> Response:
+
+        """ Set HTTP status code and return self. """
+
+        self.status = status
+        return self
+
+    public function setBody( self, String body ) -> Response:
+
+        """ Set response body and return self. """
+
+        self.body = body
+        return self
+
+    public function setHeader( self, String name, String value ) -> Response:
+
+        """ Set a response header and return self. """
+
+        self.headers.put( name, value )
+        return self
+
+    public function getHeader( self, String name ) -> String:
+
+        """
+        Get a response header value.
+
+        Returns:
+            String:
+                Header value, or empty string when missing.
+        """
+
+        if self.headers.containsKey( name ):
+            return self.headers.get( name )
+        return ""
+
+    public function serialize( self ) -> String:
+
+        """
+        Serialize the response to an HTTP/1.1 message.
+
+        Returns:
+            String:
+                Raw HTTP response.
+
+        Complexity:
+            Time: O(n)
+            Space: O(n)
+        """
+
+        StringBuilder builder = new StringBuilder()
+        builder.append( "HTTP/1.1 " )
+        builder.append( intToString( self.status ) )
+        builder.append( " OK\r\n" )
+        builder.append( "Content-Length: " )
+        builder.append( intToString( self.body.length() ) )
+        builder.append( "\r\n" )
+        builder.append( "\r\n" )
+        builder.append( self.body )
+        return builder.toString()
+
+export {
+    Response
+}
