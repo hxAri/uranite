@@ -1,0 +1,99 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/application.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Web application entry point.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.application
+
+from uranite.framework.web.config import Config
+from uranite.framework.web.controller import Controller
+from uranite.framework.web.filter import Filter
+from uranite.framework.web.interceptor import Interceptor
+from uranite.framework.web.middleware import Middleware
+from uranite.framework.web.route import Route
+from uranite.framework.web.router import Router
+from uranite.framework.web.server import Server
+
+public class Application:
+
+    """
+    Web application facade that wires config, router, middleware, and server.
+    """
+
+    public Config config
+    public Router router
+    public Server server
+
+    public function Application( self, Config config ) -> Void:
+
+        """
+        Construct an application.
+
+        Parameters:
+            config (Config):
+                Application configuration.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.config = config
+        self.router = new Router()
+        self.server = new Server( config, self.router )
+
+    public function addRoute( self, String method, String path, Controller controller ) -> Void:
+
+        """ Register a route. """
+
+        self.router.addRoute( new Route( method, path, controller ) )
+
+    public function useMiddleware( self, Middleware middleware ) -> Void:
+
+        """ Register middleware. """
+
+        self.server.addMiddleware( middleware )
+
+    public function useInterceptor( self, Interceptor interceptor ) -> Void:
+
+        """ Register interceptor. """
+
+        self.server.addInterceptor( interceptor )
+
+    public function useFilter( self, Filter filter ) -> Void:
+
+        """ Register filter. """
+
+        self.server.addFilter( filter )
+
+    public function start( self ) -> Void:
+
+        """ Start the application server. """
+
+        self.server.start()
+
+    public function stop( self ) -> Void:
+
+        """ Stop the application server. """
+
+        self.server.stop()
+
+export {
+    Application
+}
