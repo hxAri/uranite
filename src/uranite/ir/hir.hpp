@@ -72,6 +72,7 @@ namespace uranite::ir::hir {
 		FloatLiteral,
 		BooleanLiteral,
 		StringLiteral,
+		RegexLiteral,
 		CharLiteral,
 		NoneLiteral,
 		Identifier,
@@ -556,6 +557,24 @@ namespace uranite::ir::hir {
 			stringValue( stringValue ) {
 		}
 	
+	};
+	
+	/** @brief Regex literal expression carrying pattern and flags separately. */
+	struct HIRRegexLiteral : HIRNode {
+		
+		std::string patternValue;
+		std::string flagsValue;
+		
+		HIRRegexLiteral(
+			const std::string& patternValue,
+			const std::string& flagsValue,
+			semantic::TypeSharedPointer resolvedType,
+			const lookup::SourceSharedPointer& sourceLocation
+		) : HIRNode( HIRNodeKind::RegexLiteral, std::move( resolvedType ), sourceLocation ),
+			patternValue( patternValue ),
+			flagsValue( flagsValue ) {
+		}
+		
 	};
 	
 	/** @brief Char literal expression. */
