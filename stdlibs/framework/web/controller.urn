@@ -1,0 +1,70 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-12-03 00:00
+# @update 2026-12-04 00:20
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/web/controller.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Controller base type for the web framework.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.web.controller
+
+from uranite.framework.web.request import Request
+from uranite.framework.web.response import Response
+
+public class Controller:
+
+    """
+    Base controller. Subclasses override handle to produce a response.
+    """
+
+    public function Controller( self ) -> Void:
+
+        """
+        Construct a controller.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        pass
+
+    public function handle( self, Request request ) -> Response:
+
+        """
+        Handle a request.
+
+        Parameters:
+            request (Request):
+                Incoming request.
+
+        Returns:
+            Response:
+                Response produced by the controller.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Response response = new Response()
+        response.setStatus( 501 )
+        response.setBody( "Not Implemented" )
+        return response
+
+export {
+    Controller
+}
