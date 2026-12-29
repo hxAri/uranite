@@ -2,7 +2,7 @@
 #
 # @author hxAri (hxari)
 # @create 2026-12-03 00:00
-# @update 2026-12-04 00:20
+# @update 2026-12-29 00:00
 # @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/regexp/errors.urn
 #
 # Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
@@ -13,6 +13,11 @@
 # the Free Software Foundation, either version 3 of the License, or
 # any later version.
 #
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
 # You should have received a copy of the GNU General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 #
@@ -21,10 +26,110 @@ package uranite.regexp.errors
 
 from uranite.errors.error import Error
 
-public class RegexSyntaxError extends Error:
-    """Raised when a regular expression pattern contains invalid syntax such as unmatched brackets, trailing backslashes, or malformed quantifiers."""
+public class RegExpError extends Error:
+
+    """
+    Base error raised for every regular expression failure.
+
+    Carries the pattern offset (in codepoints) at which the failure was
+    detected so callers can localize malformed patterns and runtime
+    limit violations without re-parsing the pattern text.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    public I64 patternOffset
+    """Codepoint offset into the pattern where the failure occurred."""
+
+    public function RegExpError( self, String message, I64 patternOffset, ?Error cause ) -> Void:
+
+        """
+        Construct a regex error with a pattern offset.
+
+        Parameters:
+            message (String):
+                Human-readable description of the failure.
+            patternOffset (I64):
+                Codepoint offset into the pattern.
+            cause (?Error):
+                Optional underlying error that caused this one.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( message, patternOffset, cause )
+        self.patternOffset = patternOffset
+
+    public function RegExpError( self, String message, I64 patternOffset ) -> Void:
+
+        """
+        Construct a regex error with a pattern offset and no cause.
+
+        Parameters:
+            message (String):
+                Human-readable description of the failure.
+            patternOffset (I64):
+                Codepoint offset into the pattern.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( message, patternOffset, None )
+        self.patternOffset = patternOffset
+
+    public function RegExpError( self, String message ) -> Void:
+
+        """
+        Construct a regex error with a zero pattern offset.
+
+        Parameters:
+            message (String):
+                Human-readable description of the failure.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( message, 0, None )
+        self.patternOffset = 0
+
+    public function getPatternOffset( self ) -> I64:
+
+        """
+        Return the pattern offset carried by this error.
+
+        Returns:
+            I64:
+                The codepoint offset into the pattern.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        return self.patternOffset
+
+public class RegexSyntaxError extends RegExpError:
+
+    """
+    Raised when a regular expression pattern contains invalid syntax
+    such as unmatched brackets, trailing backslashes, malformed
+    quantifiers, unknown backreferences, or unknown flags.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
 
     public function RegexSyntaxError( self, String message, I64 code, ?Error cause ) -> Void:
+
         """
         Construct a regex syntax error.
 
@@ -32,16 +137,48 @@ public class RegexSyntaxError extends Error:
             message (String):
                 Human-readable description of the syntax problem.
             code (I64):
-                Numeric error code for programmatic handling.
+                Pattern offset (also used as the numeric error code).
             cause (?Error):
                 Optional underlying error that caused this one.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
         """
+
         parent( message, code, cause )
 
-public class RegexRuntimeError extends Error:
-    """Raised when a regex operation fails at runtime due to excessive backtracking, stack overflow, or other execution limits."""
+    public function RegexSyntaxError( self, String message, I64 code ) -> Void:
+
+        """
+        Construct a regex syntax error without a chained cause.
+
+        Parameters:
+            message (String):
+                Human-readable description of the syntax problem.
+            code (I64):
+                Pattern offset (also used as the numeric error code).
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( message, code )
+
+public class RegexRuntimeError extends RegExpError:
+
+    """
+    Raised when a regex operation fails at runtime due to exceeding
+    the backtracking step budget or other execution limits.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
 
     public function RegexRuntimeError( self, String message, I64 code, ?Error cause ) -> Void:
+
         """
         Construct a regex runtime error.
 
@@ -49,17 +186,37 @@ public class RegexRuntimeError extends Error:
             message (String):
                 Human-readable description of the runtime failure.
             code (I64):
-                Numeric error code for programmatic handling.
+                Pattern offset (also used as the numeric error code).
             cause (?Error):
                 Optional underlying error that caused this one.
-        
+
         Complexity:
             Time: O(1)
             Space: O(1)
         """
+
         parent( message, code, cause )
 
+    public function RegexRuntimeError( self, String message, I64 code ) -> Void:
+
+        """
+        Construct a regex runtime error without a chained cause.
+
+        Parameters:
+            message (String):
+                Human-readable description of the runtime failure.
+            code (I64):
+                Pattern offset (also used as the numeric error code).
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        parent( message, code )
+
 export {
+    RegExpError,
     RegexRuntimeError,
     RegexSyntaxError
 }
