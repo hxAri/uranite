@@ -48,6 +48,407 @@ namespace uranite::semantic {
 		return intrinsicRegistry.lookupMethod( typeName, methodName );
 	}
 	
+	static bool validateRegexLiteralPattern(
+		const std::string& pattern,
+		const std::string& flags,
+		const lookup::SourceSharedPointer& source,
+		diagnostic::Engine& diagnosticEngine
+	) {
+		bool unicodeMode = flags.find( 'u' ) != std::string::npos;
+		size_t patternLength = pattern.size();
+		size_t scanIndex = 0;
+		int groupDepth = 0;
+		int groupCount = 0;
+		bool quantifiableAtom = false;
+		bool previousWasQuantifier = false;
+		std::unordered_set<std::string> namedGroups;
+		std::vector<std::string> namedBackreferences;
+		std::vector<int> numberedBackreferences;
+		std::function<bool( const std::string&, size_t )> failValidation = [&]( const std::string& message, size_t offset ) -> bool {
+			diagnosticEngine.error( source, fmt::format( "{} at pattern offset {}", message, offset ) );
+			return false;
+		};
+		std::function<bool( char character )> isHexDigitCharacter = []( char character ) -> bool {
+			return ( character >= '0' && character <= '9' ) || ( character >= 'a' && character <= 'f' ) || ( character >= 'A' && character <= 'F' );
+		};
+		std::function<bool( size_t, size_t )> bracedHexInRange = [&]( size_t digitsStart, size_t digitsEnd ) -> bool {
+			long hexValue = 0;
+			for( size_t hexIndex = digitsStart; hexIndex < digitsEnd; hexIndex++ ) {
+				char hexCharacter = pattern[hexIndex];
+				if( isHexDigitCharacter( hexCharacter ) == false ) {
+					return false;
+				}
+				int hexDigit = 0;
+				if( hexCharacter >= '0' && hexCharacter <= '9' ) {
+					hexDigit = hexCharacter - '0';
+				}
+				else if( hexCharacter >= 'a' && hexCharacter <= 'f' ) {
+					hexDigit = hexCharacter - 'a' + 10;
+				}
+				else {
+					hexDigit = hexCharacter - 'A' + 10;
+				}
+				hexValue = hexValue * 16 + hexDigit;
+				if( hexValue > 0x10FFFF ) {
+					return false;
+				}
+			}
+			return true;
+		};
+		std::function<bool( char character )> isNameStartCharacter = []( char character ) -> bool {
+			return ( character >= 'a' && character <= 'z' ) || ( character >= 'A' && character <= 'Z' ) || character == '_';
+		};
+		std::function<bool( char character )> isNameCharacter = [&]( char character ) -> bool {
+			return isNameStartCharacter( character ) || ( character >= '0' && character <= '9' );
+		};
+		while( scanIndex < patternLength ) {
+			char currentCharacter = pattern[scanIndex];
+			if( currentCharacter == '[' ) {
+				size_t classStartOffset = scanIndex;
+				scanIndex++;
+				if( scanIndex < patternLength && pattern[scanIndex] == '^' ) {
+					scanIndex++;
+				}
+				bool firstClassCharacter = true;
+				bool closedClass = false;
+				int previousClassCharacter = -1;
+				while( scanIndex < patternLength ) {
+					char classCharacter = pattern[scanIndex];
+					if( classCharacter == '\\' ) {
+						if( scanIndex + 1 >= patternLength ) {
+							return failValidation( "trailing backslash in character class", scanIndex );
+						}
+						char escapedCharacter = pattern[scanIndex + 1];
+						if( escapedCharacter == 'x' ) {
+							if( scanIndex + 3 >= patternLength || isHexDigitCharacter( pattern[scanIndex + 2 ] ) == false || isHexDigitCharacter( pattern[scanIndex + 3 ] ) == false ) {
+								return failValidation( "invalid \\x escape in character class", scanIndex );
+							}
+							scanIndex+= 4;
+						}
+						else if( escapedCharacter == 'u' ) {
+							if( scanIndex + 5 >= patternLength || isHexDigitCharacter( pattern[scanIndex + 2 ] ) == false || isHexDigitCharacter( pattern[scanIndex + 3 ] ) == false || isHexDigitCharacter( pattern[scanIndex + 4 ] ) == false || isHexDigitCharacter( pattern[scanIndex + 5 ] ) == false ) {
+								return failValidation( "invalid \\u escape in character class", scanIndex );
+							}
+							scanIndex+= 6;
+						}
+						else {
+							scanIndex+= 2;
+						}
+						previousClassCharacter = -1;
+						firstClassCharacter = false;
+						continue;
+					}
+					if( classCharacter == ']' && firstClassCharacter == false ) {
+						closedClass = true;
+						scanIndex++;
+						break;
+					}
+					if( classCharacter == '-' && previousClassCharacter >= 0 && scanIndex + 1 < patternLength && pattern[scanIndex + 1] != ']' ) {
+						int rangeHighCharacter = static_cast<unsigned char>( pattern[scanIndex + 1] );
+						if( rangeHighCharacter < previousClassCharacter ) {
+							return failValidation( "invalid character class range", scanIndex );
+						}
+						previousClassCharacter = -1;
+						firstClassCharacter = false;
+						scanIndex++;
+						continue;
+					}
+					previousClassCharacter = static_cast<unsigned char>( classCharacter );
+					firstClassCharacter = false;
+					scanIndex++;
+				}
+				if( closedClass == false ) {
+					return failValidation( "unterminated character class", classStartOffset );
+				}
+				quantifiableAtom = true;
+				previousWasQuantifier = false;
+				continue;
+			}
+			if( currentCharacter == '(' ) {
+				if( scanIndex + 1 < patternLength && pattern[scanIndex + 1] == '?' ) {
+					if( scanIndex + 2 >= patternLength ) {
+						return failValidation( "unterminated group extension", scanIndex );
+					}
+					char extensionCharacter = pattern[scanIndex + 2];
+					if( extensionCharacter == ':' || extensionCharacter == '=' || extensionCharacter == '!' ) {
+						groupDepth++;
+						scanIndex+= 3;
+						quantifiableAtom = false;
+						previousWasQuantifier = false;
+						continue;
+					}
+					if( extensionCharacter == '#' ) {
+						size_t commentEnd = pattern.find( ')', scanIndex + 3 );
+						if( commentEnd == std::string::npos ) {
+							return failValidation( "unterminated comment group", scanIndex );
+						}
+						scanIndex = commentEnd + 1;
+						quantifiableAtom = false;
+						previousWasQuantifier = false;
+						continue;
+					}
+					if( extensionCharacter == '<' ) {
+						if( scanIndex + 3 < patternLength && ( pattern[scanIndex + 3] == '=' || pattern[scanIndex + 3] == '!' ) ) {
+							groupDepth++;
+							scanIndex+= 4;
+							quantifiableAtom = false;
+							previousWasQuantifier = false;
+							continue;
+						}
+						size_t nameEnd = pattern.find( '>', scanIndex + 3 );
+						if( nameEnd == std::string::npos ) {
+							return failValidation( "unterminated named capture group", scanIndex );
+						}
+						std::string groupName = pattern.substr( scanIndex + 3, nameEnd - scanIndex - 3 );
+						if( groupName.empty() || isNameStartCharacter( groupName[0] ) == false ) {
+							return failValidation( "invalid capture group name", scanIndex );
+						}
+						for( char nameCharacter : groupName ) {
+							if( isNameCharacter( nameCharacter ) == false ) {
+								return failValidation( "invalid capture group name", scanIndex );
+							}
+						}
+						if( namedGroups.count( groupName ) > 0 ) {
+							return failValidation( fmt::format( "duplicate capture group name \"{}\"", groupName ), scanIndex );
+						}
+						namedGroups.insert( groupName );
+						groupCount++;
+						groupDepth++;
+						scanIndex = nameEnd + 1;
+						quantifiableAtom = false;
+						previousWasQuantifier = false;
+						continue;
+					}
+					size_t flagScanIndex = scanIndex + 2;
+					bool seenMinus = false;
+					bool seenFlagCharacter = false;
+					while( flagScanIndex < patternLength && pattern[flagScanIndex] != ')' && pattern[flagScanIndex] != ':' ) {
+						char flagCharacter = pattern[flagScanIndex];
+						if( flagCharacter == '-' ) {
+							if( seenMinus ) {
+								return failValidation( "invalid inline modifier group", scanIndex );
+							}
+							seenMinus = true;
+						}
+						else if( flagCharacter == 'i' || flagCharacter == 'm' || flagCharacter == 's' || flagCharacter == 'x' || flagCharacter == 'u' ) {
+							seenFlagCharacter = true;
+						}
+						else {
+							return failValidation( "invalid inline modifier group", scanIndex );
+						}
+						flagScanIndex++;
+					}
+					if( flagScanIndex >= patternLength ) {
+						return failValidation( "unterminated inline modifier group", scanIndex );
+					}
+					if( seenFlagCharacter == false && seenMinus == false ) {
+						return failValidation( "invalid inline modifier group", scanIndex );
+					}
+					if( pattern[flagScanIndex] == ':' ) {
+						groupDepth++;
+					}
+					scanIndex = flagScanIndex + 1;
+					quantifiableAtom = false;
+					previousWasQuantifier = false;
+					continue;
+				}
+				groupCount++;
+				groupDepth++;
+				scanIndex++;
+				quantifiableAtom = false;
+				previousWasQuantifier = false;
+				continue;
+			}
+			if( currentCharacter == ')' ) {
+				if( groupDepth <= 0 ) {
+					return failValidation( "unmatched closing parenthesis", scanIndex );
+				}
+				groupDepth--;
+				scanIndex++;
+				quantifiableAtom = true;
+				previousWasQuantifier = false;
+				continue;
+			}
+			if( currentCharacter == '|' ) {
+				scanIndex++;
+				quantifiableAtom = false;
+				previousWasQuantifier = false;
+				continue;
+			}
+			if( currentCharacter == '*' || currentCharacter == '+' || currentCharacter == '?' ) {
+				if( quantifiableAtom == false ) {
+					return failValidation( "quantifier without preceding atom", scanIndex );
+				}
+				if( previousWasQuantifier ) {
+					return failValidation( "double quantifier", scanIndex );
+				}
+				scanIndex++;
+				if( scanIndex < patternLength && ( pattern[scanIndex] == '?' || pattern[scanIndex] == '+' ) ) {
+					scanIndex++;
+				}
+				previousWasQuantifier = true;
+				continue;
+			}
+			if( currentCharacter == '{' ) {
+				size_t closeBraceIndex = pattern.find( '}', scanIndex + 1 );
+				bool looksLikeQuantifier = false;
+				long quantifierMinimum = -1;
+				long quantifierMaximum = -1;
+				if( closeBraceIndex != std::string::npos && closeBraceIndex > scanIndex + 1 ) {
+					std::string quantifierBody = pattern.substr( scanIndex + 1, closeBraceIndex - scanIndex - 1 );
+					size_t commaPosition = quantifierBody.find( ',' );
+					std::string minimumPart = commaPosition == std::string::npos ? quantifierBody : quantifierBody.substr( 0, commaPosition );
+					std::string maximumPart = commaPosition == std::string::npos ? "" : quantifierBody.substr( commaPosition + 1 );
+					bool minimumIsDigits = minimumPart.empty() == false;
+					for( char digitCharacter : minimumPart ) {
+						if( digitCharacter < '0' || digitCharacter > '9' ) {
+							minimumIsDigits = false;
+						}
+					}
+					bool maximumIsDigits = true;
+					for( char digitCharacter : maximumPart ) {
+						if( digitCharacter < '0' || digitCharacter > '9' ) {
+							maximumIsDigits = false;
+						}
+					}
+					if( minimumIsDigits && maximumIsDigits ) {
+						looksLikeQuantifier = true;
+						quantifierMinimum = std::stol( minimumPart );
+						if( commaPosition == std::string::npos ) {
+							quantifierMaximum = quantifierMinimum;
+						}
+						else if( maximumPart.empty() ) {
+							quantifierMaximum = -1;
+						}
+						else {
+							quantifierMaximum = std::stol( maximumPart );
+						}
+					}
+				}
+				if( looksLikeQuantifier ) {
+					if( quantifiableAtom == false ) {
+						return failValidation( "quantifier without preceding atom", scanIndex );
+					}
+					if( previousWasQuantifier ) {
+						return failValidation( "double quantifier", scanIndex );
+					}
+					if( quantifierMaximum >= 0 && quantifierMaximum < quantifierMinimum ) {
+						return failValidation( "quantifier range minimum exceeds maximum", scanIndex );
+					}
+					scanIndex = closeBraceIndex + 1;
+					if( scanIndex < patternLength && ( pattern[scanIndex] == '?' || pattern[scanIndex] == '+' ) ) {
+						scanIndex++;
+					}
+					previousWasQuantifier = true;
+					continue;
+				}
+			}
+			if( currentCharacter == '\\' ) {
+				if( scanIndex + 1 >= patternLength ) {
+					return failValidation( "trailing backslash", scanIndex );
+				}
+				char escapedCharacter = pattern[scanIndex + 1];
+				if( escapedCharacter >= '1' && escapedCharacter <= '9' ) {
+					size_t digitEndIndex = scanIndex + 1;
+					int backreferenceNumber = 0;
+					while( digitEndIndex < patternLength && pattern[digitEndIndex] >= '0' && pattern[digitEndIndex] <= '9' ) {
+						backreferenceNumber = backreferenceNumber * 10 + ( pattern[digitEndIndex] - '0' );
+						digitEndIndex++;
+					}
+					numberedBackreferences.push_back( backreferenceNumber );
+					scanIndex = digitEndIndex;
+					quantifiableAtom = true;
+					previousWasQuantifier = false;
+					continue;
+				}
+				if( escapedCharacter == 'k' ) {
+					if( scanIndex + 2 >= patternLength || pattern[scanIndex + 2] != '<' ) {
+						return failValidation( "invalid named backreference", scanIndex );
+					}
+					size_t nameEnd = pattern.find( '>', scanIndex + 3 );
+					if( nameEnd == std::string::npos ) {
+						return failValidation( "unterminated named backreference", scanIndex );
+					}
+					namedBackreferences.push_back( pattern.substr( scanIndex + 3, nameEnd - scanIndex - 3 ) );
+					scanIndex = nameEnd + 1;
+					quantifiableAtom = true;
+					previousWasQuantifier = false;
+					continue;
+				}
+				if( escapedCharacter == 'x' ) {
+					if( scanIndex + 2 < patternLength && pattern[scanIndex + 2] == '{' ) {
+						size_t braceEnd = pattern.find( '}', scanIndex + 3 );
+						if( braceEnd == std::string::npos || braceEnd == scanIndex + 3 || bracedHexInRange( scanIndex + 3, braceEnd ) == false ) {
+							return failValidation( "invalid \\x escape", scanIndex );
+						}
+						scanIndex = braceEnd + 1;
+					}
+					else {
+						if( scanIndex + 3 >= patternLength || isHexDigitCharacter( pattern[scanIndex + 2] ) == false || isHexDigitCharacter( pattern[scanIndex + 3] ) == false ) {
+							return failValidation( "invalid \\x escape", scanIndex );
+						}
+						scanIndex+= 4;
+					}
+					quantifiableAtom = true;
+					previousWasQuantifier = false;
+					continue;
+				}
+				if( escapedCharacter == 'u' ) {
+					if( scanIndex + 2 < patternLength && pattern[scanIndex + 2] == '{' ) {
+						size_t braceEnd = pattern.find( '}', scanIndex + 3 );
+						if( braceEnd == std::string::npos || braceEnd == scanIndex + 3 || bracedHexInRange( scanIndex + 3, braceEnd ) == false ) {
+							return failValidation( "invalid \\u escape", scanIndex );
+						}
+						scanIndex = braceEnd + 1;
+					}
+					else {
+						if( scanIndex + 5 >= patternLength || isHexDigitCharacter( pattern[scanIndex + 2] ) == false || isHexDigitCharacter( pattern[scanIndex + 3] ) == false || isHexDigitCharacter( pattern[scanIndex + 4] ) == false || isHexDigitCharacter( pattern[scanIndex + 5] ) == false ) {
+							return failValidation( "invalid \\u escape", scanIndex );
+						}
+						scanIndex+= 6;
+					}
+					quantifiableAtom = true;
+					previousWasQuantifier = false;
+					continue;
+				}
+				bool isAssertionEscape = escapedCharacter == 'b' || escapedCharacter == 'B' || escapedCharacter == 'A' || escapedCharacter == 'z' || escapedCharacter == 'Z';
+				bool isShorthandEscape = escapedCharacter == 'd' || escapedCharacter == 'D' || escapedCharacter == 'w' || escapedCharacter == 'W' || escapedCharacter == 's' || escapedCharacter == 'S';
+				bool isControlEscape = escapedCharacter == 'n' || escapedCharacter == 'r' || escapedCharacter == 't' || escapedCharacter == 'f' || escapedCharacter == 'v' || escapedCharacter == '0';
+				bool isAlphaEscape = ( escapedCharacter >= 'a' && escapedCharacter <= 'z' ) || ( escapedCharacter >= 'A' && escapedCharacter <= 'Z' );
+				if( unicodeMode && isAssertionEscape == false && isShorthandEscape == false && isControlEscape == false && isAlphaEscape ) {
+					return failValidation( "invalid escape sequence in unicode mode", scanIndex );
+				}
+				scanIndex+= 2;
+				quantifiableAtom = isAssertionEscape == false;
+				previousWasQuantifier = false;
+				continue;
+			}
+			if( currentCharacter == '^' || currentCharacter == '$' ) {
+				scanIndex++;
+				quantifiableAtom = false;
+				previousWasQuantifier = false;
+				continue;
+			}
+			scanIndex++;
+			quantifiableAtom = true;
+			previousWasQuantifier = false;
+		}
+		if( groupDepth != 0 ) {
+			return failValidation( "unmatched opening parenthesis", patternLength );
+		}
+		for( int backreferenceNumber : numberedBackreferences ) {
+			if( backreferenceNumber > groupCount ) {
+				return failValidation( "backreference to undefined group", patternLength );
+			}
+		}
+		for( const std::string& backreferenceName : namedBackreferences ) {
+			if( namedGroups.count( backreferenceName ) == 0 ) {
+				return failValidation( fmt::format( "backreference to undefined named group \"{}\"", backreferenceName ), patternLength );
+			}
+		}
+		return true;
+	}
+	
 	/**
 	 * @brief Recursively checks if an expression or any of its sub-expressions contain a yield.
 	 * 
@@ -1272,21 +1673,21 @@ namespace uranite::semantic {
 			case token::Type::LessThan:
 			case token::Type::LessThanEqual:
 			case token::Type::NotEqual: {
-				auto isStringComparisonType = []( const TypeSharedPointer& comparisonType ) -> bool {
+				std::function<bool( const TypeSharedPointer& )> isStringComparisonType = []( const TypeSharedPointer& comparisonType ) -> bool {
 					if( comparisonType == nullptr ) {
 						return false;
 					}
 					return comparisonType->kind == Type::Kind::String ||
 						( comparisonType->kind == Type::Kind::Class && comparisonType->qualified == qualname::String );
 				};
-				auto isBooleanComparisonType = []( const TypeSharedPointer& comparisonType ) -> bool {
+				std::function<bool( const TypeSharedPointer& )> isBooleanComparisonType = []( const TypeSharedPointer& comparisonType ) -> bool {
 					if( comparisonType == nullptr ) {
 						return false;
 					}
 					return comparisonType->kind == Type::Kind::Bool ||
 						( comparisonType->kind == Type::Kind::Class && comparisonType->qualified == qualname::Boolean );
 				};
-				auto isNumericComparisonType = []( const TypeSharedPointer& comparisonType ) -> bool {
+				std::function<bool( const TypeSharedPointer& )> isNumericComparisonType = []( const TypeSharedPointer& comparisonType ) -> bool {
 					if( comparisonType == nullptr ) {
 						return false;
 					}
@@ -3095,6 +3496,22 @@ namespace uranite::semantic {
 				}
 				break;
 			}
+			case ast::Node::Kind::RegexLiteral: {
+				ast::nodes::RegexLiteralExpression& regexLiteral = static_cast<ast::nodes::RegexLiteralExpression&>( *expression );
+				validateRegexLiteralPattern( regexLiteral.pattern, regexLiteral.flags, expression->source, this->diagnostic );
+				TypeSharedPointer regexpClassType = this->typeRegistry.lookupType( qualname::classes::regexp::Qualified );
+				if( regexpClassType == nullptr ) {
+					regexpClassType = this->typeRegistry.lookupType( qualname::classes::regexp::Name );
+				}
+				if( regexpClassType == nullptr ) {
+					this->diagnostic.error( expression->source, "regex literal requires type \"uranite.regexp.regexp.RegExp\"; import it with \"from uranite.regexp.regexp import RegExp\"" );
+					expressionType = this->typeRegistry.getError();
+				}
+				else {
+					expressionType = regexpClassType;
+				}
+				break;
+			}
 			case ast::Node::Kind::StringLiteral: {
 				TypeSharedPointer stringClassType = this->typeRegistry.lookupType( qualname::classes::string::Name );
 				expressionType = stringClassType ? stringClassType : this->typeRegistry.getString();
@@ -4616,7 +5033,7 @@ namespace uranite::semantic {
 				if( this->expectedTypeHint != nullptr && this->expectedTypeHint->kind == Type::Kind::Callable ) {
 					expectedCallable = std::static_pointer_cast<CallableType>( this->expectedTypeHint );
 				}
-				auto commitSelection = [&]( MethodInfo* selected ) -> TypeSharedPointer {
+				std::function<TypeSharedPointer( MethodInfo* selected )> commitSelection = [&]( MethodInfo* selected ) -> TypeSharedPointer {
 					expression.isMethodReference = true;
 					expression.methodReferenceIsStatic = selected->isStatic;
 					expression.methodReferenceOwnerQualifiedName = methodOwnerType->qualified.empty() == false ? methodOwnerType->qualified : methodOwnerType->name;
