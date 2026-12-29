@@ -165,10 +165,13 @@ set_target_properties( uranite-ipc-runtime PROPERTIES C_STANDARD 11 ARCHIVE_OUTP
 
 add_library( uranite-exception-runtime STATIC src/uranite-crt/exception-runtime.c )
 target_include_directories( uranite-exception-runtime PRIVATE src src/uranite src/uranite-crt )
+target_compile_options( uranite-exception-runtime PRIVATE -Wall -Wextra -Werror )
 set_target_properties( uranite-exception-runtime PROPERTIES C_STANDARD 11 ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime" )
 
 add_library( uranite-ffi-runtime STATIC src/uranite-crt/ffi-runtime.c )
-target_link_libraries( uranite-ffi-runtime PRIVATE dl )
+target_include_directories( uranite-ffi-runtime PRIVATE src src/uranite src/uranite-crt )
+target_link_libraries( uranite-ffi-runtime PRIVATE dl pthread )
+target_compile_options( uranite-ffi-runtime PRIVATE -Wall -Wextra -Werror )
 set_target_properties( uranite-ffi-runtime PROPERTIES C_STANDARD 11 ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime" )
 
 add_executable( uranite src/uranite.cpp )
@@ -183,8 +186,21 @@ add_dependencies( uranite
     uranite-ffi-runtime
 )
 
+add_library( liburanite-ffi-test SHARED src/uranite-test/fixtures/liburanite-ffi-test.c )
+target_include_directories( liburanite-ffi-test PRIVATE src src/uranite src/uranite-crt )
+target_compile_options( liburanite-ffi-test PRIVATE -Wall -Wextra -Werror )
+set_target_properties( liburanite-ffi-test PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "liburanite-ffi-test"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+)
+
 add_executable( uranite-tests ${URANITE_SOURCES_TEST} )
-target_link_libraries( uranite-tests PRIVATE uranite-core GTest::GTest GTest::Main pthread )
+target_include_directories( uranite-tests PRIVATE src/uranite-crt )
+target_link_libraries( uranite-tests PRIVATE uranite-core GTest::GTest GTest::Main pthread uranite-ffi-runtime uranite-exception-runtime dl )
+add_dependencies( uranite-tests liburanite-ffi-test )
 
 file( GLOB_RECURSE FMT_SOURCES "${CMAKE_SOURCE_DIR}/src/uranite-fmt/*.cpp" )
 if( FMT_SOURCES )
