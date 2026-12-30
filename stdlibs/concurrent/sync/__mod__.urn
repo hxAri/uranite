@@ -23,7 +23,6 @@ package uranite.concurrent.sync
 
 from uranite.concurrent.sync.atomic import {
 	AtomicI64,
-	AtomicI64,
 	load,
 	store,
 	fetchAdd,
