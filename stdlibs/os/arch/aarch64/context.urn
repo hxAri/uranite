@@ -13,10 +13,9 @@
 # slots. Mirrors the public API of the x86-64 variant. Selected automatically
 # via the compiler's "native" arch token (uranite.os.arch.native.context).
 #
-# NOTE: This AArch64 context switch is experimental and not exercised by the
-# default test paths (hello-world and the unit suite use libc/syscall I/O only).
-# It follows the standard AAPCS64 callee-saved layout; validate before relying on
-# coroutine/fiber scheduling on AArch64.
+# swapContext is declared naked (like the x86-64 variant) so LLVM never inlines
+# it, emits no prologue/epilogue, and never inserts shadow call-stack calls around
+# the context switch. Parameters arrive in x0 and x1 per AAPCS64.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -31,7 +30,7 @@ package uranite.os.arch.aarch64.context
 
 from uranite.os.arch.native.memory import writeI64At
 
-public function swapContext( I64 fromStackPtr, I64 toStackPtr ) -> Void:
+public naked function swapContext( I64 fromStackPtr, I64 toStackPtr ) -> Void:
 
     """
     Switch execution context by saving the AArch64 callee-saved registers
@@ -40,14 +39,19 @@ public function swapContext( I64 fromStackPtr, I64 toStackPtr ) -> Void:
     returning via the restored X30. A freshly prepared context resumes at the
     entry address placed by makeContext in its X30 slot.
 
+    Must remain naked so LLVM does not inline it or emit prologue, epilogue, or
+    stack-frame bookkeeping around the SP switch. On naked entry x0 holds
+    fromStackPtr and x1 holds toStackPtr (AAPCS64), so the assembly references
+    x0 and x1 directly without inline-asm input operands.
+
     Parameters:
         fromStackPtr (I64):
-            Pointer to the slot where the current SP is saved.
+            Pointer to the slot where the current SP is saved (passed in x0).
         toStackPtr (I64):
-            Pointer to the slot from which the target SP is loaded.
+            Pointer to the slot from which the target SP is loaded (passed in x1).
     """
 
-    asm volatile "sub sp, sp, #96\n\tstp x19, x20, [sp, #0]\n\tstp x21, x22, [sp, #16]\n\tstp x23, x24, [sp, #32]\n\tstp x25, x26, [sp, #48]\n\tstp x27, x28, [sp, #64]\n\tstp x29, x30, [sp, #80]\n\tmov x9, sp\n\tstr x9, [x0]\n\tldr x9, [x1]\n\tmov sp, x9\n\tldp x19, x20, [sp, #0]\n\tldp x21, x22, [sp, #16]\n\tldp x23, x24, [sp, #32]\n\tldp x25, x26, [sp, #48]\n\tldp x27, x28, [sp, #64]\n\tldp x29, x30, [sp, #80]\n\tadd sp, sp, #96\n\tret" : output() : input( "{x0}" fromStackPtr, "{x1}" toStackPtr ) : clobber( "x9", "memory", "cc" )
+    asm volatile "sub sp, sp, #96\n\tstp x19, x20, [sp, #0]\n\tstp x21, x22, [sp, #16]\n\tstp x23, x24, [sp, #32]\n\tstp x25, x26, [sp, #48]\n\tstp x27, x28, [sp, #64]\n\tstp x29, x30, [sp, #80]\n\tmov x9, sp\n\tstr x9, [x0]\n\tldr x9, [x1]\n\tmov sp, x9\n\tldp x19, x20, [sp, #0]\n\tldp x21, x22, [sp, #16]\n\tldp x23, x24, [sp, #32]\n\tldp x25, x26, [sp, #48]\n\tldp x27, x28, [sp, #64]\n\tldp x29, x30, [sp, #80]\n\tadd sp, sp, #96\n\tret" : output() : input() : clobber( "x9", "memory", "cc" )
 
 public function makeContext( I64 stackBase, I64 stackSize, I64 entryFn ) -> I64:
 
