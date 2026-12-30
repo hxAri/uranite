@@ -104,7 +104,7 @@ public class ScopedProcess:
         
         I64 processId = self.runtime.allocateProcessId()
         Process process = new Process( self.runtime, processId, DEFAULT_PROCESS_STACK_PAGES, DEFAULT_PROCESS_PRIORITY )
-        process.start( entryAddr )
+        process.startRaw( entryAddr )
         
         ProcessHandle handle = new ProcessHandle( process, self.runtime )
         self.handles.set( self.count, handle )
