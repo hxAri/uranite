@@ -29,6 +29,8 @@ from uranite.io.syscall import {
 }
 from uranite.memory.memory import Memory
 from uranite.os.arch.native.syscall import {
+    EPOLL_DATA_OFFSET,
+    EPOLL_EVENT_SIZE,
     scEpollCreate1,
     scEpollCtl,
     scEpollWait,
@@ -69,9 +71,6 @@ const I64 EPOLLET = 2147483648
 const I64 EPOLLONESHOT = 1073741824
 """ Event flag disabling the descriptor after one event is reported. """
 
-const I64 EPOLL_EVENT_SIZE = 12
-""" Size in bytes of a single epoll_event structure (4-byte events + 8-byte data). """
-
 public function epollCreate() -> I64:
     
     """
@@ -96,11 +95,34 @@ public function epollCreate() -> I64:
     return syscallResult.value()
 
 function buildEpollEvent( I64 events, I64 fd ) -> Memory<I64>:
+
+    """
+    Build a native-endian struct epoll_event buffer in which data.u64 carries
+    the file descriptor. Uses the target architecture's event size and data
+    offset from uranite.os.arch.native.syscall (12/4 on x86-64, 16/8 on aarch64).
+
+    Parameters:
+        events (I64):
+            Bitmask of epoll event flags to store in the 32-bit events field.
+        fd (I64):
+            File descriptor value to store in the 64-bit data field so it is
+            returned verbatim by epoll_wait.
+
+    Returns:
+        Memory<I64>:
+            A 16-byte buffer holding the encoded epoll_event structure.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
     Memory<I64> ev = new Memory<I64>( 2 )
     I64 ptr = memoryToPtr( ev )
+    writeI64At( ptr, 0, 0 )
+    writeI64At( ptr, 8, 0 )
     writeI32At( ptr, 0, events )
-    writeI32At( ptr, 4, fd )
-    writeI64At( ptr, 4, fd )
+    writeI64At( ptr, EPOLL_DATA_OFFSET, fd )
     return ev
 
 public function epollAdd( I64 epfd, I64 fd, I64 events ) -> Void:
@@ -258,9 +280,13 @@ public function epollEventGetFd( I64 bufPtr, I64 index ) -> I64:
     Returns:
         I64:
             The file descriptor associated with the specified event.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
     """
-    
-    I64 offset = index * EPOLL_EVENT_SIZE + 4
+
+    I64 offset = index * EPOLL_EVENT_SIZE + EPOLL_DATA_OFFSET
     return readI64At( bufPtr, offset )
 
 public function allocateEventBuffer( I64 maxEvents ) -> Memory<I64>:
