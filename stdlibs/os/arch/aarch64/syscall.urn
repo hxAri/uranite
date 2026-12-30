@@ -121,6 +121,12 @@ const I64 SYS_EPOLL_CTL = 21
 const I64 SYS_EPOLL_PWAIT = 22
 const I64 SYS_EPOLL_WAIT = 22
 
+const I64 EPOLL_EVENT_SIZE = 16
+""" Size in bytes of a single struct epoll_event on aarch64 (4-byte events + 4-byte pad + 8-byte data). """
+
+const I64 EPOLL_DATA_OFFSET = 8
+""" Byte offset of the 64-bit data field inside struct epoll_event on aarch64. """
+
 const I64 SYS_NANOSLEEP = 101
 const I64 SYS_GETPID = 172
 const I64 SYS_RT_SIGACTION = 134
@@ -232,6 +238,8 @@ public function scEpollWait( I64 epfd, I64 eventsPtr, I64 maxEvents, I64 timeout
     return syscall5( SYS_EPOLL_PWAIT, epfd, eventsPtr, maxEvents, timeoutMs, 0 )
 
 export {
+    EPOLL_DATA_OFFSET,
+    EPOLL_EVENT_SIZE,
     SYS_ACCESS,
     SYS_CHDIR,
     SYS_CHMOD,
