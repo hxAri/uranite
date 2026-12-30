@@ -133,6 +133,12 @@ const I64 SYS_EPOLL_CTL = 233
 const I64 SYS_EPOLL_WAIT = 232
 const I64 SYS_EPOLL_PWAIT = 281
 
+const I64 EPOLL_EVENT_SIZE = 12
+""" Size in bytes of a single struct epoll_event on x86-64 (packed: 4-byte events + 8-byte data). """
+
+const I64 EPOLL_DATA_OFFSET = 4
+""" Byte offset of the 64-bit data field inside struct epoll_event on x86-64. """
+
 # Legacy syscall numbers (still present on x86-64)
 
 const I64 SYS_OPEN = 2
@@ -206,6 +212,8 @@ public function scEpollWait( I64 epfd, I64 eventsPtr, I64 maxEvents, I64 timeout
     return syscall4( SYS_EPOLL_WAIT, epfd, eventsPtr, maxEvents, timeoutMs )
 
 export {
+    EPOLL_DATA_OFFSET,
+    EPOLL_EVENT_SIZE,
     SYS_ACCESS,
     SYS_CHDIR,
     SYS_CHMOD,
