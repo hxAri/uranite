@@ -791,6 +791,8 @@ public class TaskSubmitter3<R, A, B, C>:
         return new Future<R>( base )
 
 export {
+    DEFAULT_QUEUE_CAPACITY,
+    EXECUTOR_WORKER_STACK_PAGES,
     TaskSubmitter0,
     TaskSubmitter1,
     TaskSubmitter2,
