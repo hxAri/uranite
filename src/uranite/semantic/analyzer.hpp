@@ -530,7 +530,25 @@ namespace uranite::semantic {
 			 * @return The resolved TypeSharedPointer.
 			 */
 			TypeSharedPointer resolveTypeByName( const std::string& name ) const;
-			
+
+			/**
+			 * @brief Resolves a type name using the import scope of an explicit source file.
+			 *
+			 * Lazy member population and early registration passes can resolve type nodes
+			 * while the analyzer's current source file is unset. Type nodes still carry
+			 * their own source location, so this helper performs the same same-file and
+			 * import-origin lookup as resolveTypeByName using that file's module scope.
+			 *
+			 * Parameters:
+			 * - name: Short type name referenced by the type node.
+			 * - sourceFileName: Absolute or module-keyed file name owning the reference.
+			 *
+			 * Returns:
+			 * The type declared in or imported by `sourceFileName`, or the global
+			 * short-name registry entry when no file-specific match exists.
+			 */
+			TypeSharedPointer resolveTypeByNameInFile( const std::string& name, const std::string& sourceFileName ) const;
+
 			TypeSharedPointer monomorphizeGenericType( const std::string& baseName, const std::vector<TypeSharedPointer>& typeArgs, const lookup::SourceSharedPointer& source );
 			std::string semanticTypeToRegistryName( const TypeSharedPointer& type );
 			
