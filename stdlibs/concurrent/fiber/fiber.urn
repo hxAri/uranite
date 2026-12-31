@@ -195,27 +195,41 @@ public class Fiber:
         """
         Create a new fiber that will execute the given callable. Allocates
         a 64 KB stack via mmap and prepares the initial context so that the
-        first context switch jumps to fiberTrampoline.
+        first context switch jumps to fiberTrampoline. A closure value points
+        to a { function_ptr, env_ptr } cell in memory; this constructor reads
+        the code pointer from the first slot and passes it to the raw-address
+        fiber setup so execution starts at real instructions.
 
         Parameters:
             entryFn (Callable<I64, <>>):
-                The entry function to execute. Receives no arguments and
-                its return value is stored as the fiber's return value.
+                The non-capturing entry callable to execute. Receives no
+                arguments and its return value is stored as the fiber's
+                return value.
 
         Raises:
             FiberError:
-                If the stack allocation mmap syscall fails.
+                If the callable is null, is capturing (has a non-null
+                environment), or its target code pointer is null; or if the
+                stack allocation mmap syscall fails.
 
         Complexity:
             Time: O(1)
             Space: O(1)
         """
 
-        I64 extractedAddr = 0
+        I64 cellAddr = 0
         asm volatile:
-            x86-64 "movq $1, $0" : output( "=r" extractedAddr ) : input( "r" entryFn ) : clobber()
-            aarch64 "mov $0, $1" : output( "=r" extractedAddr ) : input( "r" entryFn ) : clobber()
-        self.initFiber( extractedAddr )
+            x86-64 "movq $1, $0" : output( "=r" cellAddr ) : input( "r" entryFn ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" cellAddr ) : input( "r" entryFn ) : clobber()
+        if cellAddr == 0:
+            raise new FiberError( "cannot create fiber from null callable" )
+        I64 fnPtr = readI64At( cellAddr, 0 )
+        I64 envPtr = readI64At( cellAddr, 8 )
+        if envPtr != 0:
+            raise new FiberError( "cannot create fiber from capturing callable" )
+        if fnPtr == 0:
+            raise new FiberError( "cannot create fiber from null callable target" )
+        self.initFiber( fnPtr )
 
     public function Fiber( self, I64 entryFn ) -> Void:
 
