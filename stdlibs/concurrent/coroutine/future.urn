@@ -20,6 +20,7 @@
 package uranite.concurrent.coroutine.future
 
 from uranite.errors.error import Error
+from uranite.io.syscall import readI64At
 from uranite.concurrent.fiber.fiber import {
     FIBER_TERMINATED,
     F_ERROR,
@@ -43,8 +44,19 @@ public enum FutureState:
     unit Resolved
     unit Rejected
 
-public interface Future<T>:
+public interface CoroutineFuture<T>:
     
+    """
+    Lifecycle interface for a lazily evaluated coroutine-backed future.
+
+    Named CoroutineFuture rather than Future because `Future<T>` is a reserved
+    builtin type form used for async function return values in the compiler.
+
+    Parameters:
+        T:
+            Type of the resolved value produced by the future.
+    """
+
     public function state( self ) -> FutureState:
         
         """ Return current lifecycle state. """
@@ -67,7 +79,7 @@ public interface Future<T>:
             Space: O(1)
         """
 
-public class SimpleFuture implements Future<I64>:
+public class SimpleFuture implements CoroutineFuture<I64>:
     public Fiber fiber
     public I64 futureState
     public I64 resolvedValue
@@ -76,22 +88,38 @@ public class SimpleFuture implements Future<I64>:
     public function SimpleFuture( self, Callable<I64, <>> entryFn ) -> Void:
 
         """
-        Create a future that will lazily evaluate the given callable.
+        Create a future that will lazily evaluate the given callable. Reads
+        the target code pointer from the callable's closure cell so the
+        backing fiber starts execution at real instructions.
 
         Parameters:
             entryFn (Callable<I64, <>>):
-                The callable to execute when the future is evaluated.
+                The non-capturing callable to execute when the future is
+                evaluated.
+
+        Raises:
+            FutureError:
+                If the callable is null, capturing, or has a null target code
+                pointer, or if the backing fiber stack allocation fails.
 
         Complexity:
             Time: O(1)
             Space: O(1)
         """
 
-        I64 extractedAddr = 0
+        I64 cellAddr = 0
         asm volatile:
-            x86-64 "movq $1, $0" : output( "=r" extractedAddr ) : input( "r" entryFn ) : clobber()
-            aarch64 "mov $0, $1" : output( "=r" extractedAddr ) : input( "r" entryFn ) : clobber()
-        self.fiber = new Fiber( extractedAddr )
+            x86-64 "movq $1, $0" : output( "=r" cellAddr ) : input( "r" entryFn ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" cellAddr ) : input( "r" entryFn ) : clobber()
+        if cellAddr == 0:
+            raise new FutureError( "cannot create future from null callable" )
+        I64 fnPtr = readI64At( cellAddr, 0 )
+        I64 envPtr = readI64At( cellAddr, 8 )
+        if envPtr != 0:
+            raise new FutureError( "cannot create future from capturing callable" )
+        if fnPtr == 0:
+            raise new FutureError( "cannot create future from null callable target" )
+        self.fiber = new Fiber( fnPtr )
         self.futureState = FUTURE_PENDING
         self.resolvedValue = 0
         self.evaluated = False
@@ -165,10 +193,10 @@ public class SimpleFuture implements Future<I64>:
         self.fiber.destroy()
 
 export {
+    CoroutineFuture,
     FUTURE_PENDING,
     FUTURE_REJECTED,
     FUTURE_RESOLVED,
-    Future,
     FutureError,
     FutureState,
     SimpleFuture
