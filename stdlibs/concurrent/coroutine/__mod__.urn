@@ -32,10 +32,10 @@ from uranite.concurrent.coroutine.coroutine import {
     SimpleCoroutine
 }
 from uranite.concurrent.coroutine.future import {
+    CoroutineFuture,
     FUTURE_PENDING,
     FUTURE_REJECTED,
     FUTURE_RESOLVED,
-    Future,
     FutureError,
     FutureState,
     SimpleFuture
@@ -54,10 +54,10 @@ export {
     Coroutine,
     CoroutineError,
     CoroutineScheduler,
+    CoroutineFuture,
     FUTURE_PENDING,
     FUTURE_REJECTED,
     FUTURE_RESOLVED,
-    Future,
     FutureError,
     FutureState,
     MAX_COROUTINES,
