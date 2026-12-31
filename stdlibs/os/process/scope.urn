@@ -23,7 +23,7 @@
 package uranite.os.process.scope
 
 from uranite.memory.memory import Memory
-from uranite.os.process.errors import ProcessError
+from uranite.os.process.errors import ProcessCrashedError, ProcessError
 from uranite.os.process.process import DEFAULT_PROCESS_PRIORITY, DEFAULT_PROCESS_STACK_PAGES, Process, ProcessRuntime
 from uranite.os.process.handle import ProcessHandle
 
@@ -119,7 +119,8 @@ public class ScopedProcess:
         
         Joins every process in the scope in order of creation. If any process
         crashes, the remaining processes are still joined before raising a
-        ProcessError. The handle array is freed regardless of outcome.
+        ProcessError. The old handle buffer is freed and replaced with a fresh
+        empty buffer and the tracked count is reset to zero regardless of outcome.
         
         Raises:
             ProcessError:
@@ -136,11 +137,13 @@ public class ScopedProcess:
             ProcessHandle handle = self.handles.get( processIndex )
             try:
                 handle.join()
-            except as e:
+            except ProcessCrashedError as e:
                 anyCrashed = True
             processIndex = processIndex + 1
         
         self.handles.free()
+        self.handles = new Memory<ProcessHandle>( self.capacity )
+        self.count = 0
         
         if anyCrashed:
             raise new ProcessError( "One or more scoped processes crashed", 5, None )
