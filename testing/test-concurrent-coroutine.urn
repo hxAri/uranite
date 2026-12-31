@@ -10,12 +10,12 @@
 #
 # Tests for stdlibs/concurrent/coroutine.
 #
-# The tests import coroutine submodules directly. The aggregate
-# uranite.concurrent.coroutine module and SimpleFuture are intentionally not
-# exercised because the current coroutine future implementation fails to compile
-# with "Future<I64> is not an interface". CoroutineScheduler.spawn and run are
-# also omitted because scheduler execution stores raw fiber addresses in a way
-# that is unsafe to exercise from a standalone test.
+# The tests import coroutine submodules directly. SimpleFuture is exercised
+# through its explicitly typed Callable constructor; the aggregate
+# uranite.concurrent.coroutine module re-exports the renamed CoroutineFuture
+# interface. CoroutineScheduler.spawn and run are omitted because scheduler
+# execution stores raw fiber addresses in a way that is unsafe to exercise from
+# a standalone test.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -47,6 +47,7 @@ from uranite.concurrent.coroutine.coroutine import {
     RESULT_YIELD,
     SimpleCoroutine
 }
+from uranite.concurrent.coroutine.future import SimpleFuture
 from uranite.concurrent.coroutine.scheduler import CoroutineScheduler, MAX_COROUTINES, SchedulerError
 from uranite.concurrent.coroutine.task import SimpleTask, TaskError
 from uranite.concurrent.fiber.fiber import fiberSuspend
@@ -88,11 +89,12 @@ private function suspendTwice() -> I64:
 public class CoroutineTest extends TestCase:
 
     """
-    Verifies coroutine, task, channel, and scheduler APIs that are safe to run.
+    Verifies coroutine, future, task, channel, and scheduler APIs that are safe
+    to run.
 
-    The test avoids the broken future module and avoids spawning scheduler-owned
-    fibers. All created coroutines, tasks, channels, and schedulers are
-    destroyed before each test returns.
+    The test avoids spawning scheduler-owned fibers. All created coroutines,
+    futures, tasks, channels, and schedulers are destroyed before each test
+    returns.
     """
 
     public function CoroutineTest( self ) -> Void:
@@ -257,6 +259,31 @@ public class CoroutineTest extends TestCase:
         assertTrue( caught, "result before completion raises TaskError" )
         invalidTask.destroy()
 
+    public function testSimpleFutureCallable( self ) -> Void:
+
+        """
+        Verify SimpleFuture evaluates an explicitly typed Callable entry once.
+
+        The Callable constructor reads the executable pointer from the closure
+        cell, so this covers the non-raw-address entry path and the
+        CoroutineFuture interface rename.
+
+        Raises:
+            AssertionError: When pending state, evaluation, or result is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <>> futureEntry = immediateValue
+        SimpleFuture future = new SimpleFuture( futureEntry )
+        assertFalse( future.resolved(), "future starts pending" )
+        assertEqI64( 31, future.block(), "block evaluates the callable entry" )
+        assertTrue( future.resolved(), "future is resolved after block" )
+        assertEqI64( 31, future.value(), "value returns the evaluated result" )
+        future.destroy()
+
     public function testBufferedChannel( self ) -> Void:
 
         """
@@ -352,6 +379,7 @@ public function main() -> I32:
     suite.runCase( "simple coroutine lifecycle", test, test.testSimpleCoroutineLifecycle )
     suite.runCase( "coroutine errors", test, test.testCoroutineErrors )
     suite.runCase( "simple task", test, test.testSimpleTask )
+    suite.runCase( "simple future callable", test, test.testSimpleFutureCallable )
     suite.runCase( "buffered channel", test, test.testBufferedChannel )
     suite.runCase( "coroutine scheduler state", test, test.testCoroutineSchedulerState )
     return suite.exitCode()
