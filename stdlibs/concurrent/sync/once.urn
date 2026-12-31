@@ -69,38 +69,22 @@ public class Once:
     public function callOnce( self, Callable<Void, <>> initializer ) -> Void:
 
         """
-        Execute the initializer function exactly once. If the initializer
-        has already completed, this returns immediately. If another thread
-        is currently running the initializer, this spins until completion.
-        If no thread has started initialization, this thread acquires the
-        lock, runs the initializer, and marks initialization as complete.
+        Execute the initializer callable exactly once on the calling thread.
+        If the initializer has already completed, this returns immediately.
+        If another thread is currently running the initializer, this spins
+        until completion. If no thread has started initialization, this thread
+        acquires the lock, invokes the callable directly (so both capturing
+        and non-capturing closures are supported), and marks initialization
+        as complete.
 
         Parameters:
             initializer (Callable<Void, <>>):
-                The zero-argument function to call exactly once.
+                The zero-argument callable to invoke exactly once. The value
+                is passed by value and moved into this call; an explicit
+                `Callable` local must not be reused after `callOnce` returns.
 
         Complexity:
-            Time: O(1) when already completed
-            Space: O(1)
-        """
-
-        I64 extractedAddr = 0
-        asm volatile:
-            x86-64 "movq $1, $0" : output( "=r" extractedAddr ) : input( "r" initializer ) : clobber()
-            aarch64 "mov $0, $1" : output( "=r" extractedAddr ) : input( "r" initializer ) : clobber()
-        self.callOnceRaw( extractedAddr )
-
-    protect function callOnceRaw( self, I64 initializerAddr ) -> Void:
-
-        """
-        Execute the initializer from a raw function address. Internal use.
-
-        Parameters:
-            initializerAddr (I64):
-                Raw address of the zero-argument function to call.
-
-        Complexity:
-            Time: O(1) when already completed
+            Time: O(1) when already completed, otherwise O(cost of initializer)
             Space: O(1)
         """
 
@@ -118,9 +102,7 @@ public class Once:
             self.state.store( ONCE_IN_PROGRESS )
             self.guard.unlock()
 
-            asm volatile:
-                x86-64 "callq *$0" : : input( "r" initializerAddr ) : clobber( "memory" )
-                aarch64 "blr $0" : : input( "r" initializerAddr ) : clobber( "memory", "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x30" )
+            initializer()
 
             self.state.store( ONCE_COMPLETED )
             return
