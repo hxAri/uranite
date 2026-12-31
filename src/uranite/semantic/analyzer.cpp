@@ -47,6 +47,159 @@ namespace uranite::semantic {
 		static const descriptor::Builtin intrinsicRegistry;
 		return intrinsicRegistry.lookupMethod( typeName, methodName );
 	}
+	static std::string typeDeclarationSourceFile( const TypeSharedPointer& type );
+
+	/**
+	 * @brief Returns the AST declaration node pointer backing a declared type.
+	 *
+	 * Parameters:
+	 * - type: Type instance whose backing declaration node is queried.
+	 *
+	 * Returns:
+	 * Opaque pointer to the AST declaration node, or `nullptr` when the type is
+	 * null or has no associated declaration node.
+	 */
+	static const void* typeDeclarationAstIdentity( const TypeSharedPointer& type ) {
+		if( type == nullptr ) {
+			return nullptr;
+		}
+		switch( type->kind ) {
+			case Type::Kind::Class:
+				return static_cast<const void*>( static_cast<ClassType*>( type.get() )->astDeclaration );
+			case Type::Kind::Struct:
+				return static_cast<const void*>( static_cast<StructType*>( type.get() )->astDeclaration );
+			case Type::Kind::Enum:
+				return static_cast<const void*>( static_cast<EnumType*>( type.get() )->astDeclaration );
+			case Type::Kind::Interface:
+				return static_cast<const void*>( static_cast<InterfaceType*>( type.get() )->astDeclaration );
+			case Type::Kind::Trait:
+				return static_cast<const void*>( static_cast<TraitType*>( type.get() )->astDeclaration );
+			default:
+				return nullptr;
+		}
+	}
+
+	/**
+	 * @brief Collects the registry type instances belonging to one declaration node.
+	 *
+	 * Different modules may declare types with the same short name (for example
+	 * `TaskState` in both `uranite.os.task.task` and
+	 * `uranite.concurrent.coroutine.task`). Because `Registry` indexes types under
+	 * both short and qualified keys, `lookupType( name )` can return another
+	 * module's type object and cause declaration analysis to populate that other
+	 * type's fields, methods, or variants. This helper selects only registry
+	 * entries registered for this declaration (matched by AST node identity, or
+	 * by declaring source file when AST nodes were copied), rebinds those keys to
+	 * one canonical instance, and lists that instance first. Generic instances
+	 * are excluded because their type name differs from `declarationName`.
+	 *
+	 * Parameters:
+	 * - typeRegistry: Type registry to inspect and unify keys in.
+	 * - expectedKind: Expected `Type::Kind` of the declaration.
+	 * - declarationName: Short name of the declaration.
+	 * - declarationSource: Source span of the declaration for file fallback matching.
+	 * - declarationIdentity: Address of the declaration AST node.
+	 *
+	 * Returns:
+	 * Matching type instances with the canonical instance first, or an empty
+	 * vector when this declaration has no registered type instance yet.
+	 */
+	static std::vector<TypeSharedPointer> collectTypesForDeclaration(
+		Registry& typeRegistry,
+		Type::Kind expectedKind,
+		const std::string& declarationName,
+		const lookup::SourceSharedPointer& declarationSource,
+		const void* declarationIdentity
+	) {
+		std::string declarationFilename;
+		if( declarationSource != nullptr ) {
+			declarationFilename = declarationSource->filename;
+		}
+		std::vector<TypeSharedPointer> matches;
+		std::vector<std::string> matchingKeys;
+		for( const std::pair<const std::string, TypeSharedPointer>& entry : typeRegistry.getUserTypes() ) {
+			const TypeSharedPointer& candidate = entry.second;
+			if( candidate == nullptr || candidate->kind != expectedKind || candidate->name != declarationName ) {
+				continue;
+			}
+			const void* candidateIdentity = typeDeclarationAstIdentity( candidate );
+			if( declarationIdentity != nullptr && candidateIdentity == declarationIdentity ) {
+				matches.push_back( candidate );
+				matchingKeys.push_back( entry.first );
+			}
+		}
+		if( matches.empty() && declarationFilename.empty() == false ) {
+			for( const std::pair<const std::string, TypeSharedPointer>& entry : typeRegistry.getUserTypes() ) {
+				const TypeSharedPointer& candidate = entry.second;
+				if( candidate == nullptr || candidate->kind != expectedKind || candidate->name != declarationName ) {
+					continue;
+				}
+				if( typeDeclarationAstIdentity( candidate ) != nullptr && typeDeclarationSourceFile( candidate ) == declarationFilename ) {
+					matches.push_back( candidate );
+					matchingKeys.push_back( entry.first );
+				}
+			}
+		}
+		if( matches.empty() ) {
+			return matches;
+		}
+		TypeSharedPointer canonical = typeRegistry.lookupType( declarationName );
+		bool canonicalInMatches = false;
+		for( const TypeSharedPointer& match : matches ) {
+			if( match == canonical ) {
+				canonicalInMatches = true;
+				break;
+			}
+		}
+		if( canonicalInMatches == false ) {
+			canonical = matches.front();
+		}
+		for( const std::string& key : matchingKeys ) {
+			typeRegistry.registerType( key, canonical );
+		}
+		if( canonical->qualified.empty() == false ) {
+			typeRegistry.registerType( canonical->qualified, canonical );
+		}
+		std::vector<TypeSharedPointer> orderedMatches;
+		orderedMatches.push_back( canonical );
+		for( const TypeSharedPointer& match : matches ) {
+			if( match != canonical ) {
+				orderedMatches.push_back( match );
+			}
+		}
+		return orderedMatches;
+	}
+
+	/**
+	 * @brief Looks up the canonical type registered for a specific declaration AST node.
+	 *
+	 * Avoids resolving same-named types from unrelated modules through the global
+	 * short-name registry slot. Falls back to `lookupType( declarationName )` only
+	 * when no registry entry can be associated with the declaration.
+	 *
+	 * Parameters:
+	 * - typeRegistry: Type registry to query.
+	 * - expectedKind: Expected `Type::Kind` of the declaration.
+	 * - declarationName: Short name of the declaration.
+	 * - declarationSource: Source span of the declaration for file fallback matching.
+	 * - declarationIdentity: Address of the declaration AST node.
+	 *
+	 * Returns:
+	 * The canonical `TypeSharedPointer` for this declaration, or `nullptr` if absent.
+	 */
+	static TypeSharedPointer lookupTypeForDeclaration(
+		Registry& typeRegistry,
+		Type::Kind expectedKind,
+		const std::string& declarationName,
+		const lookup::SourceSharedPointer& declarationSource,
+		const void* declarationIdentity
+	) {
+		std::vector<TypeSharedPointer> matches = collectTypesForDeclaration( typeRegistry, expectedKind, declarationName, declarationSource, declarationIdentity );
+		if( matches.empty() ) {
+			return typeRegistry.lookupType( declarationName );
+		}
+		return matches.front();
+	}
 	
 	static bool validateRegexLiteralPattern(
 		const std::string& pattern,
@@ -717,7 +870,7 @@ namespace uranite::semantic {
 				continue;
 			}
 			ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
-			InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( interfaceDeclaration.name ) );
+			InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration ) );
 			if( interfaceType == nullptr || interfaceType->methods.empty() == false ) {
 				continue;
 			}
@@ -771,7 +924,7 @@ namespace uranite::semantic {
 				continue;
 			}
 			ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
-			InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( interfaceDeclaration.name ) );
+			InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration ) );
 			if( interfaceType == nullptr ) {
 				continue;
 			}
@@ -798,7 +951,7 @@ namespace uranite::semantic {
 					if( declaration == nullptr || declaration->kind != ast::Node::Kind::InterfaceDeclaration ) {
 						continue;
 					}
-					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name ) );
+					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name, declaration->source, &static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ) ) );
 					if( interfaceType == nullptr ) {
 						continue;
 					}
@@ -833,7 +986,7 @@ namespace uranite::semantic {
 					if( declaration == nullptr || declaration->kind != ast::Node::Kind::InterfaceDeclaration ) {
 						continue;
 					}
-					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name ) );
+					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name, declaration->source, &static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ) ) );
 					if( interfaceType == nullptr ) {
 						continue;
 					}
@@ -884,21 +1037,21 @@ namespace uranite::semantic {
 			}
 			if( declaration->kind == ast::Node::Kind::ClassDeclaration ) {
 				ast::nodes::ClassDeclaration& classDeclaration = static_cast<ast::nodes::ClassDeclaration&>( *declaration );
-				ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( this->typeRegistry.lookupType( classDeclaration.name ) );
+				ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Class, classDeclaration.name, classDeclaration.source, &classDeclaration ) );
 				if( classType != nullptr ) {
 					this->populateClassMembers( classType );
 				}
 			}
 			else if( declaration->kind == ast::Node::Kind::StructDeclaration ) {
 				ast::nodes::StructDeclaration& structDeclaration = static_cast<ast::nodes::StructDeclaration&>( *declaration );
-				StructTypeSharedPointer structType = std::dynamic_pointer_cast<StructType>( this->typeRegistry.lookupType( structDeclaration.name ) );
+				StructTypeSharedPointer structType = std::dynamic_pointer_cast<StructType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Struct, structDeclaration.name, structDeclaration.source, &structDeclaration ) );
 				if( structType != nullptr ) {
 					this->populateStructFields( structType );
 				}
 			}
 			else if( declaration->kind == ast::Node::Kind::EnumDeclaration ) {
 				ast::nodes::EnumDeclaration& enumDeclaration = static_cast<ast::nodes::EnumDeclaration&>( *declaration );
-				EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<EnumType>( this->typeRegistry.lookupType( enumDeclaration.name ) );
+				EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<EnumType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, enumDeclaration.source, &enumDeclaration ) );
 				if( enumType != nullptr && enumType->variants.empty() ) {
 					this->pushScope( Scope::Kind::Class );
 					this->currentScope->classType = enumType;
@@ -1070,7 +1223,7 @@ namespace uranite::semantic {
 				continue;
 			}
 			ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
-			InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( interfaceDeclaration.name ) );
+			InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration ) );
 			if( interfaceType == nullptr || interfaceType->methods.empty() == false ) {
 				continue;
 			}
@@ -1125,7 +1278,7 @@ namespace uranite::semantic {
 			}
 			if( declaration->kind == ast::Node::Kind::ClassDeclaration ) {
 				ast::nodes::ClassDeclaration& classDeclaration = static_cast<ast::nodes::ClassDeclaration&>( *declaration );
-				ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( this->typeRegistry.lookupType( classDeclaration.name ) );
+				ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Class, classDeclaration.name, classDeclaration.source, &classDeclaration ) );
 				if( classType == nullptr ) {
 					continue;
 				}
@@ -1146,7 +1299,7 @@ namespace uranite::semantic {
 			}
 			else if( declaration->kind == ast::Node::Kind::EnumDeclaration ) {
 				ast::nodes::EnumDeclaration& enumDeclaration = static_cast<ast::nodes::EnumDeclaration&>( *declaration );
-				EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<EnumType>( this->typeRegistry.lookupType( enumDeclaration.name ) );
+				EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<EnumType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, enumDeclaration.source, &enumDeclaration ) );
 				if( enumType == nullptr ) {
 					continue;
 				}
@@ -1165,7 +1318,7 @@ namespace uranite::semantic {
 			}
 			else if( declaration->kind == ast::Node::Kind::InterfaceDeclaration ) {
 				ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
-				InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( interfaceDeclaration.name ) );
+				InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration ) );
 				if( interfaceType == nullptr ) {
 					continue;
 				}
@@ -1198,7 +1351,7 @@ namespace uranite::semantic {
 					if( declaration == nullptr || declaration->kind != ast::Node::Kind::InterfaceDeclaration ) {
 						continue;
 					}
-					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name ) );
+					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name, declaration->source, &static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ) ) );
 					if( interfaceType == nullptr ) {
 						continue;
 					}
@@ -1233,7 +1386,7 @@ namespace uranite::semantic {
 					if( declaration == nullptr || declaration->kind != ast::Node::Kind::InterfaceDeclaration ) {
 						continue;
 					}
-					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name ) );
+					InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name, declaration->source, &static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ) ) );
 					if( interfaceType == nullptr ) {
 						continue;
 					}
@@ -1461,7 +1614,7 @@ namespace uranite::semantic {
 				continue;
 			}
 			ast::nodes::ClassDeclaration& classDeclaration = static_cast<ast::nodes::ClassDeclaration&>( *declaration );
-			ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( this->typeRegistry.lookupType( classDeclaration.name ) );
+			ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Class, classDeclaration.name, classDeclaration.source, &classDeclaration ) );
 			if( classType == nullptr || classType->methods.empty() == false ) {
 				continue;
 			}
@@ -2263,7 +2416,7 @@ namespace uranite::semantic {
 	
 	void Analyzer::analyzeClassDeclaration( ast::nodes::ClassDeclaration& declaration ) {
 		this->validateReservedMetadataName( declaration.name, declaration.source );
-		ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( this->typeRegistry.lookupType( declaration.name ) );
+		ClassTypeSharedPointer classType = std::dynamic_pointer_cast<ClassType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Class, declaration.name, declaration.source, &declaration ) );
 		if( classType == nullptr ) {
 			return;
 		}
@@ -2926,7 +3079,8 @@ namespace uranite::semantic {
 	
 	void Analyzer::analyzeEnumDeclaration( ast::nodes::EnumDeclaration& declaration ) {
 		this->validateReservedMetadataName( declaration.name, declaration.source );
-		EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<EnumType>( this->typeRegistry.lookupType( declaration.name ) );
+		std::vector<TypeSharedPointer> enumTypes = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Enum, declaration.name, declaration.source, &declaration );
+		EnumTypeSharedPointer enumType = enumTypes.empty() ? nullptr : std::dynamic_pointer_cast<EnumType>( enumTypes.front() );
 		if( enumType == nullptr ) {
 			return;
 		}
@@ -3050,6 +3204,13 @@ namespace uranite::semantic {
 			enumMethodInformation.virtualTableIndex = -1;
 			enumMethodInformation.type = enumMethodFunctionType;
 			enumType->methods.push_back( enumMethodInformation );
+		}
+		for( size_t duplicateEnumIndex = 1; duplicateEnumIndex < enumTypes.size(); duplicateEnumIndex++ ) {
+			EnumTypeSharedPointer duplicateEnum = std::dynamic_pointer_cast<EnumType>( enumTypes[duplicateEnumIndex] );
+			if( duplicateEnum != nullptr && duplicateEnum != enumType ) {
+				duplicateEnum->variants = enumType->variants;
+				duplicateEnum->methods = enumType->methods;
+			}
 		}
 		// Analyze enum and variant method bodies only after every method has
 		// been registered, mirroring analyzeClassDeclaration. The Class scope
@@ -4110,7 +4271,7 @@ namespace uranite::semantic {
 	}
 	
 	TypeSharedPointer Analyzer::analyzeIdentifierExpression( ast::nodes::IdentifierExpression& expression ) {
-		TypeSharedPointer typeFromRegistry = this->typeRegistry.lookupType( expression.name );
+		TypeSharedPointer typeFromRegistry = this->resolveTypeByName( expression.name );
 		if( typeFromRegistry ) {
 			if( this->isInUserCode_ && this->userImportedIdentifiers_.empty() == false && this->userImportedIdentifiers_.count( expression.name ) == 0 ) {
 				this->diagnostic.emit( diagnostic::Level::NameError, expression.source, fmt::format( "undefined type \"{}\"", expression.name ) );
@@ -4470,7 +4631,7 @@ namespace uranite::semantic {
 	
 	void Analyzer::analyzeInterfaceDeclaration( ast::nodes::InterfaceDeclaration& declaration ) {
 		this->validateReservedMetadataName( declaration.name, declaration.source );
-		InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( this->typeRegistry.lookupType( declaration.name ) );
+		InterfaceTypeSharedPointer interfaceType = std::dynamic_pointer_cast<InterfaceType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Interface, declaration.name, declaration.source, &declaration ) );
 		if( interfaceType == nullptr ) {
 			return;
 		}
@@ -5734,7 +5895,7 @@ namespace uranite::semantic {
 	
 	void Analyzer::analyzeStructDeclaration( ast::nodes::StructDeclaration& declaration ) {
 		this->validateReservedMetadataName( declaration.name, declaration.source );
-		StructTypeSharedPointer structType = std::dynamic_pointer_cast<StructType>( this->typeRegistry.lookupType( declaration.name ) );
+		StructTypeSharedPointer structType = std::dynamic_pointer_cast<StructType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Struct, declaration.name, declaration.source, &declaration ) );
 		if( structType == nullptr ) {
 			return;
 		}
@@ -5954,7 +6115,7 @@ namespace uranite::semantic {
 	
 	void Analyzer::analyzeTraitDeclaration( ast::nodes::TraitDeclaration& declaration ) {
 		this->validateReservedMetadataName( declaration.name, declaration.source );
-		TraitTypeSharedPointer traitType = std::dynamic_pointer_cast<TraitType>( this->typeRegistry.lookupType( declaration.name ) );
+		TraitTypeSharedPointer traitType = std::dynamic_pointer_cast<TraitType>( lookupTypeForDeclaration( this->typeRegistry, Type::Kind::Trait, declaration.name, declaration.source, &declaration ) );
 		if( traitType == nullptr ) {
 			return;
 		}
@@ -6736,15 +6897,8 @@ namespace uranite::semantic {
 			case ast::Node::Kind::ClassDeclaration: {
 				ast::nodes::ClassDeclaration& classDeclaration = static_cast<ast::nodes::ClassDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( classDeclaration.name );
-				TypeSharedPointer existing = this->typeRegistry.lookupType( classDeclaration.name );
-				if( existing != nullptr && existing->kind == Type::Kind::Class ) {
-					ClassTypeSharedPointer existingClassCheck = std::static_pointer_cast<ClassType>( existing );
-					if( existingClassCheck->astDeclaration != nullptr && classDeclaration.source != nullptr &&
-						existingClassCheck->astDeclaration->source != nullptr &&
-						existingClassCheck->astDeclaration->source->filename != classDeclaration.source->filename ) {
-						existing = nullptr;
-					}
-				}
+				std::vector<TypeSharedPointer> declaredClassMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Class, classDeclaration.name, classDeclaration.source, &classDeclaration );
+				TypeSharedPointer existing = declaredClassMatches.empty() ? nullptr : declaredClassMatches.front();
 				if( existing != nullptr && existing->kind == Type::Kind::Class ) {
 					ClassTypeSharedPointer existingClass = std::static_pointer_cast<ClassType>( existing );
 					if( existingClass->astDeclaration != nullptr ) {
@@ -6756,6 +6910,7 @@ namespace uranite::semantic {
 							existingClass->package = this->currentPackageName;
 							existingClass->qualified = thisQualified;
 						}
+						this->typeRegistry.registerType( classDeclaration.name, existing );
 						if( thisQualified.empty() == false && thisQualified != classDeclaration.name ) {
 							this->typeRegistry.registerType( thisQualified, existing );
 						}
@@ -6813,15 +6968,8 @@ namespace uranite::semantic {
 			case ast::Node::Kind::StructDeclaration: {
 				ast::nodes::StructDeclaration& structDeclaration = static_cast<ast::nodes::StructDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( structDeclaration.name );
-				TypeSharedPointer existingStruct = this->typeRegistry.lookupType( structDeclaration.name );
-				if( existingStruct != nullptr && existingStruct->kind == Type::Kind::Struct ) {
-					StructTypeSharedPointer existingStructCheck = std::static_pointer_cast<StructType>( existingStruct );
-					if( existingStructCheck->astDeclaration != nullptr && structDeclaration.source != nullptr &&
-						existingStructCheck->astDeclaration->source != nullptr &&
-						existingStructCheck->astDeclaration->source->filename != structDeclaration.source->filename ) {
-						existingStruct = nullptr;
-					}
-				}
+				std::vector<TypeSharedPointer> declaredStructMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Struct, structDeclaration.name, structDeclaration.source, &structDeclaration );
+				TypeSharedPointer existingStruct = declaredStructMatches.empty() ? nullptr : declaredStructMatches.front();
 				if( existingStruct != nullptr && existingStruct->kind == Type::Kind::Struct ) {
 					StructTypeSharedPointer existingStructType = std::static_pointer_cast<StructType>( existingStruct );
 					if( existingStructType->astDeclaration != nullptr ) {
@@ -6830,6 +6978,7 @@ namespace uranite::semantic {
 							existingStructType->package = this->currentPackageName;
 							existingStructType->qualified = thisQualified;
 						}
+						this->typeRegistry.registerType( structDeclaration.name, existingStruct );
 						if( thisQualified.empty() == false && thisQualified != structDeclaration.name ) {
 							this->typeRegistry.registerType( thisQualified, existingStruct );
 						}
@@ -6884,15 +7033,8 @@ namespace uranite::semantic {
 			case ast::Node::Kind::EnumDeclaration: {
 				ast::nodes::EnumDeclaration& enumDeclaration = static_cast<ast::nodes::EnumDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( enumDeclaration.name );
-				TypeSharedPointer existingEnum = this->typeRegistry.lookupType( enumDeclaration.name );
-				if( existingEnum != nullptr && existingEnum->kind == Type::Kind::Enum ) {
-					EnumTypeSharedPointer existingEnumCheck = std::static_pointer_cast<EnumType>( existingEnum );
-					if( existingEnumCheck->astDeclaration != nullptr && enumDeclaration.source != nullptr &&
-						existingEnumCheck->astDeclaration->source != nullptr &&
-						existingEnumCheck->astDeclaration->source->filename != enumDeclaration.source->filename ) {
-						existingEnum = nullptr;
-					}
-				}
+				std::vector<TypeSharedPointer> declaredEnumMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, enumDeclaration.source, &enumDeclaration );
+				TypeSharedPointer existingEnum = declaredEnumMatches.empty() ? nullptr : declaredEnumMatches.front();
 				if( existingEnum != nullptr && existingEnum->kind == Type::Kind::Enum ) {
 					EnumTypeSharedPointer existingEnumType = std::static_pointer_cast<EnumType>( existingEnum );
 					if( existingEnumType->astDeclaration != nullptr ) {
@@ -6900,6 +7042,10 @@ namespace uranite::semantic {
 						if( existingEnumType->package.empty() ) {
 							TypeSharedPointer enumTypeRef = std::static_pointer_cast<Type>( existingEnumType );
 							setQualifiedFields( enumTypeRef, enumDeclaration.name );
+						}
+						this->typeRegistry.registerType( enumDeclaration.name, existingEnum );
+						if( thisQualified.empty() == false && thisQualified != enumDeclaration.name ) {
+							this->typeRegistry.registerType( thisQualified, existingEnum );
 						}
 						break;
 					}
@@ -6914,15 +7060,8 @@ namespace uranite::semantic {
 			case ast::Node::Kind::InterfaceDeclaration: {
 				ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( interfaceDeclaration.name );
-				TypeSharedPointer existingInterface = this->typeRegistry.lookupType( interfaceDeclaration.name );
-				if( existingInterface != nullptr && existingInterface->kind == Type::Kind::Interface ) {
-					InterfaceTypeSharedPointer existingInterfaceCheck = std::static_pointer_cast<InterfaceType>( existingInterface );
-					if( existingInterfaceCheck->astDeclaration != nullptr && interfaceDeclaration.source != nullptr &&
-						existingInterfaceCheck->astDeclaration->source != nullptr &&
-						existingInterfaceCheck->astDeclaration->source->filename != interfaceDeclaration.source->filename ) {
-						existingInterface = nullptr;
-					}
-				}
+				std::vector<TypeSharedPointer> declaredInterfaceMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration );
+				TypeSharedPointer existingInterface = declaredInterfaceMatches.empty() ? nullptr : declaredInterfaceMatches.front();
 				if( existingInterface != nullptr && existingInterface->kind == Type::Kind::Interface ) {
 					InterfaceTypeSharedPointer existingInterfaceType = std::static_pointer_cast<InterfaceType>( existingInterface );
 					if( existingInterfaceType->astDeclaration != nullptr ) {
@@ -6934,6 +7073,11 @@ namespace uranite::semantic {
 						for( ast::nodes::GenericParameterSharedPointer& genericParameter : interfaceDeclaration.genericParameters ) {
 							GenericParameterTypeSharedPointer genericParameterType = std::make_shared<GenericParameterType>( genericParameter->name );
 							existingInterfaceType->genericParameters.push_back( genericParameterType );
+						}
+
+						this->typeRegistry.registerType( interfaceDeclaration.name, existingInterface );
+						if( thisQualified.empty() == false && thisQualified != interfaceDeclaration.name ) {
+							this->typeRegistry.registerType( thisQualified, existingInterface );
 						}
 						for( ast::nodes::DeclarationSharedPointer& nestedDeclaration : interfaceDeclaration.nestedDeclarations ) {
 							this->registerTypeDeclaration( nestedDeclaration, thisQualified );
@@ -6954,15 +7098,8 @@ namespace uranite::semantic {
 			case ast::Node::Kind::TraitDeclaration: {
 				ast::nodes::TraitDeclaration& traitDeclaration = static_cast<ast::nodes::TraitDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( traitDeclaration.name );
-				TypeSharedPointer existingTrait = this->typeRegistry.lookupType( traitDeclaration.name );
-				if( existingTrait != nullptr && existingTrait->kind == Type::Kind::Trait ) {
-					TraitTypeSharedPointer existingTraitCheck = std::static_pointer_cast<TraitType>( existingTrait );
-					if( existingTraitCheck->astDeclaration != nullptr && traitDeclaration.source != nullptr &&
-						existingTraitCheck->astDeclaration->source != nullptr &&
-						existingTraitCheck->astDeclaration->source->filename != traitDeclaration.source->filename ) {
-						existingTrait = nullptr;
-					}
-				}
+				std::vector<TypeSharedPointer> declaredTraitMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Trait, traitDeclaration.name, traitDeclaration.source, &traitDeclaration );
+				TypeSharedPointer existingTrait = declaredTraitMatches.empty() ? nullptr : declaredTraitMatches.front();
 				if( existingTrait != nullptr && existingTrait->kind == Type::Kind::Trait ) {
 					TraitTypeSharedPointer existingTraitType = std::static_pointer_cast<TraitType>( existingTrait );
 					if( existingTraitType->astDeclaration != nullptr ) {
@@ -6970,6 +7107,10 @@ namespace uranite::semantic {
 						if( existingTraitType->package.empty() ) {
 							TypeSharedPointer traitTypeRef = std::static_pointer_cast<Type>( existingTraitType );
 							setQualifiedFields( traitTypeRef, traitDeclaration.name );
+						}
+						this->typeRegistry.registerType( traitDeclaration.name, existingTrait );
+						if( thisQualified.empty() == false && thisQualified != traitDeclaration.name ) {
+							this->typeRegistry.registerType( thisQualified, existingTrait );
 						}
 						break;
 					}
@@ -7178,6 +7319,40 @@ namespace uranite::semantic {
 		return resolvedType;
 	}
 
+	TypeSharedPointer Analyzer::resolveTypeByNameInFile( const std::string& name, const std::string& sourceFileName ) const {
+		TypeSharedPointer resolvedType = this->typeRegistry.lookupType( name );
+		if( sourceFileName.empty() ) {
+			return resolvedType;
+		}
+		for( const std::pair<const std::string, TypeSharedPointer>& typeEntry : this->typeRegistry.getUserTypes() ) {
+			const TypeSharedPointer& candidate = typeEntry.second;
+			if( candidate == nullptr || candidate->name != name ) {
+				continue;
+			}
+			std::string candidateSourceFile = typeDeclarationSourceFile( candidate );
+			if( candidateSourceFile.empty() == false && candidateSourceFile == sourceFileName ) {
+				return candidate;
+			}
+		}
+		std::unordered_map<std::string, ModuleImportScope>::const_iterator scopeIterator = this->moduleImportScopes_.find( sourceFileName );
+		if( scopeIterator != this->moduleImportScopes_.end() ) {
+			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = scopeIterator->second.origins.find( name );
+			if( originIterator != scopeIterator->second.origins.end() ) {
+				for( const std::pair<const std::string, TypeSharedPointer>& typeEntry : this->typeRegistry.getUserTypes() ) {
+					const TypeSharedPointer& candidate = typeEntry.second;
+					if( candidate == nullptr || candidate->name != name ) {
+						continue;
+					}
+					std::string candidateSourceFile = typeDeclarationSourceFile( candidate );
+					if( candidateSourceFile.empty() == false && originIterator->second.count( candidateSourceFile ) > 0 ) {
+						return candidate;
+					}
+				}
+			}
+		}
+		return resolvedType;
+	}
+
 	TypeSharedPointer Analyzer::resolveType( const ast::nodes::TypeNodeSharedPointer& typeNode ) {
 		if( typeNode == nullptr ) {
 			return nullptr;
@@ -7185,7 +7360,13 @@ namespace uranite::semantic {
 		switch( typeNode->kind ) {
 			case ast::Node::Kind::SimpleType: {
 				ast::nodes::SimpleTypeNode& simpleTypeNode = static_cast<ast::nodes::SimpleTypeNode&>( *typeNode );
-				TypeSharedPointer resolvedType = this->resolveTypeByName( simpleTypeNode.name );
+				TypeSharedPointer resolvedType;
+				if( this->currentSourceFile_.empty() && simpleTypeNode.source != nullptr && simpleTypeNode.source->filename.empty() == false ) {
+					resolvedType = this->resolveTypeByNameInFile( simpleTypeNode.name, simpleTypeNode.source->filename );
+				}
+				else {
+					resolvedType = this->resolveTypeByName( simpleTypeNode.name );
+				}
 				if( resolvedType == nullptr && simpleTypeNode.name == qualname::identifier::SelfType && this->currentScope->isInsideClass() ) {
 					return this->currentScope->classType;
 				}
