@@ -249,6 +249,11 @@ namespace uranite::compiler {
 				moduleAnalyzer.importModuleSymbols( this->accumulatedModuleSymbols_ );
 				std::vector<ast::nodes::DeclarationSharedPointer> allDeclarations = moduleProgram->declarations;
 				moduleProgram->declarations.resize( originalDeclCount );
+				semantic::ModuleImportScope moduleRegistrationImportScope;
+				this->collectModuleImportScope( *moduleProgram, moduleInfo.sourceFile, moduleRegistrationImportScope );
+				std::unordered_map<std::string, semantic::ModuleImportScope> moduleRegistrationScopes;
+				moduleRegistrationScopes[moduleInfo.sourceFile] = moduleRegistrationImportScope;
+				moduleAnalyzer.setModuleImportScopes( moduleRegistrationScopes );
 				moduleAnalyzer.analyzeModuleRegistration( *moduleProgram );
 				moduleProgram->declarations = std::move( allDeclarations );
 				std::unordered_map<std::string, semantic::TypeSharedPointer> allTypes = moduleAnalyzer.getRegisteredTypes();
