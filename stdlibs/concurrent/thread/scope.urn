@@ -157,5 +157,6 @@ public class ScopedThread:
         return self.count
 
 export {
+    MAX_SCOPED_THREADS,
     ScopedThread
 }
