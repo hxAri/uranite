@@ -34,6 +34,7 @@ from uranite.os.sync.spinlock import Spinlock
 from uranite.os.task.task import BlockReason, Task, TaskState
 from uranite.os.time.clock import SystemClock
 from uranite.os.process.errors import ProcessCreationError, ProcessError
+from uranite.io.syscall import readI64At
 from uranite.concurrent.sync.atomic import AtomicBoolean, AtomicI64
 
 const I64 DEFAULT_PROCESS_STACK_PAGES = 16
@@ -463,20 +464,42 @@ public class Process:
         """
         Start the process by setting its entry point and enqueuing it.
 
-        Extracts the function address from the callable, sets the instruction
-        pointer, passes the process ID as the first argument (rdi),
-        transitions to running state, and enqueues the backing task.
+        A closure value points to a { function_ptr, env_ptr } cell in memory;
+        this method reads the target code pointer from the first slot of that
+        cell (the compiler-generated adapter thunk for bare function symbols),
+        sets the instruction pointer to that executable code address, passes
+        the process ID as the first argument (rdi), transitions to running
+        state, and enqueues the backing task.
 
         Parameters:
             entry (Callable<Void, <>>):
-                The function to execute as the process entry point.
+                The non-capturing callable to execute as the process entry
+                point. The value is passed by value and moved into this call;
+                an explicit `Callable` local must not be reused after `start`.
+
+        Raises:
+            ProcessError:
+                If the callable is null, capturing (has a non-null
+                environment), or its target code pointer is null.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
         """
 
-        I64 extractedAddr = 0
+        I64 cellAddr = 0
         asm volatile:
-            x86-64 "movq $1, $0" : output( "=r" extractedAddr ) : input( "r" entry ) : clobber()
-            aarch64 "mov $0, $1" : output( "=r" extractedAddr ) : input( "r" entry ) : clobber()
-        self.startRaw( extractedAddr )
+            x86-64 "movq $1, $0" : output( "=r" cellAddr ) : input( "r" entry ) : clobber()
+            aarch64 "mov $0, $1" : output( "=r" cellAddr ) : input( "r" entry ) : clobber()
+        if cellAddr == 0:
+            raise new ProcessError( "cannot start process from null callable", 1, None )
+        I64 fnPtr = readI64At( cellAddr, 0 )
+        I64 envPtr = readI64At( cellAddr, 8 )
+        if envPtr != 0:
+            raise new ProcessError( "cannot start process from capturing callable", 2, None )
+        if fnPtr == 0:
+            raise new ProcessError( "cannot start process from null callable target", 3, None )
+        self.startRaw( fnPtr )
 
     protect function startRaw( self, I64 entryAddr ) -> Void:
 
