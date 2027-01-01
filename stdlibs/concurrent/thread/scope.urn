@@ -27,7 +27,7 @@ from uranite.concurrent.thread.errors import ThreadPoisonError, ThreadError
 from uranite.concurrent.thread.join-handle import JoinHandle
 from uranite.concurrent.thread.thread import DEFAULT_PRIORITY, DEFAULT_STACK_PAGES, Thread, ThreadRuntime
 
-const I64 MAX_SCOPED_THREADS = 256
+public const I64 MAX_SCOPED_THREADS = 256
 """Maximum number of threads that can be spawned within a single scope."""
 
 public class ScopedThread:
