@@ -39,7 +39,7 @@ from uranite.testing import {
 from uranite.concurrent.sync.atomic import AtomicBoolean, AtomicI64
 from uranite.concurrent.sync.barrier import Barrier
 from uranite.concurrent.sync.channel import ChannelInner, Receiver, Sender
-from uranite.concurrent.thread.errors import ThreadChannelError
+from uranite.concurrent.thread.errors import ThreadChannelError, ThreadError
 from uranite.concurrent.sync.condvar import CondVar
 from uranite.concurrent.sync.mutex import Mutex
 from uranite.concurrent.sync.once import Once
@@ -60,6 +60,8 @@ public class OnceCounter:
 
     public static I64 count = 0
 
+    public static I64 lastStep = 0
+
 private function incrementOnceCounter() -> Void:
 
     """
@@ -71,6 +73,38 @@ private function incrementOnceCounter() -> Void:
     """
 
     OnceCounter.count = OnceCounter.count + 1
+
+private function recordOnceStep( I64 step ) -> Void:
+
+    """
+    Record one capturing-closure invocation and its captured step value.
+
+    Parameters:
+        step (I64):
+            The captured value supplied by the closure.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    OnceCounter.count = OnceCounter.count + 1
+    OnceCounter.lastStep = step
+
+private function failingOnceInitializer() -> Void:
+
+    """
+    Initializer that always raises a typed ThreadError.
+
+    Raises:
+        ThreadError: Always, to exercise Once failure rollback.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    raise new ThreadError( "once initializer failure", 71, None )
 
 public class SyncTest extends TestCase:
 
@@ -250,6 +284,54 @@ public class SyncTest extends TestCase:
         condvar.destroy()
         assertTrue( True, "condvar constructs and destroys without blocking" )
 
+    public function testOnceClosureAndFailureReset( self ) -> Void:
+
+        """
+        Verify capturing closures run once with captured state and a failing
+        initializer rolls the Once state back so a later call can retry.
+
+        Raises:
+            AssertionError: When capture, once-only execution, error
+                propagation, or post-failure retry behaves incorrectly.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        OnceCounter.count = 0
+        OnceCounter.lastStep = 0
+
+        Once once = new Once()
+        I64 capturedStep = 5
+        Callable<Void, <>> closure = lambda: recordOnceStep( capturedStep )
+        once.callOnce( closure )
+        assertEqI64( 1, OnceCounter.count, "capturing closure runs exactly once" )
+        assertEqI64( 5, OnceCounter.lastStep, "closure observes its captured state" )
+        once.callOnce( incrementOnceCounter )
+        assertEqI64( 1, OnceCounter.count, "completed Once ignores later initializers" )
+        once.destroy()
+
+        OnceCounter.count = 0
+        Once retryOnce = new Once()
+        Boolean caught = False
+        I64 caughtCode = 0
+        try:
+            retryOnce.callOnce( failingOnceInitializer )
+        except ThreadError as failure:
+            caught = True
+            caughtCode = failure.getCode()
+        assertTrue( caught, "failing initializer propagates its ThreadError" )
+        assertEqI64( 71, caughtCode, "original error code survives cleanup propagation" )
+        assertFalse( retryOnce.isCompleted(), "Once is not completed after initializer failure" )
+
+        retryOnce.callOnce( incrementOnceCounter )
+        assertTrue( retryOnce.isCompleted(), "Once retries successfully after state reset" )
+        assertEqI64( 1, OnceCounter.count, "retry initializer runs after reset" )
+        retryOnce.callOnce( incrementOnceCounter )
+        assertEqI64( 1, OnceCounter.count, "retried initialization still runs exactly once" )
+        retryOnce.destroy()
+
     public function testChannelSendReceiveAndClose( self ) -> Void:
 
         """
@@ -314,5 +396,6 @@ public function main() -> I32:
     suite.runCase( "atomic boolean", test, test.testAtomicBoolean )
     suite.runCase( "mutex and rwlock state", test, test.testMutexAndRwLockState )
     suite.runCase( "once barrier and condvar", test, test.testOnceBarrierAndCondVar )
+    suite.runCase( "once closure and failure reset", test, test.testOnceClosureAndFailureReset )
     suite.runCase( "channel send receive and close", test, test.testChannelSendReceiveAndClose )
     return suite.exitCode()
