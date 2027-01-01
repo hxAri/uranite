@@ -122,7 +122,18 @@ public function fiberTrampoline() -> Void:
     address from the fiber's data, invokes it via inline assembly indirect
     call, stores the return value, marks the fiber as terminated, and swaps
     context back to the caller.
-    
+
+    Calling convention: the indirect call sets the first argument register to
+    zero (`rdi` on x86-64, `x0` on AArch64) and does not initialize the second
+    argument register (`rsi`/`x1`, listed as clobbered). Entries must therefore
+    be raw zero-argument functions or the compiler's zero-parameter Callable
+    adapter thunk, whose signature is `fn( ptr %env ) -> R` and which reads
+    that zero as a null environment. A one-parameter thunk
+    `fn( i64 %arg, ptr %env ) -> R` would observe zero as its integer argument
+    and an undefined environment register, so parameterized or capturing
+    callables are rejected by the Fiber/SimpleFuture/SimpleTask/SimpleCoroutine
+    constructors before their address reaches this trampoline.
+
     Complexity:
         Time: O(1)
         Space: O(1)
@@ -202,9 +213,13 @@ public class Fiber:
 
         Parameters:
             entryFn (Callable<I64, <>>):
-                The non-capturing entry callable to execute. Receives no
-                arguments and its return value is stored as the fiber's
-                return value.
+                The non-capturing zero-argument entry callable to execute. It
+                receives no user arguments and its return value is stored as
+                the fiber return value. The closure cell is read synchronously
+                for its code pointer and the callable is neither retained nor
+                freed. Constructor arguments are not moved by ownership
+                analysis, so an explicit `Callable` local remains usable after
+                construction and may be reused to build another Fiber.
 
         Raises:
             FiberError:
