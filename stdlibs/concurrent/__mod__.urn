@@ -10,10 +10,19 @@
 #
 # Concurrent package uranite.concurrent
 #
-# Re-exports the module-level symbols of the concurrent subpackages. Where
-# two subpackages define the same symbol name (FUTURE_PENDING and FutureState),
-# the thread package's symbol is re-exported here; coroutine-specific symbols
-# remain available from uranite.concurrent.coroutine directly.
+# Re-exports the module-level symbols of the concurrent subpackages.
+#
+# Future state families (do not mix):
+#   * The umbrella FUTURE_PENDING/RUNNING/FINISHED/CANCELLED/ERROR constants
+#     and FutureState enum come exclusively from uranite.concurrent.thread.
+#   * CoroutineFuture/SimpleFuture use the separate coroutine state family
+#     from uranite.concurrent.coroutine: FUTURE_PENDING=0, FUTURE_RESOLVED=1,
+#     FUTURE_REJECTED=2 and its own FutureState enum (Pending/Resolved/
+#     Rejected). The numeric values intentionally differ from the thread
+#     family (thread RUNNING=1/FINISHED=2), so FUTURE_RESOLVED and
+#     FUTURE_REJECTED are deliberately NOT re-exported at this umbrella level.
+#     Import them, and the coroutine FutureState, from
+#     uranite.concurrent.coroutine when working with CoroutineFuture.
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -77,8 +86,6 @@ from uranite.concurrent.coroutine import {
 	CoroutineError,
 	CoroutineFuture,
 	CoroutineScheduler,
-	FUTURE_REJECTED,
-	FUTURE_RESOLVED,
 	FutureError,
 	MAX_COROUTINES,
 	RESULT_COMPLETED,
@@ -143,10 +150,10 @@ from uranite.concurrent.thread import {
 	FUTURE_FINISHED,
 	FUTURE_PENDING,
 	FUTURE_RUNNING,
-	JoinHandle,
 	Future,
 	FutureBase,
 	FutureState,
+	JoinHandle,
 	MAX_SCOPED_THREADS,
 	PAGE_SIZE,
 	POOL_TASK_COMPLETED,
@@ -177,6 +184,7 @@ from uranite.concurrent.thread import {
 	ThreadTimeoutError,
 	executorWorkerLoop
 }
+
 from uranite.concurrent.parallel import {
 	PARALLEL_DEFAULT_QUEUE_CAPACITY,
 	PARALLEL_WORKER_STACK_PAGES,
@@ -222,8 +230,6 @@ export {
 	FUTURE_ERROR,
 	FUTURE_FINISHED,
 	FUTURE_PENDING,
-	FUTURE_REJECTED,
-	FUTURE_RESOLVED,
 	FUTURE_RUNNING,
 	F_CONTEXT_RSP,
 	F_ENTRY_FN,
