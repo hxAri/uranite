@@ -49,10 +49,10 @@ from uranite.concurrent.thread.future import {
 }
 from uranite.concurrent.thread.thread import DEFAULT_PRIORITY, DEFAULT_STACK_PAGES, Thread, ThreadRuntime
 
-const I64 DEFAULT_QUEUE_CAPACITY = 256
+public const I64 DEFAULT_QUEUE_CAPACITY = 256
 """Default capacity for the executor's internal task channel queue."""
 
-const I64 EXECUTOR_WORKER_STACK_PAGES = 16
+public const I64 EXECUTOR_WORKER_STACK_PAGES = 16
 """Number of memory pages allocated for each worker thread's stack."""
 
 public function executorWorkerLoop( I64 threadId, I64 channelAddr ) -> Void:
