@@ -67,22 +67,35 @@ public class SimpleCoroutine implements Coroutine<I64, I64>:
     public Boolean hasYield
     public Boolean hasReturn
     
-    public function SimpleCoroutine( self, Callable<I64, <I64>> entryFn ) -> Void:
+    public function SimpleCoroutine( self, Callable<I64, <>> entryFn ) -> Void:
 
         """
-        Create a coroutine that will execute the given callable. Reads the
-        target code pointer from the callable's closure cell so the backing
-        fiber starts execution at real instructions.
+        Create a coroutine that executes the given zero-argument callable.
+
+        Reads the adapter code pointer from the callable's `{ fn, env }`
+        closure cell so the backing fiber starts at real instructions. The
+        body is deliberately a zero-parameter `Callable<I64, <>>`: the fiber
+        trampoline invokes its entry with a single first register set to zero,
+        which is exactly the `ptr %env` argument of the compiler-generated
+        `fn( ptr %env ) -> i64` adapter thunk. A one-parameter
+        `Callable<I64, <I64>>` thunk would instead read that zero as its
+        integer argument and receive no defined value in its second
+        environment register, so resume values are not passed as callable
+        parameters. They are exchanged inside the body through
+        fiberSuspend(), whose return value is the next resume() input.
 
         Parameters:
-            entryFn (Callable<I64, <I64>>):
-                The non-capturing coroutine body callable. Resume values are
-                exchanged through fiberSuspend().
+            entryFn (Callable<I64, <>>):
+                The non-capturing zero-argument coroutine body. It is read
+                synchronously and is not retained. Constructor arguments are
+                not moved by ownership analysis, so an explicit `Callable`
+                local remains usable after construction.
 
         Raises:
             CoroutineError:
-                If the callable is null, capturing, or has a null target code
-                pointer, or if the backing fiber stack allocation fails.
+                If the callable is null, capturing (non-null environment), or
+                has a null target code pointer, or if the backing fiber stack
+                allocation fails.
 
         Complexity:
             Time: O(1)
@@ -130,6 +143,35 @@ public class SimpleCoroutine implements Coroutine<I64, I64>:
         self.hasReturn = False
     
     public function resume( self, I64 value ) -> I64:
+
+        """
+        Start or resume the backing fiber and report its outcome.
+
+        The `value` argument is not passed as a parameter of the coroutine
+        body callable. On the first start it is unused; on a later resume it is
+        stored as the fiber resume value and becomes the return value of the
+        body's most recent fiberSuspend() call. The returned integer is
+        RESULT_YIELD when the body suspended (read the yielded value with
+        value()) or RESULT_COMPLETED when the body returned (read its result
+        with result()).
+
+        Parameters:
+            value (I64):
+                The value delivered to the next fiberSuspend() in the body.
+
+        Returns:
+            I64:
+                RESULT_YIELD or RESULT_COMPLETED.
+
+        Raises:
+            CoroutineError:
+                If the coroutine already completed or is in an invalid state.
+
+        Complexity:
+            Time: O(1) plus the executed body slice
+            Space: O(1)
+        """
+
         if self.state == COROUTINE_COMPLETED:
             raise new CoroutineError( "cannot resume completed coroutine" )
         if self.state == COROUTINE_CREATED:
