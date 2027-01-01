@@ -462,25 +462,44 @@ public class Process:
     public function start( self, Callable<Void, <>> entry ) -> Void:
 
         """
-        Start the process by setting its entry point and enqueuing it.
+        Start the process from a non-capturing callable and enqueue its task.
 
-        A closure value points to a { function_ptr, env_ptr } cell in memory;
-        this method reads the target code pointer from the first slot of that
-        cell (the compiler-generated adapter thunk for bare function symbols),
-        sets the instruction pointer to that executable code address, passes
-        the process ID as the first argument (rdi), transitions to running
-        state, and enqueues the backing task.
+        A Callable value points to a `{ function_ptr, env_ptr }` closure cell.
+        This method reads the adapter code pointer from the first slot and the
+        environment pointer from the second, rejects a capturing callable
+        (non-null environment) and null pointers, then forwards the adapter
+        address to startRaw.
+
+        Register/ABI note: startRaw stores the process ID in the first
+        argument register slot, `task.registers.rdi` (RDI on x86-64; the
+        corresponding AArch64 first argument register is X0, with the second
+        slot `rsi` mapping to X1). The compiler emits a zero-parameter
+        `Callable<Void, <>>` adapter thunk as `fn( ptr %env ) -> void`, so that
+        thunk interprets the first register as its environment pointer, not as
+        a user-declared process ID. A non-capturing adapter never dereferences
+        its environment, so the integer process ID placed there is simply
+        ignored and the callable receives no process-ID parameter. Raw entry
+        addresses supplied directly to startRaw or ScopedProcess.spawn follow
+        the separate raw entry convention `fn( i64 processId ) -> Void` and do
+        observe the ID in that register.
 
         Parameters:
             entry (Callable<Void, <>>):
-                The non-capturing callable to execute as the process entry
-                point. The value is passed by value and moved into this call;
-                an explicit `Callable` local must not be reused after `start`.
+                The non-capturing callable whose adapter thunk starts the
+                process. It is read synchronously and is not retained. When
+                supplied as an explicit `Callable` local, the frontend
+                ownership analysis moves that local into this method call and
+                the compiler rejects any later reuse of it with
+                `use of moved value`; pass a function reference or lambda
+                directly when no reusable local is needed.
 
         Raises:
             ProcessError:
-                If the callable is null, capturing (has a non-null
-                environment), or its target code pointer is null.
+                Code 10 when the callable cell is null, code 11 when the
+                callable is capturing (non-null environment), and code 12 when
+                the cell has a null target code pointer. These codes are
+                distinct from the handle lifecycle codes 1-3 and the scope
+                codes 4-5.
 
         Complexity:
             Time: O(1)
@@ -492,13 +511,13 @@ public class Process:
             x86-64 "movq $1, $0" : output( "=r" cellAddr ) : input( "r" entry ) : clobber()
             aarch64 "mov $0, $1" : output( "=r" cellAddr ) : input( "r" entry ) : clobber()
         if cellAddr == 0:
-            raise new ProcessError( "cannot start process from null callable", 1, None )
+            raise new ProcessError( "cannot start process from null callable", 10, None )
         I64 fnPtr = readI64At( cellAddr, 0 )
         I64 envPtr = readI64At( cellAddr, 8 )
         if envPtr != 0:
-            raise new ProcessError( "cannot start process from capturing callable", 2, None )
+            raise new ProcessError( "cannot start process from capturing callable", 11, None )
         if fnPtr == 0:
-            raise new ProcessError( "cannot start process from null callable target", 3, None )
+            raise new ProcessError( "cannot start process from null callable target", 12, None )
         self.startRaw( fnPtr )
 
     protect function startRaw( self, I64 entryAddr ) -> Void:
@@ -506,9 +525,16 @@ public class Process:
         """
         Start the process from a raw function address. Internal use.
 
+        Installs the entry address on the task stack, places the process ID in
+        the first argument register slot (`registers.rdi`, i.e. RDI on x86-64
+        and X0 under the AArch64 argument convention), transitions to running,
+        and enqueues the task. Raw entries therefore follow the
+        `fn( i64 processId ) -> Void` convention; Callable adapter thunks use a
+        different environment-pointer ABI and should go through `start`.
+
         Parameters:
             entryAddr (I64):
-                The address of the function to execute.
+                The address of the raw function to execute.
         """
 
         self.task.setEntryPoint( entryAddr, self.task.registers.rsp )
