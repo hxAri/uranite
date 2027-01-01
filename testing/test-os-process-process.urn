@@ -26,6 +26,7 @@ package uranite.testing.test-os-process-process
 
 from uranite.os.ipc.shared-memory import SharedRegion
 from uranite.os.memory.pmm import PhysicalMemoryManager
+from uranite.os.process.errors import ProcessError
 from uranite.os.process.process import {
 	DEFAULT_PROCESS_PRIORITY,
 	PAGE_SIZE,
@@ -48,6 +49,22 @@ public function emptyProcessEntry() -> Void:
 
 	"""
 	Minimal process entry point used to verify entry point installation.
+
+	Complexity:
+		Time: O(1)
+		Space: O(1)
+	"""
+
+	return
+
+public function captureStartFactor( I64 factor ) -> Void:
+
+	"""
+	No-op sink referenced by a capturing start callable so its lambda closes
+	over the supplied factor.
+
+	Parameters:
+		factor (I64): Captured value forwarded by the test lambda.
 
 	Complexity:
 		Time: O(1)
@@ -303,6 +320,34 @@ public class OsProcessProcessTest extends TestCase:
 		process.cleanup()
 		runtime.destroy()
 
+	public function testProcessStartRejectsCapturingCallable( self ) -> Void:
+
+		"""
+		Verify Process.start rejects a capturing callable with the dedicated
+		non-colliding code 11 before installing an entry point.
+
+		Raises:
+			AssertionError: When the capturing callable is accepted or the
+				code/message differ.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		Process process = new Process( runtime, 23, 3, DEFAULT_PROCESS_PRIORITY )
+		I64 capturedFactor = 3
+		Callable<Void, <>> capturingEntry = lambda: captureStartFactor( capturedFactor )
+		I64 rejectedCode = 0
+		String rejectedMessage = ""
+		try:
+			process.start( capturingEntry )
+		except ProcessError as processError:
+			rejectedCode = processError.getCode()
+			rejectedMessage = processError.getMessage()
+		assertEqI64( 11, rejectedCode, "capturing start rejected with non-colliding code 11" )
+		assertEqStr( "cannot start process from capturing callable", rejectedMessage, "capturing start message" )
+		assertFalse( process.isFinished(), "rejected start leaves the process unfinished" )
+		process.cleanup()
+		runtime.destroy()
+
 	public function testProcessResultAndFinishSignalsCompletion( self ) -> Void:
 
 		"""
@@ -402,10 +447,11 @@ public function main() -> I32:
 	suite.runCase( "runtime shared region create and map", test, test.testRuntimeSharedRegionCreateAndMap )
 	suite.runCase( "process construction initial state", test, test.testProcessConstructionInitialState )
 	suite.runCase( "process start sets entry and argument", test, test.testProcessStartSetsEntryAndArgument )
+	suite.runCase( "process start rejects capturing callable", test, test.testProcessStartRejectsCapturingCallable )
 	suite.runCase( "process result and finish signals completion", test, test.testProcessResultAndFinishSignalsCompletion )
 	suite.runCase( "process crash marks finished and signals", test, test.testProcessCrashMarksFinishedAndSignals )
 	suite.runCase( "process detach and multiple processes", test, test.testProcessDetachAndMultipleProcesses )
-	assertEqI64( 9, test.setUpCount, "setUp ran once per case" )
-	assertEqI64( 9, test.tearDownCount, "tearDown ran once per case" )
+	assertEqI64( 10, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 10, test.tearDownCount, "tearDown ran once per case" )
 	assertEqStr( "uranite.testing.test-os-process-process.OsProcessProcessTest", test.name, "fixture qualified name" )
 	return suite.exitCode()
