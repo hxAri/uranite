@@ -47,10 +47,41 @@ from uranite.concurrent.coroutine.coroutine import {
     RESULT_YIELD,
     SimpleCoroutine
 }
-from uranite.concurrent.coroutine.future import SimpleFuture
+from uranite.concurrent.coroutine.future import {
+    CoroutineFuture,
+    FUTURE_PENDING,
+    FUTURE_RESOLVED,
+    FutureError,
+    FutureState,
+    SimpleFuture
+}
 from uranite.concurrent.coroutine.scheduler import CoroutineScheduler, MAX_COROUTINES, SchedulerError
 from uranite.concurrent.coroutine.task import SimpleTask, TaskError
 from uranite.concurrent.fiber.fiber import fiberSuspend
+
+public class FutureEvaluationCounter:
+
+    """
+    Holds mutable static state used to prove a future entry evaluates once.
+    """
+
+    public static I64 evaluations = 0
+
+private function countedImmediateValue() -> I64:
+
+    """
+    Counted zero-argument future entry returning a constant.
+
+    Returns:
+        I64: Constant value 31.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    FutureEvaluationCounter.evaluations = FutureEvaluationCounter.evaluations + 1
+    return 31
 
 private function immediateValue() -> I64:
 
@@ -276,13 +307,136 @@ public class CoroutineTest extends TestCase:
             Space: O(1)
         """
 
-        Callable<I64, <>> futureEntry = immediateValue
+        FutureEvaluationCounter.evaluations = 0
+        Callable<I64, <>> futureEntry = countedImmediateValue
         SimpleFuture future = new SimpleFuture( futureEntry )
+        assertEqI64( 0, FutureEvaluationCounter.evaluations, "entry is not evaluated during construction" )
         assertFalse( future.resolved(), "future starts pending" )
-        assertEqI64( 31, future.block(), "block evaluates the callable entry" )
+        assertTrue( future.state() == FutureState.Pending, "state enum is Pending before evaluation" )
+        assertEqI64( FUTURE_PENDING, future.futureState, "raw state starts at FUTURE_PENDING" )
+
+        assertEqI64( 31, future.block(), "first block evaluates the callable entry" )
+        assertEqI64( 1, FutureEvaluationCounter.evaluations, "entry evaluates exactly once" )
         assertTrue( future.resolved(), "future is resolved after block" )
+        assertTrue( future.state() == FutureState.Resolved, "state enum is Resolved after block" )
+        assertEqI64( FUTURE_RESOLVED, future.futureState, "raw state becomes FUTURE_RESOLVED" )
+
+        assertEqI64( 31, future.block(), "second block returns the cached result" )
         assertEqI64( 31, future.value(), "value returns the evaluated result" )
+        assertEqI64( 1, FutureEvaluationCounter.evaluations, "repeated reads never re-evaluate the entry" )
+
+        CoroutineFuture<I64> polymorphicFuture = future
+        assertTrue( polymorphicFuture.resolved(), "CoroutineFuture interface reports resolved" )
+        assertEqI64( 31, polymorphicFuture.value(), "CoroutineFuture interface value" )
+        assertEqI64( 31, polymorphicFuture.block(), "CoroutineFuture interface block" )
         future.destroy()
+
+    public function testSimpleFutureRejectsCapturing( self ) -> Void:
+
+        """
+        Verify a capturing callable is rejected before a future fiber starts.
+
+        Raises:
+            AssertionError: When the capturing callable is accepted or the
+                error message differs.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        I64 capturedFactor = 3
+        Callable<I64, <>> capturingEntry = lambda: capturedFactor + 1
+        Boolean caught = False
+        String message = ""
+        try:
+            SimpleFuture invalidFuture = new SimpleFuture( capturingEntry )
+            invalidFuture.destroy()
+        except FutureError as error:
+            caught = True
+            message = error.getMessage()
+        assertTrue( caught, "capturing callable is rejected with FutureError" )
+        assertEqStr( "cannot create future from capturing callable", message, "capturing future error message" )
+
+    public function testSimpleCoroutineCallableEntry( self ) -> Void:
+
+        """
+        Verify the explicit Callable constructor for SimpleCoroutine runs both
+        immediate and suspending zero-argument bodies without an environment
+        or argument-register hazard, and rejects capturing callables.
+
+        Raises:
+            AssertionError: When callable-backed execution, resume values, or
+                capture rejection is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <>> immediateEntry = immediateValue
+        SimpleCoroutine immediateCoroutine = new SimpleCoroutine( immediateEntry )
+        assertEqI64( RESULT_COMPLETED, immediateCoroutine.resume( 0 ), "callable immediate body completes" )
+        assertEqI64( 31, immediateCoroutine.result(), "callable immediate body result" )
+        immediateCoroutine.destroy()
+
+        Callable<I64, <>> suspendingEntry = suspendTwice
+        SimpleCoroutine suspendingCoroutine = new SimpleCoroutine( suspendingEntry )
+        assertEqI64( RESULT_YIELD, suspendingCoroutine.resume( 0 ), "callable body first resume yields" )
+        assertEqI64( 11, suspendingCoroutine.value(), "callable body first yielded value" )
+        assertEqI64( RESULT_YIELD, suspendingCoroutine.resume( 3 ), "callable body second resume yields" )
+        assertEqI64( 8, suspendingCoroutine.value(), "callable body second yielded value" )
+        assertEqI64( RESULT_COMPLETED, suspendingCoroutine.resume( 7 ), "callable body completes" )
+        assertEqI64( 14, suspendingCoroutine.result(), "callable body final result" )
+        suspendingCoroutine.destroy()
+
+        I64 capturedFactor = 4
+        Callable<I64, <>> capturingEntry = lambda: capturedFactor + 1
+        Boolean caught = False
+        String message = ""
+        try:
+            SimpleCoroutine invalidCoroutine = new SimpleCoroutine( capturingEntry )
+            invalidCoroutine.destroy()
+        except CoroutineError as error:
+            caught = True
+            message = error.getMessage()
+        assertTrue( caught, "capturing coroutine callable is rejected" )
+        assertEqStr( "cannot create coroutine from capturing callable", message, "capturing coroutine error message" )
+
+    public function testSimpleTaskCallableEntry( self ) -> Void:
+
+        """
+        Verify the explicit Callable constructor for SimpleTask runs the body
+        and rejects capturing callables.
+
+        Raises:
+            AssertionError: When callable-backed task execution or capture
+                rejection is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        Callable<I64, <>> taskEntry = immediateValue
+        SimpleTask task = new SimpleTask( 11, taskEntry )
+        assertEqI64( 11, task.id(), "callable task identifier" )
+        assertEqI64( 31, task.block(), "callable task block result" )
+        assertEqI64( 31, task.result(), "callable task result after block" )
+        task.destroy()
+
+        I64 capturedFactor = 2
+        Callable<I64, <>> capturingEntry = lambda: capturedFactor + 1
+        Boolean caught = False
+        String message = ""
+        try:
+            SimpleTask invalidTask = new SimpleTask( 12, capturingEntry )
+            invalidTask.destroy()
+        except TaskError as error:
+            caught = True
+            message = error.getMessage()
+        assertTrue( caught, "capturing task callable is rejected" )
+        assertEqStr( "cannot create task from capturing callable", message, "capturing task error message" )
 
     public function testBufferedChannel( self ) -> Void:
 
@@ -380,6 +534,9 @@ public function main() -> I32:
     suite.runCase( "coroutine errors", test, test.testCoroutineErrors )
     suite.runCase( "simple task", test, test.testSimpleTask )
     suite.runCase( "simple future callable", test, test.testSimpleFutureCallable )
+    suite.runCase( "simple future invalid callables", test, test.testSimpleFutureRejectsCapturing )
+    suite.runCase( "simple coroutine callable entry", test, test.testSimpleCoroutineCallableEntry )
+    suite.runCase( "simple task callable entry", test, test.testSimpleTaskCallableEntry )
     suite.runCase( "buffered channel", test, test.testBufferedChannel )
     suite.runCase( "coroutine scheduler state", test, test.testCoroutineSchedulerState )
     return suite.exitCode()
