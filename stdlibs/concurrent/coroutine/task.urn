@@ -79,12 +79,17 @@ public class SimpleTask implements Task<I64>:
             taskId (I64):
                 Unique identifier for this task.
             entryFn (Callable<I64, <>>):
-                The non-capturing callable to execute as the task body.
+                The non-capturing zero-argument callable to execute as the
+                task body. The closure cell is read synchronously and the
+                callable is neither retained nor freed. Constructor arguments
+                are not moved by ownership analysis, so an explicit `Callable`
+                local remains usable after construction.
 
         Raises:
             TaskError:
-                If the callable is null, capturing, or has a null target code
-                pointer, or if the backing fiber stack allocation fails.
+                If the callable is null, capturing (non-null environment), or
+                has a null target code pointer, or if the backing fiber stack
+                allocation fails.
 
         Complexity:
             Time: O(1)
