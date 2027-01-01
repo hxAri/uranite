@@ -530,7 +530,7 @@ namespace uranite::semantic {
 			 * @return The resolved TypeSharedPointer.
 			 */
 			TypeSharedPointer resolveTypeByName( const std::string& name ) const;
-
+			
 			/**
 			 * @brief Resolves a type name using the import scope of an explicit source file.
 			 *
@@ -548,8 +548,48 @@ namespace uranite::semantic {
 			 * short-name registry entry when no file-specific match exists.
 			 */
 			TypeSharedPointer resolveTypeByNameInFile( const std::string& name, const std::string& sourceFileName ) const;
-
+			
+			/**
+			 * @brief Single cohesive implementation behind name and file-scoped type resolution.
+			 *
+			 * Performs one deterministic scan of the user type registry, preferring, in order,
+			 * a type declared in the active/explicit source file that matches the enclosing
+			 * type scope, a top-level type from that file, and then a type whose declaring file
+			 * is listed in the active import origins. The global short-name slot is consulted
+			 * only as the final fallback so it can never override a correct scoped match.
+			 *
+			 * Parameters:
+			 * - name: Short or dotted type name referenced by the source.
+			 * - explicitSourceFile: Type-node source file to resolve against; when empty the
+			 *   analyzer's current source file and live import origins are used.
+			 *
+			 * Returns:
+			 * The best matching type, the global registry entry for builtins/prelude, or nullptr.
+			 */
+			TypeSharedPointer resolveTypeName( const std::string& name, const std::string& explicitSourceFile ) const;
+			
+			/**
+			 * @brief Registers the registry keys that expose one declared type.
+			 *
+			 * Top-level declarations are bound to their unqualified short name. Nested
+			 * declarations are only bound to their fully qualified and package-relative names so
+			 * they cannot clobber the global short-name slot shared by same-named nested types.
+			 *
+			 * Parameters:
+			 * - type: Declared type instance to register.
+			 * - shortName: Declaration's bare name.
+			 * - thisQualified: Fully qualified name built for the declaration.
+			 * - parentQualified: Qualified name of the enclosing type, empty for top-level.
+			 */
+			void registerDeclaredTypeNames(
+				const TypeSharedPointer& type,
+				const std::string& shortName,
+				const std::string& thisQualified,
+				const std::string& parentQualified
+			);
+			
 			TypeSharedPointer monomorphizeGenericType( const std::string& baseName, const std::vector<TypeSharedPointer>& typeArgs, const lookup::SourceSharedPointer& source );
+			
 			std::string semanticTypeToRegistryName( const TypeSharedPointer& type );
 			
 			/**
@@ -632,6 +672,14 @@ namespace uranite::semantic {
 			std::string currentSourceFile_;
 			std::unordered_map<std::string, std::unordered_set<std::string>> currentImportOrigins_;
 			std::unordered_set<std::string> userImportedIdentifiers_;
+			/**
+			 * @brief Bare names of every user type declared by or imported into this analyzer.
+			 *
+			 * Lets name resolution skip the full registry scan for identifiers that cannot name a
+			 * user type (ordinary variables and functions), avoiding quadratic scans on the
+			 * identifier-expression hot path.
+			 */
+			std::unordered_set<std::string> registeredTypeShortNames_;
 			bool isInUserCode_ = false;
 			bool isAnalyzingAssignTarget_ = false;
 			
