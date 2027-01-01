@@ -77,11 +77,29 @@ public class Once:
         and non-capturing closures are supported), and marks initialization
         as complete.
 
+        If the initializer raises, a finally block rolls the in-progress state
+        back to ONCE_NOT_CALLED while the original exception propagates
+        unchanged, so a later `callOnce` on the same instance can retry
+        initialization instead of observing a permanently in-progress state.
+
         Parameters:
             initializer (Callable<Void, <>>):
-                The zero-argument callable to invoke exactly once. The value
-                is passed by value and moved into this call; an explicit
-                `Callable` local must not be reused after `callOnce` returns.
+                The zero-argument callable to invoke exactly once. It is
+                invoked synchronously and is not retained after the call
+                returns. When supplied as an explicit `Callable` local, the
+                frontend ownership analysis moves that local into this method
+                call and the compiler rejects any later reuse of it with
+                `use of moved value`; pass a function reference or a lambda
+                directly when no reusable local is needed. A null callable is
+                not converted into a catchable error: invoking it reaches the
+                compiler's null-call trap, which writes a diagnostic to stderr
+                and aborts the process.
+
+        Raises:
+            Error:
+                Propagates unchanged any exception thrown by `initializer`;
+                the finally cleanup first resets this instance to the
+                not-called state.
 
         Complexity:
             Time: O(1) when already completed, otherwise O(cost of initializer)
@@ -102,9 +120,13 @@ public class Once:
             self.state.store( ONCE_IN_PROGRESS )
             self.guard.unlock()
 
-            initializer()
+            try:
+                initializer()
+                self.state.store( ONCE_COMPLETED )
+            finally:
+                if self.state.load() == ONCE_IN_PROGRESS:
+                    self.state.store( ONCE_NOT_CALLED )
 
-            self.state.store( ONCE_COMPLETED )
             return
 
         self.guard.unlock()
