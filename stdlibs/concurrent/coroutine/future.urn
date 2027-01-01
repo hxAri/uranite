@@ -90,17 +90,23 @@ public class SimpleFuture implements CoroutineFuture<I64>:
         """
         Create a future that will lazily evaluate the given callable. Reads
         the target code pointer from the callable's closure cell so the
-        backing fiber starts execution at real instructions.
+        backing fiber starts execution at real instructions. The entry is
+        evaluated at most once: the first block/value call starts the fiber and
+        later calls return the cached result.
 
         Parameters:
             entryFn (Callable<I64, <>>):
-                The non-capturing callable to execute when the future is
-                evaluated.
+                The non-capturing zero-argument callable to execute when the
+                future is evaluated. The closure cell is read synchronously
+                and the callable is neither retained nor freed. Constructor
+                arguments are not moved by ownership analysis, so an explicit
+                `Callable` local remains usable after construction.
 
         Raises:
             FutureError:
-                If the callable is null, capturing, or has a null target code
-                pointer, or if the backing fiber stack allocation fails.
+                If the callable is null, capturing (non-null environment), or
+                has a null target code pointer, or if the backing fiber stack
+                allocation fails.
 
         Complexity:
             Time: O(1)
