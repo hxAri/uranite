@@ -23,9 +23,11 @@
 
 package uranite.testing.test-os-process-scope
 
+from uranite.memory.memory import Memory
 from uranite.os.memory.pmm import PhysicalMemoryManager
 from uranite.os.process.errors import ProcessError
-from uranite.os.process.process import ProcessRuntime
+from uranite.os.process.handle import ProcessHandle
+from uranite.os.process.process import DEFAULT_PROCESS_PRIORITY, Process, ProcessRuntime
 from uranite.os.process.scope import ScopedProcess
 from uranite.os.scheduler.scheduler import Scheduler
 from uranite.os.time.clock import SystemClock
@@ -181,6 +183,113 @@ public class OsProcessScopeTest extends TestCase:
 		assertEqI64( 0, scope.getProcessCount(), "scope cleared after joinAll" )
 		runtime.destroy()
 
+	public function testJoinAllReleasesBufferAndAllowsReuse( self ) -> Void:
+
+		"""
+		Verify joinAll resets the count, is idempotent when empty, releases the
+		buffer, and lets the scope spawn and join again afterwards.
+
+		Raises:
+			AssertionError: When reset, idempotency, or reuse behaves wrongly.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		ScopedProcess scope = new ScopedProcess( runtime )
+		I64 firstProcessId = scope.spawn( addressof scopedEntry )
+		assertEqI64( 1, scope.getProcessCount(), "one process tracked before joinAll" )
+		scope.joinAll()
+		assertEqI64( 0, scope.getProcessCount(), "count reset after joinAll" )
+		scope.joinAll()
+		assertEqI64( 0, scope.getProcessCount(), "empty joinAll is idempotent" )
+		I64 secondProcessId = scope.spawn( addressof scopedEntry )
+		assertTrue( secondProcessId > firstProcessId, "spawn works again after joinAll" )
+		assertEqI64( 1, scope.getProcessCount(), "reused scope tracks one process" )
+		scope.joinAll()
+		assertEqI64( 0, scope.getProcessCount(), "reused scope joinAll clears" )
+		scope.destroy()
+		runtime.destroy()
+
+	public function testJoinAllContinuesAfterAlreadyJoinedHandle( self ) -> Void:
+
+		"""
+		Verify a non-crash join failure on one handle does not abort joining the
+		remaining handles or skip cleanup: the first failure is re-raised after
+		all joins, buffer release, and count reset, and the scope stays reusable.
+
+		Raises:
+			AssertionError: When continuation, cleanup, re-raise, or reuse fails.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		ScopedProcess scope = new ScopedProcess( runtime )
+		scope.spawn( addressof scopedEntry )
+		scope.spawn( addressof scopedEntry )
+		assertEqI64( 2, scope.getProcessCount(), "two processes tracked" )
+
+		Memory<ProcessHandle> scopeHandles = scope.handles
+		ProcessHandle firstHandle = scopeHandles.get( 0 )
+		I64 preliminaryResult = firstHandle.join()
+		assertEqI64( 0, preliminaryResult, "preliminary join completes the first handle" )
+
+		I64 failureCode = 0
+		String failureMessage = ""
+		try:
+			scope.joinAll()
+		except ProcessError as joinFailure:
+			failureCode = joinFailure.getCode()
+			failureMessage = joinFailure.getMessage()
+
+		assertEqI64( 1, failureCode, "first non-crash join failure re-raised with code 1" )
+		assertEqStr( "Process already joined", failureMessage, "original failure message preserved" )
+		assertEqI64( 0, scope.getProcessCount(), "count reset despite re-raised failure" )
+
+		I64 reusedProcessId = scope.spawn( addressof scopedEntry )
+		assertTrue( reusedProcessId > 0, "scope remains reusable after a failing joinAll" )
+		assertEqI64( 1, scope.getProcessCount(), "reused scope tracks one process" )
+		scope.joinAll()
+		assertEqI64( 0, scope.getProcessCount(), "reused scope cleans up" )
+		scope.destroy()
+		runtime.destroy()
+
+	public function testJoinAllCrashSummaryChainsCause( self ) -> Void:
+
+		"""
+		Verify a crashed handle produces the code-5 summary with the crash
+		message and chained cause while joinAll still releases the buffer and
+		resets the count.
+
+		Raises:
+			AssertionError: When summary code, message, cause, or reset is wrong.
+		"""
+
+		ProcessRuntime runtime = self.makeRuntime()
+		ScopedProcess scope = new ScopedProcess( runtime )
+		Process crashedProcess = new Process( runtime, 77, 2, DEFAULT_PROCESS_PRIORITY )
+		crashedProcess.markCrashed()
+		ProcessHandle crashedHandle = new ProcessHandle( crashedProcess, runtime )
+
+		scope.handles = new Memory<ProcessHandle>( 4 )
+		Memory<ProcessHandle> scopeHandles = scope.handles
+		scopeHandles.set( 0, crashedHandle )
+		scope.count = 1
+
+		I64 summaryCode = 0
+		String summaryMessage = ""
+		Boolean hasCause = False
+		try:
+			scope.joinAll()
+		except ProcessError as summaryError:
+			summaryCode = summaryError.getCode()
+			summaryMessage = summaryError.getMessage()
+			hasCause = summaryError.getPrevious() != None
+
+		assertEqI64( 5, summaryCode, "crash summary uses code 5" )
+		assertEqStr( "One or more scoped processes crashed: Process crashed", summaryMessage, "summary preserves crash message" )
+		assertTrue( hasCause, "crash summary chains the original ProcessCrashedError" )
+		assertEqI64( 0, scope.getProcessCount(), "count reset after crash joinAll" )
+		scope.destroy()
+		runtime.destroy()
+
 public function main() -> I32:
 
 	"""
@@ -199,7 +308,10 @@ public function main() -> I32:
 	suite.runCase( "empty scope state", test, test.testEmptyScopeState )
 	suite.runCase( "spawn registers process and joinAll clears", test, test.testSpawnRegistersProcessAndJoinAllClears )
 	suite.runCase( "joinAll propagates process error", test, test.testJoinAllPropagatesProcessError )
-	assertEqI64( 3, test.setUpCount, "setUp ran once per case" )
-	assertEqI64( 3, test.tearDownCount, "tearDown ran once per case" )
+	suite.runCase( "joinAll releases buffer and allows reuse", test, test.testJoinAllReleasesBufferAndAllowsReuse )
+	suite.runCase( "joinAll continues after already joined handle", test, test.testJoinAllContinuesAfterAlreadyJoinedHandle )
+	suite.runCase( "joinAll crash summary chains cause", test, test.testJoinAllCrashSummaryChainsCause )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
 	assertEqStr( "uranite.testing.test-os-process-scope.OsProcessScopeTest", test.name, "fixture qualified name" )
 	return suite.exitCode()
