@@ -708,7 +708,7 @@ namespace uranite::semantic::qualname {
 			classes::u64::Name, classes::u32::Name, classes::u16::Name, classes::u8::Name,
 			classes::Int::Name, classes::uint::Name, classes::Float::Name, classes::Double::Name,
 			classes::string::Name, classes::boolean::Name, classes::Char::Name, classes::Void::Name,
-			classes::object::Name, classes::memory::Name, classes::byte::Name, "Bool",
+			classes::object::Name, classes::memory::Name, classes::byte::Name,
 			classes::args::Name, classes::kwargs::Name, classes::future::Name, classes::generator::Name,
 			classes::error::Name, classes::exception::Name, classes::warning::Name,
 			interfaces::throwable::Name, classes::traceback::Name,
