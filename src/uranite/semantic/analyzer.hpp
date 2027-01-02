@@ -576,7 +576,26 @@ namespace uranite::semantic {
 			 * short-name registry entry when no file-specific match exists.
 			 */
 			TypeSharedPointer resolveTypeByNameInFile( const std::string& name, const std::string& sourceFileName ) const;
-
+			
+			/**
+			 * @brief Resolves the canonical type bound to a specific type declaration AST node.
+			 *
+			 * Unlike resolveTypeByName, this never consults the global bare-name slot in a way
+			 * that can return an unrelated same-named declaration from another package or outer
+			 * scope. AST identity is authoritative; declaring file and qualified identity are
+			 * used as fallbacks. Intended for lowering passes that own the exact declaration node.
+			 *
+			 * Parameters:
+			 * - expectedKind: Semantic kind of the declared type.
+			 * - declarationName: Bare declaration name.
+			 * - declarationSource: Source span of the declaration; may be null.
+			 * - declarationIdentity: Address of the declaration AST node; may be null.
+			 *
+			 * Returns:
+			 * The canonical registered type for the declaration, or nullptr when unavailable.
+			 */
+			TypeSharedPointer resolveTypeForDeclaration( Type::Kind expectedKind, const std::string& declarationName, const lookup::SourceSharedPointer& declarationSource, const void* declarationIdentity );
+		
 		private:
 			/**
 			 * @brief Single cohesive implementation behind name and file-scoped type resolution.
@@ -584,7 +603,10 @@ namespace uranite::semantic {
 			 * Performs one deterministic scan of the user type registry, preferring, in order,
 			 * a type declared in the active/explicit source file that matches the enclosing
 			 * type scope, a top-level type from that file, and then a type whose declaring file
-			 * is listed in the active import origins. The global short-name slot is consulted
+			 * is listed in the active import origins. Dotted outer-relative spellings such as
+			 * `Outer.State` match qualified identities ending in `.<name>` and use the first
+			 * segment for import-origin lookup, so two packages' same-relative nested names never
+			 * resolve through one another's global slot. The global short-name slot is consulted
 			 * only as the final fallback so it can never override a correct scoped match.
 			 *
 			 * Parameters:
