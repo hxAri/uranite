@@ -45,7 +45,20 @@ namespace uranite::semantic {
 		static const descriptor::Builtin intrinsicRegistry;
 		return intrinsicRegistry.lookupMethod( typeName, methodName );
 	}
-	
+
+	// Defined later alongside the other type-registry introspection helpers, but
+	// used by the declaration-collection routines above; declared here so the
+	// translation unit compiles without relying on definition order.
+	static std::string typeDeclarationSourceFile( const TypeSharedPointer& type );
+	bool substitutionMapIsSelfReferential( const std::unordered_map<std::string, TypeSharedPointer>& substitutionMap );
+	static TypeSharedPointer findAdoptableSyntheticType(
+		Registry& typeRegistry,
+		Type::Kind expectedKind,
+		const std::string& declarationName,
+		const std::string& expectedQualified,
+		const std::string& expectedPackage = std::string()
+	);
+
 	/**
 	 * @brief Returns the AST declaration node pointer backing a declared type.
 	 *
@@ -77,33 +90,65 @@ namespace uranite::semantic {
 	}
 	
 	/**
-	 * @brief Checks whether two qualified names may denote the same declaration.
+	 * @brief Checks whether a registry candidate may denote the declaration being registered.
 	 *
-	 * An empty qualified name on either side means the type was registered before its qualified
-	 * identity was populated, so it is not used to reject the match. When both sides carry a
-	 * non-empty qualified name they must be exactly equal; this is what keeps two same-named
-	 * nested declarations such as `A.State` and `B.State` from being merged.
+	 * Exact implemented rule:
+	 *  - An empty @p expectedQualified means the caller has no qualified hint. Such call sites
+	 *    already matched AST identity or declaring source file, and the declaration-less synthetic
+	 *    fallback is disabled without a hint, so the name check is permissive here.
+	 *  - Exact equality of two non-empty qualified names is always a match.
+	 *  - A dotted candidate qualified name that is not exactly equal is a distinct declaration
+	 *    (another package, or a different nesting such as `pkg.A.State` versus `pkg.B.State`).
+	 *  - A bare candidate qualified name (no `.`) is the constructor default for a top-level
+	 *    identity; nested declarations are only registered under dotted keys. It is rejected
+	 *    against a nested expected name (the expected relative name still contains a dot after
+	 *    removing the package prefix), which keeps a top-level `State` from colliding with
+	 *    `Outer.State`. For a top-level expected name, package ownership is authoritative: a
+	 *    package-owned bare candidate is rejected when the expected package is empty or differs.
 	 *
 	 * Parameters:
 	 * - expectedQualified: Qualified name built for the declaration being analyzed.
-	 * - candidateQualified: Qualified name stored on the registry candidate.
+	 * - expectedPackage: Package of the declaration being analyzed (empty for package-less files).
+	 * - candidate: Registry candidate whose qualified name and package are tested.
 	 *
 	 * Returns:
 	 * True when the candidate may belong to the declaration.
 	 */
-	static bool qualifiedIdentityCompatible( const std::string& expectedQualified, const std::string& candidateQualified ) {
-		if( ( expectedQualified.empty() || candidateQualified.empty() ) || 
-			( expectedQualified == candidateQualified ) ) {
+	static bool qualifiedIdentityCompatible(
+		const std::string& expectedQualified,
+		const std::string& expectedPackage,
+		const TypeSharedPointer& candidate
+	) {
+		if( candidate == nullptr ) {
+			return false;
+		}
+		const std::string& candidateQualified = candidate->qualified;
+		const std::string& candidatePackage = candidate->package;
+		if( expectedQualified.empty() ) {
 			return true;
 		}
-		// A bare candidate qualified (no package/scope separator) is the constructor default and
-		// represents an identity that has not been populated yet; it must not be treated as a
-		// conflicting declaration. A dotted candidate qualified that differs is a real, distinct
-		// declaration (for example `pkg.A.State` versus `pkg.B.State`).
-		if( candidateQualified.find( '.' ) == std::string::npos ) {
+		if( candidateQualified.empty() == false && candidateQualified == expectedQualified ) {
 			return true;
 		}
-		return false;
+		std::string expectedRelativeName = expectedQualified;
+		if( expectedPackage.empty() == false ) {
+			const std::string packagePrefix = expectedPackage + ".";
+			if( expectedRelativeName.rfind( packagePrefix, 0 ) == 0 ) {
+				expectedRelativeName = expectedRelativeName.substr( packagePrefix.size() );
+			}
+		}
+		const bool expectedIsNested = expectedRelativeName.find( '.' ) != std::string::npos;
+		const bool candidateIsBare = candidateQualified.find( '.' ) == std::string::npos;
+		if( candidateIsBare == false ) {
+			return false;
+		}
+		if( expectedIsNested ) {
+			return false;
+		}
+		if( candidatePackage.empty() == false && ( expectedPackage.empty() || candidatePackage != expectedPackage ) ) {
+			return false;
+		}
+		return true;
 	}
 	
 	/**
@@ -171,7 +216,7 @@ namespace uranite::semantic {
 		if( current == nullptr ) {
 			return true;
 		}
-		std::function<int( const TypeSharedPointer& )> qualifiedIdentityRank = []( const TypeSharedPointer& type ) -> int {
+		auto qualifiedIdentityRank = []( const TypeSharedPointer& type ) -> int {
 			if( type->qualified.empty() ) {
 				return 0;
 			}
@@ -220,12 +265,23 @@ namespace uranite::semantic {
 	 * - declarationName: Short name of the declaration.
 	 * - declarationSource: Source span of the declaration for file fallback matching.
 	 * - declarationIdentity: Address of the declaration AST node.
+	 * - expectedQualified: Qualified name built for the declaration, used to reject same-file
+	 *   candidates belonging to a different enclosing scope or package.
+	 * - expectedPackage: Package of the declaration being collected.
 	 *
 	 * Returns:
 	 * Matching type instances with the canonical instance first, or an empty
 	 * vector when this declaration has no registered type instance yet.
 	 */
-	static std::vector<TypeSharedPointer> collectTypesForDeclaration( Registry& typeRegistry, Type::Kind expectedKind, const std::string& declarationName, const lookup::SourceSharedPointer& declarationSource, const void* declarationIdentity, const std::string& expectedQualified = std::string() ) {
+	static std::vector<TypeSharedPointer> collectTypesForDeclaration(
+		Registry& typeRegistry,
+		Type::Kind expectedKind,
+		const std::string& declarationName,
+		const lookup::SourceSharedPointer& declarationSource,
+		const void* declarationIdentity,
+		const std::string& expectedQualified = std::string(),
+		const std::string& expectedPackage = std::string()
+	) {
 		std::string declarationFilename;
 		if( declarationSource != nullptr ) {
 			declarationFilename = declarationSource->filename;
@@ -244,39 +300,24 @@ namespace uranite::semantic {
 			const void* candidateIdentity = typeDeclarationAstIdentity( candidate );
 			if( declarationIdentity != nullptr && candidateIdentity == declarationIdentity ) {
 				identityMatches.push_back( DeclarationMatch{ candidate, entry.first } );
+				continue;
 			}
-		}
-		if( identityMatches.empty() && declarationFilename.empty() == false ) {
-			for( const std::pair<const std::string, TypeSharedPointer>& entry : typeRegistry.getUserTypes() ) {
-				const TypeSharedPointer& candidate = entry.second;
-				if( candidate == nullptr || candidate->kind != expectedKind || candidate->name != declarationName ) {
-					continue;
-				}
-				if( typeDeclarationAstIdentity( candidate ) == nullptr ) {
-					continue;
-				}
-				if( typeDeclarationSourceFile( candidate ) != declarationFilename ) {
-					continue;
-				}
-				// Reject a same-file, same-short-name candidate that belongs to a different
-				// enclosing scope/package (the `A.State` vs `B.State` collision). This fallback
-				// only runs when exact AST identity matching found nothing, so the qualified
-				// identity is the authoritative discriminator here.
-				if( qualifiedIdentityCompatible( expectedQualified, candidate->qualified ) == false ) {
-					continue;
-				}
-				fileMatches.push_back( DeclarationMatch{ candidate, entry.first } );
+			if( declarationFilename.empty() || candidateIdentity == nullptr ) {
+				continue;
 			}
+			if( typeDeclarationSourceFile( candidate ) != declarationFilename ) {
+				continue;
+			}
+			if( qualifiedIdentityCompatible( expectedQualified, expectedPackage, candidate ) == false ) {
+				continue;
+			}
+			fileMatches.push_back( DeclarationMatch{ candidate, entry.first } );
 		}
 		std::vector<DeclarationMatch> selectedMatches;
 		if( identityMatches.empty() == false ) {
 			selectedMatches = std::move( identityMatches );
 		}
 		else if( fileMatches.empty() == false ) {
-			// Never combine candidates whose non-empty qualified names differ: two nested types
-			// sharing a short name in one file (`A.State` and `B.State`) form distinct groups.
-			// Prefer the group matching the caller's qualified hint when available; otherwise
-			// anchor on the deterministically best candidate's qualified identity.
 			std::string anchorQualified;
 			if( expectedQualified.empty() == false ) {
 				for( const DeclarationMatch& fileMatch : fileMatches ) {
@@ -357,35 +398,26 @@ namespace uranite::semantic {
 		const std::string& declarationName,
 		const lookup::SourceSharedPointer& declarationSource,
 		const void* declarationIdentity,
-		const std::string& expectedQualified = std::string()
+		const std::string& expectedQualified = std::string(),
+		const std::string& expectedPackage = std::string()
 	) {
 		std::vector<TypeSharedPointer> matches = collectTypesForDeclaration(
-			typeRegistry, expectedKind, declarationName, declarationSource, declarationIdentity, expectedQualified
+			typeRegistry, expectedKind, declarationName, declarationSource, declarationIdentity, expectedQualified, expectedPackage
 		);
 		if( matches.empty() == false ) {
 			return matches.front();
 		}
-		// Reuse only a declaration-less placeholder that genuinely belongs to this declaration
-		// (same kind, short name, and qualified identity). A real type from another module always
-		// carries its own AST identity and is never returned through this fallback.
-		TypeSharedPointer bestSynthetic;
-		for( const std::pair<const std::string, TypeSharedPointer>& entry : typeRegistry.getUserTypes() ) {
-			const TypeSharedPointer& candidate = entry.second;
-			if( candidate == nullptr || candidate->kind != expectedKind || candidate->name != declarationName ) {
-				continue;
-			}
-			if( typeDeclarationAstIdentity( candidate ) != nullptr ) {
-				continue;
-			}
-			if( qualifiedIdentityCompatible( expectedQualified, candidate->qualified ) == false ) {
-				continue;
-			}
-			if( bestSynthetic == nullptr ||
-				( expectedQualified.empty() == false && candidate->qualified == expectedQualified && bestSynthetic->qualified != expectedQualified ) ) {
-				bestSynthetic = candidate;
-			}
+		// Analysis-pass call sites omit the qualified hint. By that point the registration pass
+		// has attached AST identities, so collectTypesForDeclaration already finds the type; the
+		// declaration-less fallback must stay disabled without a hint or a foreign placeholder
+		// could leak through the global short-name slot.
+		if( expectedQualified.empty() ) {
+			return nullptr;
 		}
-		return bestSynthetic;
+		// Reuse only a declaration-less placeholder that genuinely belongs to this declaration
+		// (same kind, short name, package, and qualified identity). A real type from another
+		// module always carries its own AST identity and is never returned through this fallback.
+		return findAdoptableSyntheticType( typeRegistry, expectedKind, declarationName, expectedQualified, expectedPackage );
 	}
 	
 	/**
@@ -409,7 +441,8 @@ namespace uranite::semantic {
 		Registry& typeRegistry,
 		Type::Kind expectedKind,
 		const std::string& declarationName,
-		const std::string& expectedQualified
+		const std::string& expectedQualified,
+		const std::string& expectedPackage
 	) {
 		TypeSharedPointer bestMatch;
 		for( const std::pair<const std::string, TypeSharedPointer>& entry : typeRegistry.getUserTypes() ) {
@@ -420,7 +453,10 @@ namespace uranite::semantic {
 			if( typeDeclarationAstIdentity( candidate ) != nullptr ) {
 				continue;
 			}
-			if( qualifiedIdentityCompatible( expectedQualified, candidate->qualified ) == false ) {
+			if( qualifiedIdentityCompatible( expectedQualified, expectedPackage, candidate ) == false ) {
+				continue;
+			}
+			if( expectedPackage.empty() && candidate->package.empty() ) {
 				continue;
 			}
 			if( bestMatch == nullptr ||
@@ -2828,8 +2864,7 @@ namespace uranite::semantic {
 							classType->fields.push_back( propertyFieldInformation );
 							SymbolSharedPointer propertySymbol = std::make_shared<Symbol>( propertyParameter->name, Symbol::Kind::Field, propertyParameter->source, propertyFieldInformation.type );
 							propertySymbol->access = propertyParameter->propertyAccess;
-							// A promoted constructor parameter always initializes its field.
-							propertySymbol->isInitialized = true;
+							propertySymbol->isInitialized = true; // A promoted constructor parameter always initializes its field.
 							this->currentScope->define( propertyParameter->name, propertySymbol );
 						}
 					}
@@ -3438,9 +3473,6 @@ namespace uranite::semantic {
 			enumMethodInformation.type = enumMethodFunctionType;
 			enumType->methods.push_back( enumMethodInformation );
 		}
-		// collectTypesForDeclaration ranks the populated instance first, but an earlier error or
-		// skipped pass can still leave the canonical instance empty. Recover its data from an
-		// already-populated duplicate before propagating to the remaining registry entries.
 		if( enumType->variants.empty() ) {
 			for( size_t populatedDuplicateIndex = 1; populatedDuplicateIndex < enumTypes.size(); populatedDuplicateIndex++ ) {
 				EnumTypeSharedPointer populatedDuplicate = std::dynamic_pointer_cast<EnumType>( enumTypes[populatedDuplicateIndex] );
@@ -3449,6 +3481,18 @@ namespace uranite::semantic {
 					if( enumType->methods.empty() ) {
 						enumType->methods = populatedDuplicate->methods;
 					}
+					if( enumType->package.empty() && populatedDuplicate->package.empty() == false ) {
+						enumType->package = populatedDuplicate->package;
+					}
+					if( enumType->qualified.empty() && populatedDuplicate->qualified.empty() == false ) {
+						enumType->qualified = populatedDuplicate->qualified;
+					}
+					if( enumType->backedType == nullptr ) {
+						enumType->backedType = populatedDuplicate->backedType;
+					}
+					if( enumType->baseClass == nullptr ) {
+						enumType->baseClass = populatedDuplicate->baseClass;
+					}
 					break;
 				}
 			}
@@ -3456,7 +3500,6 @@ namespace uranite::semantic {
 		for( size_t duplicateEnumIndex = 1; duplicateEnumIndex < enumTypes.size(); duplicateEnumIndex++ ) {
 			EnumTypeSharedPointer duplicateEnum = std::dynamic_pointer_cast<EnumType>( enumTypes[duplicateEnumIndex] );
 			if( duplicateEnum != nullptr && duplicateEnum != enumType ) {
-				// Never overwrite a populated duplicate with vectors emptied by an earlier error.
 				if( enumType->variants.empty() == false ) {
 					duplicateEnum->variants = enumType->variants;
 				}
@@ -3477,9 +3520,6 @@ namespace uranite::semantic {
 				}
 			}
 		}
-		// Analyze enum and variant method bodies only after every method has
-		// been registered, mirroring analyzeClassDeclaration. The Class scope
-		// gives "self" the Enum type so member access and return checks work.
 		this->pushScope( Scope::Kind::Class );
 		this->currentScope->classType = enumType;
 		for( ast::nodes::EnumVariantSharedPointer& variant : declaration.variants ) {
@@ -4538,7 +4578,23 @@ namespace uranite::semantic {
 	TypeSharedPointer Analyzer::analyzeIdentifierExpression( ast::nodes::IdentifierExpression& expression ) {
 		TypeSharedPointer typeFromRegistry = this->resolveTypeByName( expression.name );
 		if( typeFromRegistry ) {
-			if( this->isInUserCode_ && this->userImportedIdentifiers_.empty() == false && this->userImportedIdentifiers_.count( expression.name ) == 0 ) {
+			bool identifierDeclaredInModule = this->userImportedIdentifiers_.count( expression.name ) > 0;
+			bool nestedTypeVisibleFromEnclosingScope = false;
+			if( this->isInUserCode_ && identifierDeclaredInModule == false ) {
+				ScopeSharedPointer enclosingScopeCursor = this->currentScope;
+				while( enclosingScopeCursor != nullptr ) {
+					if( enclosingScopeCursor->kind() == Scope::Kind::Class &&
+						enclosingScopeCursor->classType != nullptr &&
+						enclosingScopeCursor->classType->qualified.empty() == false &&
+						typeFromRegistry->qualified == fmt::format( "{}.{}", enclosingScopeCursor->classType->qualified, expression.name ) ) {
+						nestedTypeVisibleFromEnclosingScope = true;
+						break;
+					}
+					enclosingScopeCursor = enclosingScopeCursor->parent();
+				}
+			}
+			if( this->isInUserCode_ && this->userImportedIdentifiers_.empty() == false &&
+				identifierDeclaredInModule == false && nestedTypeVisibleFromEnclosingScope == false ) {
 				this->diagnostic.emit( diagnostic::Level::NameError, expression.source, fmt::format( "undefined type \"{}\"", expression.name ) );
 				return this->typeRegistry.getError();
 			}
@@ -6823,7 +6879,15 @@ namespace uranite::semantic {
 			this->currentScope = this->currentScope->parent();
 		}
 	}
-	
+
+	Analyzer::ScopeGuard::ScopeGuard( Analyzer& analyzer, Scope::Kind kind ) : analyzer_( analyzer ) {
+		this->analyzer_.pushScope( kind );
+	}
+
+	Analyzer::ScopeGuard::~ScopeGuard() {
+		this->analyzer_.popScope();
+	}
+
 	void Analyzer::populateClassMembers( ClassTypeSharedPointer classType ) {
 		if( classType == nullptr || classType->astDeclaration == nullptr ) {
 			return;
@@ -6831,10 +6895,7 @@ namespace uranite::semantic {
 		if( classType->fields.empty() == false ) {
 			return;
 		}
-		// Establish the class scope while resolving field and signature type nodes so nested
-		// same-name types resolve against this class's enclosing qualified name even during the
-		// registration-only pass.
-		this->pushScope( Scope::Kind::Class );
+		ScopeGuard classScopeGuard( *this, Scope::Kind::Class );
 		this->currentScope->classType = classType;
 		ast::nodes::ClassDeclaration* classAst = classType->astDeclaration;
 		if( classType->genericParameters.empty() ) {
@@ -6952,9 +7013,8 @@ namespace uranite::semantic {
 		for( std::unordered_map<std::string, TypeSharedPointer>::iterator savedIterator = savedGenericParams.begin(); savedIterator != savedGenericParams.end(); ++savedIterator ) {
 			this->typeRegistry.registerType( savedIterator->first, savedIterator->second );
 		}
-		this->popScope();
 	}
-	
+
 	void Analyzer::populateInterfaceMethods( InterfaceTypeSharedPointer interfaceType ) {
 		if( interfaceType == nullptr || interfaceType->astDeclaration == nullptr ) {
 			return;
@@ -7087,7 +7147,7 @@ namespace uranite::semantic {
 		if( structType->fields.empty() == false ) {
 			return;
 		}
-		this->pushScope( Scope::Kind::Class );
+		ScopeGuard structScopeGuard( *this, Scope::Kind::Class );
 		this->currentScope->classType = structType;
 		ast::nodes::StructDeclaration* structAst = structType->astDeclaration;
 		if( structType->genericParameters.empty() ) {
@@ -7143,9 +7203,8 @@ namespace uranite::semantic {
 		for( std::unordered_map<std::string, TypeSharedPointer>::iterator savedIterator = savedGenericParams.begin(); savedIterator != savedGenericParams.end(); ++savedIterator ) {
 			this->typeRegistry.registerType( savedIterator->first, savedIterator->second );
 		}
-		this->popScope();
 	}
-	
+
 	void Analyzer::pushScope( Scope::Kind scopeKind ) {
 		this->currentScope = std::make_shared<Scope>( scopeKind, this->currentScope );
 	}
@@ -7159,25 +7218,20 @@ namespace uranite::semantic {
 		if( type == nullptr ) {
 			return;
 		}
+		this->registeredTypeShortNames_.insert( shortName );
 		if( thisQualified.empty() == false ) {
 			if( type->package.empty() ) {
 				type->package = this->currentPackageName;
 				type->qualified = thisQualified;
 			}
-			else if( type->package == this->currentPackageName &&
-				( type->qualified.empty() || type->qualified == type->name || type->qualified != thisQualified ) ) {
+			else if( this->currentPackageName.empty() == false && type->package == this->currentPackageName ) {
 				type->qualified = thisQualified;
 			}
 		}
 		if( parentQualified.empty() ) {
 			this->typeRegistry.registerType( shortName, type );
 		}
-		else {
-			if( thisQualified.empty() == false ) {
-				this->typeRegistry.registerType( thisQualified, type );
-			}
-		}
-		if( thisQualified.empty() == false && thisQualified != shortName ) {
+		else if( thisQualified.empty() == false ) {
 			this->typeRegistry.registerType( thisQualified, type );
 		}
 		if( parentQualified.empty() == false && parentQualified != this->currentPackageName ) {
@@ -7212,8 +7266,7 @@ namespace uranite::semantic {
 			case ast::Node::Kind::ClassDeclaration: {
 				ast::nodes::ClassDeclaration& classDeclaration = static_cast<ast::nodes::ClassDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( classDeclaration.name );
-				this->registeredTypeShortNames_.insert( classDeclaration.name );
-				std::vector<TypeSharedPointer> declaredClassMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Class, classDeclaration.name, classDeclaration.source, &classDeclaration, thisQualified );
+				std::vector<TypeSharedPointer> declaredClassMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Class, classDeclaration.name, classDeclaration.source, &classDeclaration, thisQualified, this->currentPackageName );
 				TypeSharedPointer existing = declaredClassMatches.empty() ? nullptr : declaredClassMatches.front();
 				if( existing != nullptr && existing->kind == Type::Kind::Class ) {
 					ClassTypeSharedPointer existingClass = std::static_pointer_cast<ClassType>( existing );
@@ -7236,7 +7289,7 @@ namespace uranite::semantic {
 					}
 				}
 				ClassTypeSharedPointer classType;
-				TypeSharedPointer syntheticClass = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Class, classDeclaration.name, thisQualified );
+				TypeSharedPointer syntheticClass = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Class, classDeclaration.name, thisQualified, this->currentPackageName );
 				if( syntheticClass != nullptr && syntheticClass->kind == Type::Kind::Class ) {
 					classType = std::static_pointer_cast<ClassType>( syntheticClass );
 				}
@@ -7267,8 +7320,7 @@ namespace uranite::semantic {
 			case ast::Node::Kind::StructDeclaration: {
 				ast::nodes::StructDeclaration& structDeclaration = static_cast<ast::nodes::StructDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( structDeclaration.name );
-				this->registeredTypeShortNames_.insert( structDeclaration.name );
-				std::vector<TypeSharedPointer> declaredStructMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Struct, structDeclaration.name, structDeclaration.source, &structDeclaration, thisQualified );
+				std::vector<TypeSharedPointer> declaredStructMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Struct, structDeclaration.name, structDeclaration.source, &structDeclaration, thisQualified, this->currentPackageName );
 				TypeSharedPointer existingStruct = declaredStructMatches.empty() ? nullptr : declaredStructMatches.front();
 				if( existingStruct != nullptr && existingStruct->kind == Type::Kind::Struct ) {
 					StructTypeSharedPointer existingStructType = std::static_pointer_cast<StructType>( existingStruct );
@@ -7288,7 +7340,7 @@ namespace uranite::semantic {
 					}
 				}
 				StructTypeSharedPointer structType;
-				TypeSharedPointer syntheticStruct = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Struct, structDeclaration.name, thisQualified );
+				TypeSharedPointer syntheticStruct = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Struct, structDeclaration.name, thisQualified, this->currentPackageName );
 				if( syntheticStruct != nullptr && syntheticStruct->kind == Type::Kind::Struct ) {
 					structType = std::static_pointer_cast<StructType>( syntheticStruct );
 				}
@@ -7316,8 +7368,7 @@ namespace uranite::semantic {
 			case ast::Node::Kind::EnumDeclaration: {
 				ast::nodes::EnumDeclaration& enumDeclaration = static_cast<ast::nodes::EnumDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( enumDeclaration.name );
-				this->registeredTypeShortNames_.insert( enumDeclaration.name );
-				std::vector<TypeSharedPointer> declaredEnumMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, enumDeclaration.source, &enumDeclaration, thisQualified );
+				std::vector<TypeSharedPointer> declaredEnumMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, enumDeclaration.source, &enumDeclaration, thisQualified, this->currentPackageName );
 				TypeSharedPointer existingEnum = declaredEnumMatches.empty() ? nullptr : declaredEnumMatches.front();
 				if( existingEnum != nullptr && existingEnum->kind == Type::Kind::Enum ) {
 					EnumTypeSharedPointer existingEnumType = std::static_pointer_cast<EnumType>( existingEnum );
@@ -7334,7 +7385,7 @@ namespace uranite::semantic {
 					}
 				}
 				EnumTypeSharedPointer enumType;
-				TypeSharedPointer syntheticEnum = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, thisQualified );
+				TypeSharedPointer syntheticEnum = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Enum, enumDeclaration.name, thisQualified, this->currentPackageName );
 				if( syntheticEnum != nullptr && syntheticEnum->kind == Type::Kind::Enum ) {
 					enumType = std::static_pointer_cast<EnumType>( syntheticEnum );
 				}
@@ -7354,8 +7405,7 @@ namespace uranite::semantic {
 			case ast::Node::Kind::InterfaceDeclaration: {
 				ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( interfaceDeclaration.name );
-				this->registeredTypeShortNames_.insert( interfaceDeclaration.name );
-				std::vector<TypeSharedPointer> declaredInterfaceMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration, thisQualified );
+				std::vector<TypeSharedPointer> declaredInterfaceMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, interfaceDeclaration.source, &interfaceDeclaration, thisQualified, this->currentPackageName );
 				TypeSharedPointer existingInterface = declaredInterfaceMatches.empty() ? nullptr : declaredInterfaceMatches.front();
 				if( existingInterface != nullptr && existingInterface->kind == Type::Kind::Interface ) {
 					InterfaceTypeSharedPointer existingInterfaceType = std::static_pointer_cast<InterfaceType>( existingInterface );
@@ -7381,7 +7431,7 @@ namespace uranite::semantic {
 					}
 				}
 				InterfaceTypeSharedPointer interfaceType;
-				TypeSharedPointer syntheticInterface = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, thisQualified );
+				TypeSharedPointer syntheticInterface = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Interface, interfaceDeclaration.name, thisQualified, this->currentPackageName );
 				if( syntheticInterface != nullptr && syntheticInterface->kind == Type::Kind::Interface ) {
 					interfaceType = std::static_pointer_cast<InterfaceType>( syntheticInterface );
 				}
@@ -7409,8 +7459,7 @@ namespace uranite::semantic {
 			case ast::Node::Kind::TraitDeclaration: {
 				ast::nodes::TraitDeclaration& traitDeclaration = static_cast<ast::nodes::TraitDeclaration&>( *declaration );
 				std::string thisQualified = buildQualified( traitDeclaration.name );
-				this->registeredTypeShortNames_.insert( traitDeclaration.name );
-				std::vector<TypeSharedPointer> declaredTraitMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Trait, traitDeclaration.name, traitDeclaration.source, &traitDeclaration, thisQualified );
+				std::vector<TypeSharedPointer> declaredTraitMatches = collectTypesForDeclaration( this->typeRegistry, Type::Kind::Trait, traitDeclaration.name, traitDeclaration.source, &traitDeclaration, thisQualified, this->currentPackageName );
 				TypeSharedPointer existingTrait = declaredTraitMatches.empty() ? nullptr : declaredTraitMatches.front();
 				if( existingTrait != nullptr && existingTrait->kind == Type::Kind::Trait ) {
 					TraitTypeSharedPointer existingTraitType = std::static_pointer_cast<TraitType>( existingTrait );
@@ -7427,7 +7476,7 @@ namespace uranite::semantic {
 					}
 				}
 				TraitTypeSharedPointer traitType;
-				TypeSharedPointer syntheticTrait = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Trait, traitDeclaration.name, thisQualified );
+				TypeSharedPointer syntheticTrait = findAdoptableSyntheticType( this->typeRegistry, Type::Kind::Trait, traitDeclaration.name, thisQualified, this->currentPackageName );
 				if( syntheticTrait != nullptr && syntheticTrait->kind == Type::Kind::Trait ) {
 					traitType = std::static_pointer_cast<TraitType>( syntheticTrait );
 				}
@@ -7704,8 +7753,6 @@ namespace uranite::semantic {
 		if( name.empty() ) {
 			return nullptr;
 		}
-		// Dotted names (for example `Outer.State`) are only stored under qualified/relative keys,
-		// which the registry lookup resolves directly.
 		if( name.find( '.' ) != std::string::npos ) {
 			return this->typeRegistry.lookupType( name );
 		}
@@ -7714,47 +7761,50 @@ namespace uranite::semantic {
 		if( activeSourceFile.empty() ) {
 			return globalType;
 		}
-		// Primitives, generic parameters, and declaration-less builtin placeholders are globally
-		// unique and never need a file scan.
-		if( globalType != nullptr &&
-			( isUserCompoundTypeKind( globalType->kind ) == false || typeDeclarationAstIdentity( globalType ) == nullptr ) ) {
+		bool globallyUniqueNonCompound = globalType != nullptr && isUserCompoundTypeKind( globalType->kind ) == false;
+		bool compilerBuiltinPlaceholder =
+			globalType != nullptr &&
+			isUserCompoundTypeKind( globalType->kind ) &&
+			typeDeclarationAstIdentity( globalType ) == nullptr &&
+			globalType->package.empty() &&
+			( globalType->qualified.empty() || globalType->qualified.find( '.' ) == std::string::npos );
+		if( globallyUniqueNonCompound || compilerBuiltinPlaceholder ) {
 			return globalType;
 		}
 		const ModuleImportScope* activeScope = nullptr;
-		std::unordered_map<std::string, ModuleImportScope>::const_iterator scopeIterator =
-			this->moduleImportScopes_.find( activeSourceFile );
-		if( scopeIterator != this->moduleImportScopes_.end() ) {
-			activeScope = &scopeIterator->second;
+		if( explicitSourceFile.empty() == false ) {
+			std::unordered_map<std::string, ModuleImportScope>::const_iterator scopeIterator = this->moduleImportScopes_.find( activeSourceFile );
+			if( scopeIterator != this->moduleImportScopes_.end() ) {
+				activeScope = &scopeIterator->second;
+			}
 		}
 		const std::unordered_set<std::string>* activeOrigins = nullptr;
 		if( explicitSourceFile.empty() ) {
-			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator =
-				this->currentImportOrigins_.find( name );
+			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = this->currentImportOrigins_.find( name );
 			if( originIterator != this->currentImportOrigins_.end() ) {
 				activeOrigins = &originIterator->second;
 			}
 		}
 		else if( activeScope != nullptr ) {
-			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator =
-				activeScope->origins.find( name );
+			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = activeScope->origins.find( name );
 			if( originIterator != activeScope->origins.end() ) {
 				activeOrigins = &originIterator->second;
 			}
 		}
-		// Every user declaration/import inserts its bare name into this index. When the global
-		// slot is empty and the name is not indexed, no registry scan can produce a user type.
 		if( globalType == nullptr && this->registeredTypeShortNames_.count( name ) == 0 ) {
 			return nullptr;
 		}
 		std::vector<std::string> enclosingQualifiedPrefixes;
-		ScopeSharedPointer scopeCursor = this->currentScope;
-		while( scopeCursor != nullptr ) {
-			if( scopeCursor->kind() == Scope::Kind::Class &&
-				scopeCursor->classType != nullptr &&
-				scopeCursor->classType->qualified.empty() == false ) {
-				enclosingQualifiedPrefixes.push_back( scopeCursor->classType->qualified );
+		if( explicitSourceFile.empty() || explicitSourceFile == this->currentSourceFile_ ) {
+			ScopeSharedPointer scopeCursor = this->currentScope;
+			while( scopeCursor != nullptr ) {
+				if( scopeCursor->kind() == Scope::Kind::Class &&
+					scopeCursor->classType != nullptr &&
+					scopeCursor->classType->qualified.empty() == false ) {
+					enclosingQualifiedPrefixes.push_back( scopeCursor->classType->qualified );
+				}
+				scopeCursor = scopeCursor->parent();
 			}
-			scopeCursor = scopeCursor->parent();
 		}
 		TypeSharedPointer sameFileBest;
 		TypeSharedPointer originBest;
