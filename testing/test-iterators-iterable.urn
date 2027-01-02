@@ -1,55 +1,454 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2027-01-02 00:00
+# @update 2027-01-03 01:26
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-iterators-iterable.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for the Iterable contract from stdlibs/iterators/iterable.urn using
+# concrete iterable implementations: fresh iterator creation, independent
+# traversals, empty iterables, and consumption through Iterator-typed values.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-iterators-iterable
+
 from uranite.iterators.iterable import Iterable
 from uranite.iterators.iterator import Iterator
-from uranite.testing.assertions import assertEqualI64, assertFalse
+from uranite.language import Boolean, I32, Int, Void
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertFalse,
+	assertTrue
+}
 
 public class CounterIterator implements Iterator<Int>:
-    
-    private Int current
-    private Int max
-    
-    public function CounterIterator( self, Int max ) -> Void:
-        self.current = 0
-        self.max = max
-    
-    public property has( self ) -> Boolean:
-        return self.current < self.max
-    
-    public property next( self ) -> Int:
-        Int val = self.current
-        self.current = self.current + 1
-        return val
+
+	"""
+	Iterator that yields integers from zero up to an exclusive maximum.
+	"""
+
+	private Int current
+	""" Next value to yield. """
+
+	private Int maximum
+	""" Exclusive upper bound. """
+
+	public function CounterIterator( self, Int maximum ) -> Void:
+
+		"""
+		Create a counter iterator.
+
+		Parameters:
+			maximum (Int): Exclusive upper bound.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.current = 0
+		self.maximum = maximum
+
+	public property has( self ) -> Boolean:
+
+		"""
+		Report whether another value remains.
+
+		Returns:
+			Boolean: True when current is below maximum.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.current < self.maximum
+
+	public property next( self ) -> Int:
+
+		"""
+		Yield the current value and advance.
+
+		Returns:
+			Int: Current value before increment.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Int value = self.current
+		self.current = self.current + 1
+		return value
 
 public class Counter implements Iterable<Int>:
-    
-    private Int max
-    
-    public function Counter( self, Int max ) -> Void:
-        self.max = max
-    
-    public property iterator( self ) -> Iterator<Int>:
-        return new CounterIterator( self.max )
+
+	"""
+	Iterable that produces fresh CounterIterator instances.
+	"""
+
+	private Int maximum
+	""" Exclusive upper bound for produced iterators. """
+
+	public function Counter( self, Int maximum ) -> Void:
+
+		"""
+		Create a counter iterable.
+
+		Parameters:
+			maximum (Int): Exclusive upper bound.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.maximum = maximum
+
+	public property iterator( self ) -> Iterator<Int>:
+
+		"""
+		Create a fresh iterator starting at zero.
+
+		Returns:
+			Iterator<Int>: New counter iterator.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new CounterIterator( self.maximum )
+
+public class StepRange implements Iterable<Int>:
+
+	"""
+	Iterable that yields a configured start/end/step sequence.
+	"""
+
+	private Int start
+	""" First value to yield. """
+
+	private Int end
+	""" Exclusive upper bound. """
+
+	private Int step
+	""" Increment per step. """
+
+	public function StepRange( self, Int start, Int end, Int step ) -> Void:
+
+		"""
+		Create a stepped range iterable.
+
+		Parameters:
+			start (Int): First value.
+			end (Int): Exclusive upper bound.
+			step (Int): Increment.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.start = start
+		self.end = end
+		self.step = step
+
+	public property iterator( self ) -> Iterator<Int>:
+
+		"""
+		Create a fresh stepped iterator.
+
+		Returns:
+			Iterator<Int>: New iterator positioned at start.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return new StepRangeIterator( self.start, self.end, self.step )
+
+public class StepRangeIterator implements Iterator<Int>:
+
+	"""
+	Iterator for StepRange values.
+	"""
+
+	private Int current
+	""" Next value to yield. """
+
+	private Int end
+	""" Exclusive upper bound. """
+
+	private Int step
+	""" Increment per yield. """
+
+	public function StepRangeIterator( self, Int start, Int end, Int step ) -> Void:
+
+		"""
+		Create a stepped range iterator.
+
+		Parameters:
+			start (Int): First value.
+			end (Int): Exclusive upper bound.
+			step (Int): Increment.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.current = start
+		self.end = end
+		self.step = step
+
+	public property has( self ) -> Boolean:
+
+		"""
+		Report whether another value remains.
+
+		Returns:
+			Boolean: True when current is below end.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.current < self.end
+
+	public property next( self ) -> Int:
+
+		"""
+		Yield current value and advance by step.
+
+		Returns:
+			Int: Current value.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Int value = self.current
+		self.current = self.current + self.step
+		return value
+
+public function sumIterable( Iterable<Int> iterable ) -> I64:
+
+	"""
+	Consume a fresh iterator from an iterable and sum its values.
+
+	Parameters:
+		iterable (Iterable<Int>): Iterable to consume.
+
+	Returns:
+		I64: Sum of values.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 total = 0
+	Iterator<Int> iterator = iterable.iterator
+	while iterator.has:
+		total = total + iterator.next
+	return total
+
+public class IterableContractTest extends TestCase:
+
+	"""
+	Fixture tests for Iterable contract behavior.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function IterableContractTest( self ) -> Void:
+
+		"""
+		Create the iterable fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testFreshIteratorProducesValues( self ) -> Void:
+
+		"""
+		Verify an iterable produces an iterator that yields expected values.
+
+		Raises:
+			AssertionError: When yielded values differ.
+		"""
+
+		Counter counter = new Counter( 4 )
+		Iterator<Int> iterator = counter.iterator
+		I64 sum = 0
+		I64 count = 0
+		while iterator.has:
+			sum = sum + iterator.next
+			count = count + 1
+		assertEqI64( 4, count, "counter yields four values" )
+		assertEqI64( 6, sum, "counter sum is 0+1+2+3" )
+		assertFalse( iterator.has, "iterator exhausted" )
+
+	public function testIterableProducesIndependentIterators( self ) -> Void:
+
+		"""
+		Verify each iterator access produces a fresh independent cursor.
+
+		Raises:
+			AssertionError: When traversals are not independent.
+		"""
+
+		Counter counter = new Counter( 5 )
+		Iterator<Int> first = counter.iterator
+		Iterator<Int> second = counter.iterator
+		assertEqI64( 0, first.next, "first iterator starts at zero" )
+		assertEqI64( 1, first.next, "first iterator advances" )
+		assertEqI64( 0, second.next, "second iterator starts independently at zero" )
+		assertEqI64( 2, first.next, "first iterator keeps its own position" )
+		assertEqI64( 1, second.next, "second iterator advances independently" )
+		assertEqI64( 10, sumIterable( counter ), "fresh traversal from helper sees full sequence" )
+		assertEqI64( 10, sumIterable( counter ), "another fresh traversal sees full sequence" )
+
+	public function testEmptyIterable( self ) -> Void:
+
+		"""
+		Verify an empty iterable produces an exhausted iterator.
+
+		Raises:
+			AssertionError: When empty iterable yields values.
+		"""
+
+		Counter empty = new Counter( 0 )
+		Iterator<Int> iterator = empty.iterator
+		assertFalse( iterator.has, "empty iterable iterator is exhausted" )
+		assertEqI64( 0, sumIterable( empty ), "empty iterable sum is zero" )
+
+	public function testSingleElementIterable( self ) -> Void:
+
+		"""
+		Verify a one-element iterable yields exactly one value per traversal.
+
+		Raises:
+			AssertionError: When single-element behavior differs.
+		"""
+
+		Counter single = new Counter( 1 )
+		Iterator<Int> first = single.iterator
+		assertTrue( first.has, "single element available" )
+		assertEqI64( 0, first.next, "single element is zero" )
+		assertFalse( first.has, "single iterator exhausted" )
+		Iterator<Int> second = single.iterator
+		assertEqI64( 0, second.next, "fresh iterator yields same single element" )
+
+	public function testSteppedIterableThroughInterface( self ) -> Void:
+
+		"""
+		Verify a stepped iterable works when consumed as Iterable<Int>.
+
+		Raises:
+			AssertionError: When stepped iterable values differ.
+		"""
+
+		StepRange range = new StepRange( 2, 11, 3 )
+		assertEqI64( 15, sumIterable( range ), "stepped range sum 2+5+8" )
+		Iterator<Int> iterator = range.iterator
+		assertEqI64( 2, iterator.next, "first stepped value" )
+		assertEqI64( 5, iterator.next, "second stepped value" )
+		assertEqI64( 8, iterator.next, "third stepped value" )
+		assertFalse( iterator.has, "stepped iterator exhausted" )
+
+	public function testPartialConsumptionDoesNotAffectFreshIterator( self ) -> Void:
+
+		"""
+		Verify partially consuming one iterator does not affect a new iterator.
+
+		Raises:
+			AssertionError: When fresh iterator is affected by prior consumption.
+		"""
+
+		Counter counter = new Counter( 3 )
+		Iterator<Int> partial = counter.iterator
+		assertEqI64( 0, partial.next, "partial consumes first" )
+		assertTrue( partial.has, "partial still has values" )
+		Iterator<Int> fresh = counter.iterator
+		assertEqI64( 0, fresh.next, "fresh starts at zero" )
+		assertEqI64( 1, fresh.next, "fresh continues at one" )
+		assertEqI64( 2, fresh.next, "fresh continues at two" )
+		assertFalse( fresh.has, "fresh exhausted" )
+		assertEqI64( 1, partial.next, "partial continues independently" )
 
 public function main() -> I32:
-    putsln( "Iterable Tests" )
-    Counter counter = new Counter( 4 )
-    Iterator<Int> it1 = counter.iterator
-    I64 sum1 = 0
-    while it1.has:
-        sum1 = sum1 + it1.next
-    assertEqualI64( 6, sum1, "first traversal sum 0+1+2+3" )
-    putsln( "first traversal OK" )
-    Iterator<Int> it2 = counter.iterator
-    I64 sum2 = 0
-    while it2.has:
-        sum2 = sum2 + it2.next
-    assertEqualI64( 6, sum2, "second traversal sum" )
-    putsln( "second traversal OK" )
-    Counter empty = new Counter( 0 )
-    Iterator<Int> it3 = empty.iterator
-    assertFalse( it3.has, "empty has" )
-    putsln( "empty iterable OK" )
-    putsln( "All Iterable tests passed" )
-    return 0
+
+	"""
+	Run every iterable contract test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	IterableContractTest test = new IterableContractTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "fresh iterator produces values", test, test.testFreshIteratorProducesValues )
+	suite.runCase( "iterable produces independent iterators", test, test.testIterableProducesIndependentIterators )
+	suite.runCase( "empty iterable", test, test.testEmptyIterable )
+	suite.runCase( "single element iterable", test, test.testSingleElementIterable )
+	suite.runCase( "stepped iterable through interface", test, test.testSteppedIterableThroughInterface )
+	suite.runCase( "partial consumption does not affect fresh iterator", test, test.testPartialConsumptionDoesNotAffectFreshIterator )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	return suite.exitCode()
