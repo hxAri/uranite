@@ -5095,7 +5095,7 @@ namespace uranite::ir::mir {
 		}
 		const std::string& sizeName = type->name;
 		if( sizeName == "I8" || sizeName == "U8" || sizeName == "Byte" || sizeName == "Char" ||
-			sizeName == "Boolean" || sizeName == "Bool" ) {
+			sizeName == "Boolean" ) {
 			return 1;
 		}
 		if( sizeName == "I16" || sizeName == "U16" ) {
@@ -5114,8 +5114,7 @@ namespace uranite::ir::mir {
 			layoutName = layoutName.substr( 0, genericPosition );
 		}
 		if( this->currentModule != nullptr ) {
-			std::unordered_map<std::string, TypeLayoutDescriptor>::iterator layoutIterator =
-				this->currentModule->typeLayoutTable.find( layoutName );
+			std::unordered_map<std::string, TypeLayoutDescriptor>::iterator layoutIterator = this->currentModule->typeLayoutTable.find( layoutName );
 			if( layoutIterator != this->currentModule->typeLayoutTable.end() &&
 				layoutIterator->second.typeSizeInBytes > 0 ) {
 				return layoutIterator->second.typeSizeInBytes;
@@ -5799,7 +5798,9 @@ namespace uranite::ir::mir {
 				ownerClassName = semantic::qualname::classes::string::Qualified;
 			}
 			else {
-				ownerClassName = receiverType->name;
+				ownerClassName = receiverType->qualified.empty() == false
+					? receiverType->qualified
+					: receiverType->name;
 			}
 			size_t genericBracketPosition = ownerClassName.find( '<' );
 			if( genericBracketPosition != std::string::npos ) {
@@ -6206,15 +6207,33 @@ namespace uranite::ir::mir {
 			objectType = this->currentFunction->variableDescriptorTable[objectVariable].variableType;
 		}
 		if( resolvedFieldIndex < 0 && objectType != nullptr ) {
-			std::string objectTypeName = objectType->name;
-			size_t genericPosition = objectTypeName.find( '<' );
-			if( genericPosition != std::string::npos ) {
-				objectTypeName = objectTypeName.substr( 0, genericPosition );
+			std::function<std::string( std::string )> stripGenericSuffix = []( std::string typeName ) -> std::string {
+				size_t genericPosition = typeName.find( '<' );
+				if( genericPosition != std::string::npos ) {
+					typeName = typeName.substr( 0, genericPosition );
+				}
+				return typeName;
+			};
+			std::string objectQualifiedName = stripGenericSuffix(
+				objectType->qualified.empty() == false ? objectType->qualified : objectType->name
+			);
+			std::string objectTypeName = stripGenericSuffix( objectType->name );
+			const TypeLayoutDescriptor* fieldLayout = nullptr;
+			std::unordered_map<std::string, TypeLayoutDescriptor>::const_iterator qualifiedLayout =
+				this->currentModule->typeLayoutTable.find( objectQualifiedName );
+			if( qualifiedLayout != this->currentModule->typeLayoutTable.end() ) {
+				fieldLayout = &qualifiedLayout->second;
 			}
-			if( this->currentModule->typeLayoutTable.count( objectTypeName ) > 0 ) {
-				const TypeLayoutDescriptor& layout = this->currentModule->typeLayoutTable[objectTypeName];
-				for( size_t fieldIndex = 0; fieldIndex < layout.fieldNames.size(); fieldIndex++ ) {
-					if( layout.fieldNames[fieldIndex] == hirFieldAccess.fieldName ) {
+			else if( objectTypeName != objectQualifiedName ) {
+				std::unordered_map<std::string, TypeLayoutDescriptor>::const_iterator bareLayout =
+					this->currentModule->typeLayoutTable.find( objectTypeName );
+				if( bareLayout != this->currentModule->typeLayoutTable.end() ) {
+					fieldLayout = &bareLayout->second;
+				}
+			}
+			if( fieldLayout != nullptr ) {
+				for( size_t fieldIndex = 0; fieldIndex < fieldLayout->fieldNames.size(); fieldIndex++ ) {
+					if( fieldLayout->fieldNames[fieldIndex] == hirFieldAccess.fieldName ) {
 						resolvedFieldIndex = static_cast<int>( fieldIndex );
 						break;
 					}
