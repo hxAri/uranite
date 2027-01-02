@@ -4,6 +4,7 @@ from uranite.collection.array-list import ArrayList
 from uranite.convert.convert import intToString
 from uranite.errors.error import Error
 from uranite.errors.traceback import Traceback
+from uranite.framework.colorize.colorize import colorize
 from uranite.functions.builtin import indexOf, split, substring
 from uranite.io.console import putsln
 from uranite.io.file import readFileString
@@ -62,7 +63,7 @@ private function printIndented( String text, String indent ) -> Void:
     ArrayList<String> lines = split( text, "\n" )
     I64 index = 0
     while index < lines.size:
-        putsln( indent + lines.get( index ) )
+        putsln( colorize( indent + lines.get( index ) ) )
         index = index + 1
 
 private function parseLeadingI64( String text ) -> I64:
@@ -221,13 +222,13 @@ private function printFailureDetails( ?Error failure ) -> Void:
                 break
             selectionIndex = selectionIndex - 1
 
-        putsln( "             Traceback:" )
+        putsln( colorize( "             Traceback:" ) )
         I64 printIndex = frameLines.size - 1
         while printIndex >= 0:
-            putsln( "               " + frameLines.get( printIndex ) )
+            putsln( colorize( "               " + frameLines.get( printIndex ) ) )
             printIndex = printIndex - 1
 
-    putsln( "             {}: {}: {}".format( failure.__qualified__, errorCode, messageText ) )
+    putsln( colorize( "             {}: {}: {}".format( failure.__qualified__, errorCode, messageText ) ) )
 
     if lineNumber <= 0:
         return
@@ -364,22 +365,22 @@ public class Test:
             Space: O(1)
         """
 
-        putsln( "[ RUN      ] {}.{}".format( self.name, testName ) )
+        putsln( colorize( "[ RUN      ] {}.{}".format( self.name, testName ) ) )
         I64 start = nowMonotonic()
         try:
             testFunction()
             I64 duration = nowMonotonic() - start
             self.passedCount++
-            putsln( "[       OK ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) )
+            putsln( colorize( "[       OK ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) ) )
         except AssertionError as assertionFailure:
             I64 duration = nowMonotonic() - start
             self.failedCount++
-            putsln( "[  FAILED  ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) )
+            putsln( colorize( "[  FAILED  ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) ) )
             printFailureDetails( assertionFailure )
         except Error as unexpectedFailure:
             I64 duration = nowMonotonic() - start
             self.errorCount++
-            putsln( "[  ERROR   ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) )
+            putsln( colorize( "[  ERROR   ] {}.{} ({})".format( self.name, testName, formatDuration( duration ) ) ) )
             printFailureDetails( unexpectedFailure )
 
     public function runCase( self, String testName, TestCase fixture, Callable<Void, <>> testMethod ) -> Void:
@@ -412,7 +413,7 @@ public class Test:
             except Error as setupFailure:
                 setupFailed = True
                 self.errorCount++
-                putsln( "[  ERROR   ] {}.{} (setUp)".format( self.name, testName ) )
+                putsln( colorize( "[  ERROR   ] {}.{} (setUp)".format( self.name, testName ) ) )
                 printFailureDetails( setupFailure )
             if setupFailed == False:
                 self.run( testName, testMethod )
@@ -421,7 +422,7 @@ public class Test:
                 invokeTearDown( fixture )
             except Error as tearDownFailure:
                 self.errorCount++
-                putsln( "[  ERROR   ] {}.{} (tearDown)".format( self.name, testName ) )
+                putsln( colorize( "[  ERROR   ] {}.{} (tearDown)".format( self.name, testName ) ) )
                 printFailureDetails( tearDownFailure )
 
     public function total( self ) -> I64:
@@ -466,7 +467,7 @@ public class Test:
             Space: O(1)
         """
 
-        putsln( "[==========] {} tests, {} passed, {} failed, {} errors".format( self.total(), self.passedCount, self.failedCount, self.errorCount ) )
+        putsln( colorize( "[==========] {} tests, {} passed, {} failed, {} errors".format( self.total(), self.passedCount, self.failedCount, self.errorCount ) ) )
 
     public function exitCode( self ) -> I32:
 
