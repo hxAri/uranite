@@ -154,7 +154,17 @@ namespace uranite::ir::hir {
 		}
 		return this->semanticAnalyzer.resolveTypeFromNode( typeNode );
 	}
-	
+
+	semantic::TypeSharedPointer HIRLowering::resolveOwnerDeclarationType( semantic::Type::Kind expectedKind, const std::string& declarationName, const lookup::SourceSharedPointer& declarationSource, const void* declarationIdentity ) {
+		semantic::TypeSharedPointer ownerType = this->semanticAnalyzer.resolveTypeForDeclaration(
+			expectedKind, declarationName, declarationSource, declarationIdentity
+		);
+		if( ownerType == nullptr ) {
+			ownerType = this->semanticAnalyzer.types().lookupType( declarationName );
+		}
+		return ownerType;
+	}
+
 	std::shared_ptr<HIRModule> HIRLowering::lower( ast::nodes::Program& programRoot ) {
 		std::string moduleName = "";
 		if( programRoot.module != nullptr ) {
@@ -477,7 +487,7 @@ namespace uranite::ir::hir {
 				hirClass->genericParameters.push_back( this->lowerGenericParameter( *genericParameter ) );
 			}
 		}
-		semantic::TypeSharedPointer classType = this->semanticAnalyzer.types().lookupType( declaration.name );
+		semantic::TypeSharedPointer classType = this->resolveOwnerDeclarationType( semantic::Type::Kind::Class, declaration.name, declaration.source, &declaration );
 		std::string classQualifiedName = ( classType != nullptr && classType->qualified.empty() == false )
 			? classType->qualified : declaration.name;
 		hirClass->classQualifiedName = classQualifiedName;
@@ -564,7 +574,7 @@ namespace uranite::ir::hir {
 	}
 	
 	std::shared_ptr<HIRStructDefinition> HIRLowering::lowerStructDefinition( ast::nodes::StructDeclaration& declaration ) {
-		semantic::TypeSharedPointer structType = this->semanticAnalyzer.types().lookupType( declaration.name );
+		semantic::TypeSharedPointer structType = this->resolveOwnerDeclarationType( semantic::Type::Kind::Struct, declaration.name, declaration.source, &declaration );
 		std::string structQualifiedName = ( structType != nullptr && structType->qualified.empty() == false )
 			? structType->qualified : declaration.name;
 		std::shared_ptr<HIRStructDefinition> hirStruct = std::make_shared<HIRStructDefinition>(
@@ -667,7 +677,7 @@ namespace uranite::ir::hir {
 			declaration.source
 		);
 		hirEnum->accessModifier = declaration.access;
-		semantic::TypeSharedPointer enumType = this->semanticAnalyzer.types().lookupType( declaration.name );
+		semantic::TypeSharedPointer enumType = this->resolveOwnerDeclarationType( semantic::Type::Kind::Enum, declaration.name, declaration.source, &declaration );
 		std::string enumQualifiedName = ( enumType != nullptr && enumType->qualified.empty() == false )
 			? enumType->qualified : declaration.name;
 		hirEnum->enumQualifiedName = enumQualifiedName;
@@ -725,7 +735,7 @@ namespace uranite::ir::hir {
 		);
 		hirInterface->accessModifier = declaration.access;
 		hirInterface->isFinalInterface = declaration.isFinal;
-		semantic::TypeSharedPointer interfaceType = this->semanticAnalyzer.types().lookupType( declaration.name );
+		semantic::TypeSharedPointer interfaceType = this->resolveOwnerDeclarationType( semantic::Type::Kind::Interface, declaration.name, declaration.source, &declaration );
 		std::string interfaceQualifiedName = ( interfaceType != nullptr && interfaceType->qualified.empty() == false )
 			? interfaceType->qualified : declaration.name;
 		for( const ast::nodes::GenericParameterSharedPointer& genericParameter : declaration.genericParameters ) {
