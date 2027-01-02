@@ -358,6 +358,37 @@ public class CoroutineTest extends TestCase:
         assertTrue( caught, "capturing callable is rejected with FutureError" )
         assertEqStr( "cannot create future from capturing callable", message, "capturing future error message" )
 
+    public function testSimpleFutureDirectAndSharedCallable( self ) -> Void:
+
+        """
+        Verify SimpleFuture accepts a direct function reference without an explicit Callable
+        local and that one Callable local can be reused across two constructors (constructor
+        arguments are not moved by ownership analysis).
+
+        Raises:
+            AssertionError: When direct construction, shared reuse, or a result is wrong.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        SimpleFuture directFuture = new SimpleFuture( immediateValue )
+        assertFalse( directFuture.resolved(), "direct future starts pending" )
+        assertEqI64( 31, directFuture.block(), "direct future evaluates the function reference" )
+        assertEqI64( 31, directFuture.value(), "direct future returns its cached value" )
+        directFuture.destroy()
+
+        Callable<I64, <>> sharedEntry = immediateValue
+        SimpleFuture firstFuture = new SimpleFuture( sharedEntry )
+        SimpleFuture secondFuture = new SimpleFuture( sharedEntry )
+        assertEqI64( 31, firstFuture.block(), "first future built from the shared callable" )
+        assertEqI64( 31, secondFuture.block(), "second future reuses the same Callable local" )
+        assertEqI64( 31, firstFuture.value(), "first shared future value" )
+        assertEqI64( 31, secondFuture.value(), "second shared future value" )
+        firstFuture.destroy()
+        secondFuture.destroy()
+
     public function testSimpleCoroutineCallableEntry( self ) -> Void:
 
         """
@@ -534,6 +565,7 @@ public function main() -> I32:
     suite.runCase( "coroutine errors", test, test.testCoroutineErrors )
     suite.runCase( "simple task", test, test.testSimpleTask )
     suite.runCase( "simple future callable", test, test.testSimpleFutureCallable )
+    suite.runCase( "simple future direct and shared callable", test, test.testSimpleFutureDirectAndSharedCallable )
     suite.runCase( "simple future invalid callables", test, test.testSimpleFutureRejectsCapturing )
     suite.runCase( "simple coroutine callable entry", test, test.testSimpleCoroutineCallableEntry )
     suite.runCase( "simple task callable entry", test, test.testSimpleTaskCallableEntry )
