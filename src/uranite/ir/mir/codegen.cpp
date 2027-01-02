@@ -9784,11 +9784,17 @@ namespace uranite::ir::mir {
 				MIRVariableDescriptor& descriptor = this->currentMIRFunction->variableDescriptorTable[sourceVar];
 				if( descriptor.variableType != nullptr &&
 					descriptor.variableType->kind == semantic::Type::Kind::Enum ) {
-					semantic::EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<semantic::EnumType>(
-						this->semanticAnalyzer.types().lookupType( 
-							descriptor.variableType->name 
-						)
-					);
+					semantic::TypeSharedPointer qualifiedEnumEntry;
+					if( descriptor.variableType->qualified.empty() == false ) {
+						qualifiedEnumEntry = this->semanticAnalyzer.types().lookupType( descriptor.variableType->qualified );
+					}
+					semantic::EnumTypeSharedPointer enumType = std::dynamic_pointer_cast<semantic::EnumType>( qualifiedEnumEntry );
+					if( enumType == nullptr && qualifiedEnumEntry == nullptr &&
+						descriptor.variableType->name.empty() == false ) {
+						enumType = std::dynamic_pointer_cast<semantic::EnumType>(
+							this->semanticAnalyzer.types().lookupType( descriptor.variableType->name )
+						);
+					}
 					if( instruction.fieldAccessName == semantic::qualname::fields::Value && enumType != nullptr &&
 						enumType->astDeclaration != nullptr && enumType->variants.empty() == false ) {
 						bool hasBacked = enumType->backedType != nullptr;
@@ -10304,7 +10310,7 @@ namespace uranite::ir::mir {
 					"Int", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64",
 					"UInt", "Byte", "UByte", "Short", "UShort", "Long", "ULong",
 					"Float", "Double", "f32", "f64", "F32", "F64",
-					"Boolean", "Bool", "Char"
+					"Boolean", "Char"
 				};
 				return primitiveWrapperNames.count( className ) > 0;
 			}
@@ -10342,7 +10348,7 @@ namespace uranite::ir::mir {
 			if( className == "Float" || className == "Double" || className == "f32" || className == "f64" || className == "F32" || className == "F64" ) {
 				return llvm::Type::getDoubleTy( this->llvmContext );
 			}
-			if( className == "Boolean" || className == "Bool" ) {
+			if( className == "Boolean" ) {
 				return llvm::Type::getInt1Ty( this->llvmContext );
 			}
 			if( className == "Char" ) {
@@ -10409,7 +10415,7 @@ namespace uranite::ir::mir {
 			return name == "Float" || name == "Double" || name == "F64" || name == "F32" || name == "f64" || name == "f32";
 		};
 		std::function<bool( const std::string& )> isBoolName = []( const std::string& name ) -> bool {
-			return name == "Bool" || name == "Boolean";
+			return name == "Boolean";
 		};
 		std::function<bool( const std::string& )> isCharName = []( const std::string& name ) -> bool {
 			return name == "Char";
@@ -10869,8 +10875,7 @@ namespace uranite::ir::mir {
 			{ "I8", semantic::Type::Kind::Integer }, { "I16", semantic::Type::Kind::Integer },
 			{ "I32", semantic::Type::Kind::Integer },
 			{ "U8", semantic::Type::Kind::Integer }, { "U16", semantic::Type::Kind::Integer },
-			{ "U32", semantic::Type::Kind::Integer },
-			{ "Bool", semantic::Type::Kind::Bool }
+			{ "U32", semantic::Type::Kind::Integer }
 		};
 		std::unordered_map<std::string,semantic::Type::Kind>::const_iterator kindIterator = primitiveKinds.find( shortToken );
 		if( kindIterator == primitiveKinds.end() ) {
