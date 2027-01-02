@@ -1,0 +1,263 @@
+
+#
+# @author hxAri (hxari)
+# @create 2027-01-02 00:00
+# @update 2027-01-02 19:18
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-security-identity.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/security/identity.urn: ProcessIdentity real and
+# effective identifiers, authentication token verification, root detection,
+# group membership, effective identity changes, and exported well-known
+# UID/GID constants.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-security-identity
+
+from uranite.language import I32, I64, Void
+from uranite.os.security.identity import {
+	NOBODY_GID,
+	NOBODY_UID,
+	ProcessIdentity,
+	ROOT_GID,
+	ROOT_UID
+}
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertFalse,
+	assertTrue
+}
+
+public class IdentityFixture extends TestCase:
+
+	"""
+	Fixture tests for ProcessIdentity metadata and privilege checks.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function IdentityFixture( self ) -> Void:
+
+		"""
+		Create the identity fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testConstructorInitializesRealAndEffectiveIds( self ) -> Void:
+
+		"""
+		Verify real and effective UID/GID and token are initialized together.
+
+		Raises:
+			AssertionError: When initial identity fields differ.
+		"""
+
+		ProcessIdentity identity = new ProcessIdentity( 1000, 100, 4242 )
+		assertEqI64( 1000, identity.getUid(), "real uid is 1000" )
+		assertEqI64( 100, identity.getGid(), "real gid is 100" )
+		assertEqI64( 1000, identity.getEffectiveUid(), "effective uid starts equal to real uid" )
+		assertEqI64( 100, identity.getEffectiveGid(), "effective gid starts equal to real gid" )
+		assertEqI64( 4242, identity.getToken(), "authentication token preserved" )
+
+	public function testWellKnownConstants( self ) -> Void:
+
+		"""
+		Verify exported root and nobody UID/GID constants.
+
+		Raises:
+			AssertionError: When constant values differ.
+		"""
+
+		assertEqI64( 0, ROOT_UID, "ROOT_UID is 0" )
+		assertEqI64( 0, ROOT_GID, "ROOT_GID is 0" )
+		assertEqI64( 65534, NOBODY_UID, "NOBODY_UID is 65534" )
+		assertEqI64( 65534, NOBODY_GID, "NOBODY_GID is 65534" )
+
+	public function testIsRootUsesEffectiveUid( self ) -> Void:
+
+		"""
+		Verify root detection follows the effective UID rather than the real UID.
+
+		Raises:
+			AssertionError: When root detection differs.
+		"""
+
+		ProcessIdentity root = new ProcessIdentity( ROOT_UID, ROOT_GID, 1 )
+		assertTrue( root.isRoot(), "root effective uid reports root" )
+		ProcessIdentity user = new ProcessIdentity( 1000, 100, 2 )
+		assertFalse( user.isRoot(), "non-root effective uid is not root" )
+		user.setEffectiveUid( ROOT_UID )
+		assertTrue( user.isRoot(), "gaining effective uid 0 reports root" )
+		assertEqI64( 1000, user.getUid(), "real uid remains unchanged" )
+		root.setEffectiveUid( NOBODY_UID )
+		assertFalse( root.isRoot(), "dropping effective uid 0 clears root" )
+		assertEqI64( ROOT_UID, root.getUid(), "real uid remains root" )
+
+	public function testEffectiveUidAndGidChanges( self ) -> Void:
+
+		"""
+		Verify effective UID/GID can be changed independently of real IDs.
+
+		Raises:
+			AssertionError: When effective identifier updates differ.
+		"""
+
+		ProcessIdentity identity = new ProcessIdentity( 500, 500, 99 )
+		identity.setEffectiveUid( 1001 )
+		assertEqI64( 500, identity.getUid(), "real uid unchanged after effective change" )
+		assertEqI64( 1001, identity.getEffectiveUid(), "effective uid updated" )
+		assertEqI64( 500, identity.getEffectiveGid(), "effective gid unchanged" )
+		identity.setEffectiveGid( 2002 )
+		assertEqI64( 500, identity.getGid(), "real gid unchanged" )
+		assertEqI64( 2002, identity.getEffectiveGid(), "effective gid updated" )
+		assertEqI64( 1001, identity.getEffectiveUid(), "effective uid preserved" )
+
+	public function testMatchesUsesEffectivePair( self ) -> Void:
+
+		"""
+		Verify matches compares effective UID/GID, not real identifiers.
+
+		Raises:
+			AssertionError: When pair matching differs.
+		"""
+
+		ProcessIdentity identity = new ProcessIdentity( 1000, 100, 7 )
+		assertTrue( identity.matches( 1000, 100 ), "matches initial effective pair" )
+		assertFalse( identity.matches( 1000, 0 ), "different gid does not match" )
+		assertFalse( identity.matches( 0, 100 ), "different uid does not match" )
+		identity.setEffectiveUid( 2000 )
+		identity.setEffectiveGid( 3000 )
+		assertFalse( identity.matches( 1000, 100 ), "no longer matches real pair" )
+		assertTrue( identity.matches( 2000, 3000 ), "matches updated effective pair" )
+
+	public function testInGroupUsesEffectiveGid( self ) -> Void:
+
+		"""
+		Verify inGroup checks the effective group identifier.
+
+		Raises:
+			AssertionError: When group membership differs.
+		"""
+
+		ProcessIdentity identity = new ProcessIdentity( 1000, 10, 11 )
+		assertTrue( identity.inGroup( 10 ), "member of current effective group" )
+		assertFalse( identity.inGroup( ROOT_GID ), "not member of root group" )
+		identity.setEffectiveGid( ROOT_GID )
+		assertTrue( identity.inGroup( ROOT_GID ), "member of root group after effective change" )
+		assertFalse( identity.inGroup( 10 ), "no longer member of original group" )
+		assertEqI64( 10, identity.getGid(), "real gid unaffected by effective change" )
+
+	public function testVerifyToken( self ) -> Void:
+
+		"""
+		Verify authentication token comparison, including zero and negative
+		tokens.
+
+		Raises:
+			AssertionError: When token verification differs.
+		"""
+
+		ProcessIdentity positive = new ProcessIdentity( 1, 1, 9001 )
+		assertTrue( positive.verifyToken( 9001 ), "matching token accepted" )
+		assertFalse( positive.verifyToken( 9000 ), "near-miss token rejected" )
+		assertFalse( positive.verifyToken( 0 ), "zero token rejected" )
+		ProcessIdentity zeroToken = new ProcessIdentity( 1, 1, 0 )
+		assertTrue( zeroToken.verifyToken( 0 ), "zero token matches zero" )
+		assertFalse( zeroToken.verifyToken( 1 ), "non-zero token rejected for zero" )
+		ProcessIdentity negativeToken = new ProcessIdentity( 1, 1, -7 )
+		assertTrue( negativeToken.verifyToken( -7 ), "negative token matches itself" )
+		assertFalse( negativeToken.verifyToken( 7 ), "sign-flipped token rejected" )
+
+	public function testIndependentIdentities( self ) -> Void:
+
+		"""
+		Verify token and effective changes on one identity do not affect another.
+
+		Raises:
+			AssertionError: When identities share state.
+		"""
+
+		ProcessIdentity first = new ProcessIdentity( 10, 20, 111 )
+		ProcessIdentity second = new ProcessIdentity( 30, 40, 222 )
+		first.setEffectiveUid( 0 )
+		first.setEffectiveGid( 0 )
+		assertTrue( first.isRoot(), "first identity gained root" )
+		assertFalse( second.isRoot(), "second identity stays non-root" )
+		assertEqI64( 30, second.getEffectiveUid(), "second effective uid unchanged" )
+		assertEqI64( 40, second.getEffectiveGid(), "second effective gid unchanged" )
+		assertTrue( second.verifyToken( 222 ), "second token unchanged" )
+		assertFalse( second.verifyToken( 111 ), "first token not shared" )
+
+public function main() -> I32:
+
+	"""
+	Run every identity test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	IdentityFixture test = new IdentityFixture()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "constructor initializes real and effective ids", test, test.testConstructorInitializesRealAndEffectiveIds )
+	suite.runCase( "well known constants", test, test.testWellKnownConstants )
+	suite.runCase( "is root uses effective uid", test, test.testIsRootUsesEffectiveUid )
+	suite.runCase( "effective uid and gid changes", test, test.testEffectiveUidAndGidChanges )
+	suite.runCase( "matches uses effective pair", test, test.testMatchesUsesEffectivePair )
+	suite.runCase( "in group uses effective gid", test, test.testInGroupUsesEffectiveGid )
+	suite.runCase( "verify token", test, test.testVerifyToken )
+	suite.runCase( "independent identities", test, test.testIndependentIdentities )
+	assertEqI64( 8, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 8, test.tearDownCount, "tearDown ran once per case" )
+	return suite.exitCode()
