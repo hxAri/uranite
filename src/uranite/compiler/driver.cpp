@@ -54,63 +54,6 @@
 
 namespace uranite::compiler {
 	
-	/**
-	 * @brief Inserts a type declaration's short name and all nested type names into a scope.
-	 *
-	 * The flat identifier set used by the undefined-identifier guard must include nested types
-	 * such as `Outer.State`; otherwise legitimate in-scope references to a nested enum are
-	 * rejected even though type resolution can find them. Recursion covers class, struct, and
-	 * interface nesting, while enum and trait declarations contribute their own name.
-	 *
-	 * Parameters:
-	 * - declaration: Declaration whose name and nested declarations are collected.
-	 * - identifiers: Scope identifier set receiving the short names.
-	 */
-	static void collectTypeDeclarationNamesRecursively( const ast::nodes::DeclarationSharedPointer& declaration, std::unordered_set<std::string>& identifiers ) {
-		if( declaration == nullptr ) {
-			return;
-		}
-		switch( declaration->kind ) {
-			case ast::Node::Kind::ClassDeclaration: {
-				ast::nodes::ClassDeclaration& classDeclaration = static_cast<ast::nodes::ClassDeclaration&>( *declaration );
-				identifiers.insert( classDeclaration.name );
-				for( ast::nodes::DeclarationSharedPointer& nestedDeclaration : classDeclaration.nestedDeclarations ) {
-					collectTypeDeclarationNamesRecursively( nestedDeclaration, identifiers );
-				}
-				break;
-			}
-			case ast::Node::Kind::StructDeclaration: {
-				ast::nodes::StructDeclaration& structDeclaration = static_cast<ast::nodes::StructDeclaration&>( *declaration );
-				identifiers.insert( structDeclaration.name );
-				for( ast::nodes::DeclarationSharedPointer& nestedDeclaration : structDeclaration.nestedDeclarations ) {
-					collectTypeDeclarationNamesRecursively( nestedDeclaration, identifiers );
-				}
-				break;
-			}
-			case ast::Node::Kind::InterfaceDeclaration: {
-				ast::nodes::InterfaceDeclaration& interfaceDeclaration = static_cast<ast::nodes::InterfaceDeclaration&>( *declaration );
-				identifiers.insert( interfaceDeclaration.name );
-				for( ast::nodes::DeclarationSharedPointer& nestedDeclaration : interfaceDeclaration.nestedDeclarations ) {
-					collectTypeDeclarationNamesRecursively( nestedDeclaration, identifiers );
-				}
-				break;
-			}
-			case ast::Node::Kind::EnumDeclaration: {
-				ast::nodes::EnumDeclaration& enumDeclaration = static_cast<ast::nodes::EnumDeclaration&>( *declaration );
-				identifiers.insert( enumDeclaration.name );
-				break;
-			}
-			case ast::Node::Kind::TraitDeclaration: {
-				ast::nodes::TraitDeclaration& traitDeclaration = static_cast<ast::nodes::TraitDeclaration&>( *declaration );
-				identifiers.insert( traitDeclaration.name );
-				break;
-			}
-			default: {
-				break;
-			}
-		}
-	}
-	
 	static std::string getExecutableDirectory() {
 		char executablePathBuffer[4096];
 		ssize_t bytesRead = readlink( "/proc/self/exe", executablePathBuffer, sizeof( executablePathBuffer ) - 1 );
@@ -320,16 +263,31 @@ namespace uranite::compiler {
 				// scope so those cross-file references resolve through their own origins instead
 				// of falling back to the global short-name slot.
 				for( const std::pair<const std::string, ModuleInfo>& loadedModuleEntry : this->modules ) {
-					const ModuleInfo& loadedModuleInfo = loadedModuleEntry.second;
-					if( loadedModuleInfo.program == nullptr || loadedModuleInfo.sourceFile.empty() ) {
+					const ModuleInfo& dependencyInfo = loadedModuleEntry.second;
+					if( dependencyInfo.program == nullptr || dependencyInfo.sourceFile.empty() ) {
 						continue;
 					}
-					if( moduleRegistrationScopes.find( loadedModuleInfo.sourceFile ) != moduleRegistrationScopes.end() ) {
+					const bool dependencyHasSourceScope = moduleRegistrationScopes.find( dependencyInfo.sourceFile ) != moduleRegistrationScopes.end();
+					const bool dependencyHasCanonicalScope =
+						dependencyInfo.canonicalPath.empty() == false &&
+						dependencyInfo.canonicalPath != dependencyInfo.sourceFile &&
+						moduleRegistrationScopes.find( dependencyInfo.canonicalPath ) != moduleRegistrationScopes.end();
+					if( dependencyHasSourceScope &&
+						( dependencyInfo.canonicalPath.empty() ||
+						  dependencyInfo.canonicalPath == dependencyInfo.sourceFile ||
+						  dependencyHasCanonicalScope ) ) {
 						continue;
 					}
 					semantic::ModuleImportScope dependencyImportScope;
-					this->collectModuleImportScope( *loadedModuleInfo.program, loadedModuleInfo.sourceFile, dependencyImportScope );
-					moduleRegistrationScopes.emplace( loadedModuleInfo.sourceFile, std::move( dependencyImportScope ) );
+					this->collectModuleImportScope( *dependencyInfo.program, dependencyInfo.sourceFile, dependencyImportScope );
+					if( dependencyHasSourceScope == false ) {
+						moduleRegistrationScopes.emplace( dependencyInfo.sourceFile, dependencyImportScope );
+					}
+					if( dependencyInfo.canonicalPath.empty() == false &&
+						dependencyInfo.canonicalPath != dependencyInfo.sourceFile &&
+						dependencyHasCanonicalScope == false ) {
+						moduleRegistrationScopes.emplace( dependencyInfo.canonicalPath, std::move( dependencyImportScope ) );
+					}
 				}
 				moduleAnalyzer.setModuleImportScopes( moduleRegistrationScopes );
 				moduleAnalyzer.analyzeModuleRegistration( *moduleProgram );
@@ -834,13 +792,15 @@ namespace uranite::compiler {
 			else if( declaration->kind == ast::Node::Kind::InterfaceDeclaration ) {
 				scope.identifiers.insert( static_cast<ast::nodes::InterfaceDeclaration&>( *declaration ).name );
 			}
+			else if( declaration->kind == ast::Node::Kind::TraitDeclaration ) {
+				scope.identifiers.insert( static_cast<ast::nodes::TraitDeclaration&>( *declaration ).name );
+			}
 			else if( declaration->kind == ast::Node::Kind::ConstantDeclaration ) {
 				scope.identifiers.insert( static_cast<ast::nodes::ConstantDeclaration&>( *declaration ).name );
 			}
 			else if( declaration->kind == ast::Node::Kind::ExternDeclaration ) {
 				scope.identifiers.insert( static_cast<ast::nodes::ExternDeclaration&>( *declaration ).name );
 			}
-			collectTypeDeclarationNamesRecursively( declaration, scope.identifiers );
 		}
 		for( const std::string& builtinName : semantic::qualname::builtinIdentifiers() ) {
 			scope.identifiers.insert( builtinName );
