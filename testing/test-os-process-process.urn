@@ -329,6 +329,10 @@ public class OsProcessProcessTest extends TestCase:
 		Raises:
 			AssertionError: When the capturing callable is accepted or the
 				code/message differ.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
 		"""
 
 		ProcessRuntime runtime = self.makeRuntime()
