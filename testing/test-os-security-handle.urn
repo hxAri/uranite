@@ -1,19 +1,357 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2027-01-02 00:00
+# @update 2027-01-02 19:18
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-security-handle.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/security/handle.urn: HandleEntry initialization and
+# field mutation, HandleTable capacity/count/lookup/close/duplicate bounds
+# handling, multiple independent handle tables, and KernelObject reference
+# counting used by handle entries.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-security-handle
+
+from uranite.language import I32, I64, Void
+from uranite.memory.memory import Memory
+from uranite.os.memory.object import KernelObject, ObjectOps, ObjectType
+from uranite.os.security.capability import Capability
 from uranite.os.security.handle import HandleEntry, HandleTable
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertFalse,
+	assertTrue
+}
+
+public class NullObjectOps implements ObjectOps:
+
+	"""
+	No-op ObjectOps implementation for constructing KernelObject fixtures.
+	"""
+
+	public function NullObjectOps( self ) -> Void:
+
+		"""
+		Create a no-op operation table.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return
+
+	public function read( self, Memory<I8> buffer, I64 offset, I64 size ) -> I64:
+
+		"""
+		Return a zero byte count without touching the buffer.
+
+		Parameters:
+			buffer (Memory<I8>): Unused destination buffer.
+			offset (I64): Unused offset.
+			size (I64): Unused size.
+
+		Returns:
+			I64: Zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return 0
+
+	public function write( self, Memory<I8> buffer, I64 offset, I64 size ) -> I64:
+
+		"""
+		Return a zero byte count without touching the buffer.
+
+		Parameters:
+			buffer (Memory<I8>): Unused source buffer.
+			offset (I64): Unused offset.
+			size (I64): Unused size.
+
+		Returns:
+			I64: Zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return 0
+
+	public function close( self ) -> I32:
+
+		"""
+		Report a successful close without side effects.
+
+		Returns:
+			I32: Zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return 0
+
+	public function ioctl( self, I64 command, I64 argument ) -> I64:
+
+		"""
+		Ignore control requests and return zero.
+
+		Parameters:
+			command (I64): Unused command.
+			argument (I64): Unused argument.
+
+		Returns:
+			I64: Zero.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return 0
+
+public class HandleFixture extends TestCase:
+
+	"""
+	Fixture tests for HandleEntry, HandleTable, and KernelObject behavior.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function HandleFixture( self ) -> Void:
+
+		"""
+		Create the handle fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEmptyHandleEntryInitialization( self ) -> Void:
+
+		"""
+		Verify a freshly constructed HandleEntry is empty with a zero capability
+		and sentinel free-list link.
+
+		Raises:
+			AssertionError: When entry defaults differ.
+		"""
+
+		HandleEntry entry = new HandleEntry()
+		assertTrue( entry.object == None, "new entry has no object" )
+		assertEqI64( 0, entry.capability.getMask(), "new entry has empty capability" )
+		assertTrue( entry.capability.isEmpty(), "new entry capability is empty" )
+		assertEqI64( -1, entry.nextFree, "new entry free-list sentinel is -1" )
+
+	public function testHandleEntryFieldMutation( self ) -> Void:
+
+		"""
+		Verify HandleEntry public fields can be assigned and read back.
+
+		Raises:
+			AssertionError: When assigned fields differ.
+		"""
+
+		NullObjectOps ops = new NullObjectOps()
+		KernelObject object = new KernelObject( 21, ObjectType.Event, ops )
+		Capability cap = new Capability( 5 )
+		HandleEntry entry = new HandleEntry()
+		entry.object = object
+		entry.capability = cap
+		entry.nextFree = 3
+		assertTrue( entry.object == object, "entry stores object reference" )
+		assertEqI64( 21, entry.object.getId(), "entry object id readable" )
+		assertEqI64( 5, entry.capability.getMask(), "entry capability mask readable" )
+		assertEqI64( 3, entry.nextFree, "entry free-list link updated" )
+
+	public function testHandleTableCapacityAndCount( self ) -> Void:
+
+		"""
+		Verify HandleTable reports its configured capacity and starts empty.
+
+		Raises:
+			AssertionError: When capacity or count differs.
+		"""
+
+		HandleTable small = new HandleTable( 2 )
+		HandleTable large = new HandleTable( 16 )
+		assertEqI64( 2, small.getCapacity(), "small table capacity is 2" )
+		assertEqI64( 16, large.getCapacity(), "large table capacity is 16" )
+		assertEqI64( 0, small.getCount(), "small table starts empty" )
+		assertEqI64( 0, large.getCount(), "large table starts empty" )
+		small.destroy()
+		large.destroy()
+
+	public function testLookupBoundsReturnsNone( self ) -> Void:
+
+		"""
+		Verify lookup returns None for negative and out-of-capacity handles.
+
+		Raises:
+			AssertionError: When bounds checks differ.
+		"""
+
+		HandleTable table = new HandleTable( 3 )
+		assertTrue( table.lookup( -1 ) == None, "negative handle lookup returns None" )
+		assertTrue( table.lookup( -100 ) == None, "large negative handle lookup returns None" )
+		assertTrue( table.lookup( 3 ) == None, "capacity-equal handle lookup returns None" )
+		assertTrue( table.lookup( 99 ) == None, "out-of-range handle lookup returns None" )
+		assertEqI64( 0, table.getCount(), "failed lookups do not change count" )
+		table.destroy()
+
+	public function testCloseInvalidAndEmptySlots( self ) -> Void:
+
+		"""
+		Verify close rejects out-of-range handles and empty slots without
+		altering the allocated count.
+
+		Raises:
+			AssertionError: When close behavior differs.
+		"""
+
+		HandleTable table = new HandleTable( 4 )
+		assertFalse( table.close( -1 ), "close of negative handle fails" )
+		assertFalse( table.close( 4 ), "close of out-of-range handle fails" )
+		assertFalse( table.close( 0 ), "close of empty slot 0 fails" )
+		assertFalse( table.close( 3 ), "close of empty slot 3 fails" )
+		assertEqI64( 0, table.getCount(), "failed closes leave count at zero" )
+		table.destroy()
+
+	public function testDuplicateInvalidAndEmptySlots( self ) -> Void:
+
+		"""
+		Verify duplicate rejects out-of-range handles and empty slots.
+
+		Raises:
+			AssertionError: When duplicate failure codes differ.
+		"""
+
+		HandleTable table = new HandleTable( 4 )
+		assertEqI64( -1, table.duplicate( -1, new Capability( 1 ) ), "duplicate negative handle fails" )
+		assertEqI64( -1, table.duplicate( 4, new Capability( 1 ) ), "duplicate out-of-range handle fails" )
+		assertEqI64( -1, table.duplicate( 0, new Capability( 0 ) ), "duplicate empty slot fails" )
+		assertEqI64( -1, table.duplicate( 3, new Capability( 3 ) ), "duplicate last empty slot fails" )
+		assertEqI64( 0, table.getCount(), "failed duplicates leave count at zero" )
+		table.destroy()
+
+	public function testKernelObjectReferenceCounting( self ) -> Void:
+
+		"""
+		Verify KernelObject metadata and retain/release reference counting
+		used by handle ownership.
+
+		Raises:
+			AssertionError: When object metadata or refcount differs.
+		"""
+
+		NullObjectOps ops = new NullObjectOps()
+		KernelObject object = new KernelObject( 77, ObjectType.Port, ops )
+		assertEqI64( 77, object.getId(), "object id preserved" )
+		assertEqI64( 1, object.getRefCount(), "new object starts with one reference" )
+		assertTrue( object.getOps() == ops, "object exposes its operation table" )
+		object.retain()
+		assertEqI64( 2, object.getRefCount(), "retain increments refcount" )
+		assertFalse( object.release(), "first release is not last reference" )
+		assertEqI64( 1, object.getRefCount(), "refcount drops to one" )
+		assertTrue( object.release(), "second release reports last reference" )
+		assertEqI64( 0, object.getRefCount(), "refcount reaches zero" )
+
+	public function testMultipleTablesHaveIndependentState( self ) -> Void:
+
+		"""
+		Verify separate HandleTable instances track capacities and bounds
+		independently.
+
+		Raises:
+			AssertionError: When tables share state unexpectedly.
+		"""
+
+		HandleTable first = new HandleTable( 2 )
+		HandleTable second = new HandleTable( 5 )
+		assertEqI64( 2, first.getCapacity(), "first capacity preserved" )
+		assertEqI64( 5, second.getCapacity(), "second capacity preserved" )
+		assertTrue( first.lookup( 3 ) == None, "handle 3 out of range for first" )
+		assertFalse( second.close( 3 ), "handle 3 is empty in second" )
+		assertEqI64( 0, first.getCount(), "first count unchanged" )
+		assertEqI64( 0, second.getCount(), "second count unchanged" )
+		first.destroy()
+		second.destroy()
 
 public function main() -> I32:
-    putsln( "OS Security Handle Tests" )
-    HandleEntry entry = new HandleEntry()
-    assertEqualI64( -1, entry.nextFree, "nextFree -1" )
-    assertTrue( entry.object == None, "object None" )
-    putsln( "HandleEntry OK" )
-    HandleTable ht = new HandleTable( 8 )
-    assertEqualI64( 0, ht.getCount(), "count 0" )
-    assertEqualI64( 8, ht.getCapacity(), "capacity 8" )
-    putsln( "HandleTable OK" )
-    ht.destroy()
-    putsln( "All handle tests passed" )
-    return 0
+
+	"""
+	Run every handle test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	HandleFixture test = new HandleFixture()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "empty handle entry initialization", test, test.testEmptyHandleEntryInitialization )
+	suite.runCase( "handle entry field mutation", test, test.testHandleEntryFieldMutation )
+	suite.runCase( "handle table capacity and count", test, test.testHandleTableCapacityAndCount )
+	suite.runCase( "lookup bounds returns None", test, test.testLookupBoundsReturnsNone )
+	suite.runCase( "close invalid and empty slots", test, test.testCloseInvalidAndEmptySlots )
+	suite.runCase( "duplicate invalid and empty slots", test, test.testDuplicateInvalidAndEmptySlots )
+	suite.runCase( "kernel object reference counting", test, test.testKernelObjectReferenceCounting )
+	suite.runCase( "multiple tables have independent state", test, test.testMultipleTablesHaveIndependentState )
+	assertEqI64( 8, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 8, test.tearDownCount, "tearDown ran once per case" )
+	return suite.exitCode()
