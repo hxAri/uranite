@@ -74,7 +74,25 @@ namespace uranite::ir::hir {
 		
 		/** @brief Resolves a TypeNode to its semantic Type using the Analyzer. */
 		semantic::TypeSharedPointer resolveTypeNode( const ast::nodes::TypeNodeSharedPointer& typeNode );
-		
+
+		/**
+		 * @brief Resolves the semantic owner type of a lowered type declaration by AST identity.
+		 *
+		 * The global bare-name registry slot is shared by same-named declarations from different
+		 * packages and outer scopes, so declaration owners are resolved through their exact AST
+		 * node first; the bare slot remains a fallback for declaration-less builtin types.
+		 *
+		 * Parameters:
+		 * - expectedKind: Semantic kind of the declaration.
+		 * - declarationName: Bare declaration name.
+		 * - declarationSource: Source span of the declaration.
+		 * - declarationIdentity: Address of the declaration AST node.
+		 *
+		 * Returns:
+		 * The owning semantic type, the bare-name lookup result, or nullptr.
+		 */
+		semantic::TypeSharedPointer resolveOwnerDeclarationType( semantic::Type::Kind expectedKind, const std::string& declarationName, const lookup::SourceSharedPointer& declarationSource, const void* declarationIdentity );
+
 		semantic::TypeSharedPointer inferExpressionType( const ast::nodes::ExpressionSharedPointer& expression );
 		
 		semantic::Analyzer& semanticAnalyzer;
