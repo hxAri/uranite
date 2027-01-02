@@ -69,18 +69,29 @@ public class Once:
     public function callOnce( self, Callable<Void, <>> initializer ) -> Void:
 
         """
-        Execute the initializer callable exactly once on the calling thread.
-        If the initializer has already completed, this returns immediately.
-        If another thread is currently running the initializer, this spins
-        until completion. If no thread has started initialization, this thread
-        acquires the lock, invokes the callable directly (so both capturing
-        and non-capturing closures are supported), and marks initialization
-        as complete.
+        Execute the initializer callable exactly once per successful generation
+        on the calling thread. If the initializer has already completed, this
+        returns immediately. If another thread is currently running the
+        initializer, this spins only while the state is ONCE_IN_PROGRESS and
+        then re-checks the result: ONCE_COMPLETED returns, while a rollback to
+        ONCE_NOT_CALLED makes this thread race to acquire initialization again
+        instead of assuming success or waiting forever. If no thread has
+        started initialization, this thread acquires the lock, invokes the
+        callable directly (so both capturing and non-capturing closures are
+        supported), and marks initialization as complete.
 
         If the initializer raises, a finally block rolls the in-progress state
         back to ONCE_NOT_CALLED while the original exception propagates
-        unchanged, so a later `callOnce` on the same instance can retry
-        initialization instead of observing a permanently in-progress state.
+        unchanged, so a later `callOnce` on the same instance (and any waiter
+        that observed the failed attempt) can retry initialization instead of
+        observing a permanently in-progress state.
+
+        State access uses AtomicI64: loads are acquire loads (`movq` on x86-64
+        under TSO with a compiler memory clobber, `ldar` on AArch64) and stores
+        are full-barrier/release operations (`xchgq` on x86-64, the
+        `ldaxr`/`stlxr` acquire-release loop on AArch64), so the
+        NOT_CALLED -> IN_PROGRESS -> COMPLETED/NOT_CALLED transitions are
+        safely published between cores.
 
         Parameters:
             initializer (Callable<Void, <>>):
@@ -106,34 +117,43 @@ public class Once:
             Space: O(1)
         """
 
-        I64 current = self.state.load()
-        if current == ONCE_COMPLETED:
-            return
+        # Outer retry: a waiter that observed ONCE_IN_PROGRESS waits only for the in-progress
+        # attempt to finish. A successful attempt reaches ONCE_COMPLETED and this loop returns;
+        # a failed initializer rolls the state back to ONCE_NOT_CALLED, so the waiter loops back
+        # and races to become the new initializer instead of returning as if init succeeded or
+        # spinning forever on a state that will never become COMPLETED.
+        while True:
+            I64 current = self.state.load()
+            if current == ONCE_COMPLETED:
+                return
 
-        self.guard.lock()
-        current = self.state.load()
-        if current == ONCE_COMPLETED:
+            self.guard.lock()
+            current = self.state.load()
+            if current == ONCE_COMPLETED:
+                self.guard.unlock()
+                return
+
+            if current == ONCE_NOT_CALLED:
+                self.state.store( ONCE_IN_PROGRESS )
+                self.guard.unlock()
+
+                try:
+                    initializer()
+                    self.state.store( ONCE_COMPLETED )
+                finally:
+                    if self.state.load() == ONCE_IN_PROGRESS:
+                        self.state.store( ONCE_NOT_CALLED )
+
+                return
+
+            # State is ONCE_IN_PROGRESS: another thread owns the initializer. Release the
+            # spinlock and wait for that attempt to leave the in-progress state, then let the
+            # outer loop distinguish completion from rollback-to-not-called.
             self.guard.unlock()
-            return
-
-        if current == ONCE_NOT_CALLED:
-            self.state.store( ONCE_IN_PROGRESS )
-            self.guard.unlock()
-
-            try:
-                initializer()
-                self.state.store( ONCE_COMPLETED )
-            finally:
-                if self.state.load() == ONCE_IN_PROGRESS:
-                    self.state.store( ONCE_NOT_CALLED )
-
-            return
-
-        self.guard.unlock()
-        while self.state.load() != ONCE_COMPLETED:
-            asm volatile:
-                x86-64 "pause"
-                aarch64 "yield"
+            while self.state.load() == ONCE_IN_PROGRESS:
+                asm volatile:
+                    x86-64 "pause"
+                    aarch64 "yield"
     
     public function isCompleted( self ) -> Boolean:
         
