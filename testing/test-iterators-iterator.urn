@@ -1,52 +1,377 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2027-01-02 00:00
+# @update 2027-01-03 01:26
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-iterators-iterator.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for the Iterator contract from stdlibs/iterators/iterator.urn using
+# concrete iterator implementations: sequential traversal, exhaustion, empty
+# and single-element sequences, negative ranges, manual cursor control, and
+# consumption through a helper that depends only on the Iterator interface.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-iterators-iterator
+
 from uranite.iterators.iterator import Iterator
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+from uranite.language import Boolean, I32, Int, Void
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertFalse,
+	assertTrue
+}
 
 public class RangeIterator implements Iterator<Int>:
-    
-    private Int current
-    private Int end
-    
-    public function RangeIterator( self, Int start, Int end ) -> Void:
-        self.current = start
-        self.end = end
-    
-    public property has( self ) -> Boolean:
-        return self.current < self.end
-    
-    public property next( self ) -> Int:
-        Int value = self.current
-        self.current = self.current + 1
-        return value
+
+	"""
+	Iterator that yields consecutive integers in a half-open range [current, end).
+	"""
+
+	private Int current
+	""" Next value to yield. """
+
+	private Int end
+	""" Exclusive upper bound. """
+
+	public function RangeIterator( self, Int start, Int end ) -> Void:
+
+		"""
+		Create a range iterator.
+
+		Parameters:
+			start (Int): First value to yield.
+			end (Int): Exclusive upper bound.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.current = start
+		self.end = end
+
+	public property has( self ) -> Boolean:
+
+		"""
+		Report whether another value remains in the range.
+
+		Returns:
+			Boolean: True when current is below end.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.current < self.end
+
+	public property next( self ) -> Int:
+
+		"""
+		Yield the current value and advance the cursor.
+
+		Returns:
+			Int: The current value before increment.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Int value = self.current
+		self.current = self.current + 1
+		return value
+
+public class StepIterator implements Iterator<Int>:
+
+	"""
+	Iterator that yields values with a fixed positive step.
+	"""
+
+	private Int current
+	""" Next value to yield. """
+
+	private Int end
+	""" Exclusive upper bound. """
+
+	private Int step
+	""" Positive increment applied after each yield. """
+
+	public function StepIterator( self, Int start, Int end, Int step ) -> Void:
+
+		"""
+		Create a stepping iterator.
+
+		Parameters:
+			start (Int): First value to yield.
+			end (Int): Exclusive upper bound.
+			step (Int): Positive increment.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.current = start
+		self.end = end
+		self.step = step
+
+	public property has( self ) -> Boolean:
+
+		"""
+		Report whether another stepped value remains.
+
+		Returns:
+			Boolean: True when current is below end.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		return self.current < self.end
+
+	public property next( self ) -> Int:
+
+		"""
+		Yield the current value and advance by the configured step.
+
+		Returns:
+			Int: The current value before increment.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		Int value = self.current
+		self.current = self.current + self.step
+		return value
+
+public function sumIterator( Iterator<Int> iterator ) -> I64:
+
+	"""
+	Consume an integer iterator and return the sum of yielded values.
+
+	Parameters:
+		iterator (Iterator<Int>): Iterator to consume.
+
+	Returns:
+		I64: Sum of all yielded values.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 total = 0
+	while iterator.has:
+		total = total + iterator.next
+	return total
+
+public function countIterator( Iterator<Int> iterator ) -> I64:
+
+	"""
+	Consume an integer iterator and count yielded values.
+
+	Parameters:
+		iterator (Iterator<Int>): Iterator to consume.
+
+	Returns:
+		I64: Number of yielded values.
+
+	Complexity:
+		Time: O(n)
+		Space: O(1)
+	"""
+
+	I64 count = 0
+	while iterator.has:
+		Int ignored = iterator.next
+		count = count + 1
+	return count
+
+public class IteratorContractTest extends TestCase:
+
+	"""
+	Fixture tests for Iterator contract behavior through concrete iterators.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function IteratorContractTest( self ) -> Void:
+
+		"""
+		Create the iterator fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testRangeTraversalAndExhaustion( self ) -> Void:
+
+		"""
+		Verify a range iterator yields the full sequence in order and becomes
+		exhausted.
+
+		Raises:
+			AssertionError: When yielded values or exhaustion state differ.
+		"""
+
+		RangeIterator iterator = new RangeIterator( 0, 5 )
+		I64 sum = 0
+		I64 count = 0
+		while iterator.has:
+			Int value = iterator.next
+			sum = sum + value
+			count = count + 1
+		assertEqI64( 5, count, "range yields five values" )
+		assertEqI64( 10, sum, "range sum is 0+1+2+3+4" )
+		assertFalse( iterator.has, "iterator exhausted after traversal" )
+
+	public function testEmptyIterator( self ) -> Void:
+
+		"""
+		Verify an empty range is immediately exhausted.
+
+		Raises:
+			AssertionError: When empty iterator reports available values.
+		"""
+
+		RangeIterator empty = new RangeIterator( 5, 5 )
+		assertFalse( empty.has, "empty iterator has no values" )
+		assertEqI64( 0, countIterator( empty ), "empty iterator yields no values" )
+
+	public function testSingleElementIterator( self ) -> Void:
+
+		"""
+		Verify a single-element iterator yields once then exhausts.
+
+		Raises:
+			AssertionError: When single-element traversal differs.
+		"""
+
+		RangeIterator single = new RangeIterator( 42, 43 )
+		assertTrue( single.has, "single iterator has value" )
+		assertEqI64( 42, single.next, "single iterator yields expected value" )
+		assertFalse( single.has, "single iterator exhausted after next" )
+
+	public function testNegativeRange( self ) -> Void:
+
+		"""
+		Verify iterators work across negative integer ranges.
+
+		Raises:
+			AssertionError: When negative traversal differs.
+		"""
+
+		RangeIterator negative = new RangeIterator( -3, 2 )
+		assertEqI64( -5, sumIterator( negative ), "negative range sum is -3+-2+-1+0+1" )
+		RangeIterator negativeOnly = new RangeIterator( -4, 0 )
+		assertEqI64( -10, sumIterator( negativeOnly ), "negative-only sum" )
+
+	public function testManualCursorControl( self ) -> Void:
+
+		"""
+		Verify has/next can be interleaved manually without losing position.
+
+		Raises:
+			AssertionError: When manual cursor progression differs.
+		"""
+
+		RangeIterator iterator = new RangeIterator( 10, 13 )
+		assertTrue( iterator.has, "first value available" )
+		assertEqI64( 10, iterator.next, "first value" )
+		assertTrue( iterator.has, "second value available" )
+		assertEqI64( 11, iterator.next, "second value" )
+		assertTrue( iterator.has, "third value available" )
+		assertEqI64( 12, iterator.next, "third value" )
+		assertFalse( iterator.has, "no fourth value" )
+
+	public function testStepIteratorAndInterfaceConsumption( self ) -> Void:
+
+		"""
+		Verify a different Iterator implementation works through interface-typed
+		consumption.
+
+		Raises:
+			AssertionError: When stepped traversal or interface use differs.
+		"""
+
+		StepIterator stepper = new StepIterator( 1, 10, 2 )
+		assertEqI64( 25, sumIterator( stepper ), "step iterator sum 1+3+5+7+9" )
+		StepIterator counted = new StepIterator( 0, 9, 3 )
+		assertEqI64( 3, countIterator( counted ), "step iterator yields 0,3,6" )
+		Iterator<Int> asInterface = new RangeIterator( 3, 7 )
+		assertEqI64( 18, sumIterator( asInterface ), "interface-typed iterator consumed" )
 
 public function main() -> I32:
-    putsln( "Iterator Tests" )
-    RangeIterator it = new RangeIterator( 0, 5 )
-    I64 sum = 0
-    I64 count = 0
-    while it.has:
-        Int val = it.next
-        sum = sum + val
-        count = count + 1
-    assertEqualI64( 5, count, "range 0..5 count" )
-    assertEqualI64( 10, sum, "range 0..5 sum" )
-    assertFalse( it.has, "exhausted has" )
-    putsln( "range iteration OK" )
-    RangeIterator empty = new RangeIterator( 5, 5 )
-    assertFalse( empty.has, "empty has" )
-    putsln( "empty range OK" )
-    RangeIterator single = new RangeIterator( 42, 43 )
-    assertTrue( single.has, "single has" )
-    assertEqualI64( 42, single.next, "single next" )
-    assertFalse( single.has, "single exhausted" )
-    putsln( "single element OK" )
-    RangeIterator neg = new RangeIterator( -3, 0 )
-    I64 negSum = 0
-    while neg.has:
-        negSum = negSum + neg.next
-    assertEqualI64( -6, negSum, "neg range sum" )
-    putsln( "negative range OK" )
-    putsln( "All Iterator tests passed" )
-    return 0
+
+	"""
+	Run every iterator contract test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	IteratorContractTest test = new IteratorContractTest()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "range traversal and exhaustion", test, test.testRangeTraversalAndExhaustion )
+	suite.runCase( "empty iterator", test, test.testEmptyIterator )
+	suite.runCase( "single element iterator", test, test.testSingleElementIterator )
+	suite.runCase( "negative range", test, test.testNegativeRange )
+	suite.runCase( "manual cursor control", test, test.testManualCursorControl )
+	suite.runCase( "step iterator and interface consumption", test, test.testStepIteratorAndInterfaceConsumption )
+	assertEqI64( 6, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 6, test.tearDownCount, "tearDown ran once per case" )
+	return suite.exitCode()
