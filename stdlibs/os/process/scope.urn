@@ -106,13 +106,15 @@ public class ScopedProcess:
         if self.count >= self.capacity:
             raise new ProcessError( "Scope process limit reached", 4, None )
 
-        if self.handles == None:
-            self.handles = new Memory<ProcessHandle>( self.capacity )
-        Memory<ProcessHandle> activeHandles = self.handles
-
         I64 processId = self.runtime.allocateProcessId()
         Process process = new Process( self.runtime, processId, DEFAULT_PROCESS_STACK_PAGES, DEFAULT_PROCESS_PRIORITY )
         process.startRaw( entryAddr )
+
+        # The handle buffer is allocated only after process creation and startRaw succeed, so a
+        # failed spawn never leaves an allocated but partially populated buffer behind.
+        if self.handles == None:
+            self.handles = new Memory<ProcessHandle>( self.capacity )
+        Memory<ProcessHandle> activeHandles = self.handles
 
         ProcessHandle handle = new ProcessHandle( process, self.runtime )
         activeHandles.set( self.count, handle )
@@ -129,10 +131,14 @@ public class ScopedProcess:
         raises ProcessCrashedError from its handle; the crash is recorded and
         joining continues with the remaining handles. Any other failure raised
         by a handle join is saved as the first non-crash failure and joining
-        still continues with every remaining handle. After the loop the handle
-        buffer is freed and the tracked count is reset to zero before any
-        recorded failure is re-raised, so a failing join can never leave
-        unjoined processes, a leaked buffer, or a stale count behind.
+        still continues with every remaining handle. The loop and its cleanup
+        are wrapped in `try/finally`: the handle buffer is freed and the
+        tracked count reset to zero even if a join raises a value that is not
+        an `Error` subclass, and only then is any recorded failure re-raised,
+        so a failing join can never leave unjoined processes, a leaked buffer,
+        or a stale count behind. When the count is zero or the buffer is absent
+        the join loop is skipped, making `joinAll()` a safe no-op after
+        `destroy()`.
 
         When a non-crash ProcessError join failure was captured, that same
         error value is re-raised after cleanup, preserving its code and
@@ -158,27 +164,32 @@ public class ScopedProcess:
         ?ProcessCrashedError firstCrash = None
         ?ProcessError firstJoinFailure = None
         ?Error firstUnexpectedFailure = None
-        I64 processIndex = 0
-        if self.count > 0:
-            Memory<ProcessHandle> activeHandles = self.handles
-            while processIndex < self.count:
-                ProcessHandle handle = activeHandles.get( processIndex )
-                try:
-                    handle.join()
-                except ProcessCrashedError as crashedError:
-                    anyCrashed = True
-                    if firstCrash == None:
-                        firstCrash = crashedError
-                except ProcessError as joinFailure:
-                    if firstJoinFailure == None:
-                        firstJoinFailure = joinFailure
-                except Error as unexpectedFailure:
-                    if firstUnexpectedFailure == None:
-                        firstUnexpectedFailure = unexpectedFailure
-                processIndex = processIndex + 1
-
-        self.releaseHandles()
-        self.count = 0
+        try:
+            I64 processIndex = 0
+            # The handles guard keeps a stale positive count from unwrapping a freed/None buffer.
+            if self.count > 0 and self.handles != None:
+                Memory<ProcessHandle> activeHandles = self.handles
+                while processIndex < self.count:
+                    ProcessHandle handle = activeHandles.get( processIndex )
+                    try:
+                        handle.join()
+                    except ProcessCrashedError as crashedError:
+                        anyCrashed = True
+                        if firstCrash == None:
+                            firstCrash = crashedError
+                    except ProcessError as joinFailure:
+                        if firstJoinFailure == None:
+                            firstJoinFailure = joinFailure
+                    except Error as unexpectedFailure:
+                        if firstUnexpectedFailure == None:
+                            firstUnexpectedFailure = unexpectedFailure
+                    processIndex = processIndex + 1
+        finally:
+            # Cleanup runs even when join raises a value that is not an Error subclass. The typed
+            # failures captured above are re-raised only after this finally completes; do not add
+            # a bare `except as e` here, because that binding is a String and would lose the error.
+            self.releaseHandles()
+            self.count = 0
 
         if firstJoinFailure != None:
             ProcessError joinFailureToRaise = firstJoinFailure
@@ -197,10 +208,14 @@ public class ScopedProcess:
     protect function releaseHandles( self ) -> Void:
 
         """
-        Free the lazily allocated handle buffer exactly once and clear its slot.
+        Free the lazily allocated handle buffer exactly once, clear its slot, and reset the count.
 
         Null-safe and idempotent: when no buffer is allocated (an empty scope,
-        or after joinAll/destroy) this is a no-op, preventing double-free.
+        or after joinAll/destroy) the buffer free is skipped, preventing
+        double-free, but the tracked count is always reset to zero. Resetting
+        the count here means `spawn()` followed by `destroy()` can never leave
+        a stale positive count that would make `joinAll()` unwrap a null buffer
+        or make a later `spawn()` write at a stale index.
 
         Complexity:
             Time: O(1)
@@ -208,9 +223,9 @@ public class ScopedProcess:
         """
 
         if self.handles != None:
-            Memory<ProcessHandle> activeHandles = self.handles
-            activeHandles.free()
+            self.handles.free()
             self.handles = None
+        self.count = 0
 
     public function destroy( self ) -> Void:
 
