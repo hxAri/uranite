@@ -91,7 +91,34 @@ namespace uranite::semantic {
 			 * @param diagnostic The diagnostic engine for reporting semantic errors.
 			 */
 			Analyzer( diagnostic::Engine& diagnostic );
-			
+
+			/**
+			 * @brief RAII guard that pushes a semantic scope on construction and
+			 *        always pops it on destruction, including early returns.
+			 *
+			 * The guard is a nested class so its constructor and destructor may use
+			 * the private pushScope/popScope helpers. Instances must not outlive the
+			 * Analyzer they were created with.
+			 */
+			class ScopeGuard {
+				public:
+					/**
+					 * @brief Pushes a scope of the given kind onto the analyzer.
+					 * @param analyzer Analyzer whose scope stack is managed.
+					 * @param kind Scope kind to push.
+					 */
+					ScopeGuard( Analyzer& analyzer, Scope::Kind kind );
+
+					/** @brief Pops the scope pushed by this guard. */
+					~ScopeGuard();
+
+					ScopeGuard( const ScopeGuard& ) = delete;
+					ScopeGuard& operator=( const ScopeGuard& ) = delete;
+
+				private:
+					Analyzer& analyzer_;
+			};
+
 			/**
 			 * @brief Entry point for analyzing an entire program.
 			 * @param program The root node of the AST representing the program.
@@ -523,7 +550,8 @@ namespace uranite::semantic {
 			 * @return The resolved TypeSharedPointer.
 			 */
 			TypeSharedPointer resolveType( const ast::nodes::TypeNodeSharedPointer& typeNode );
-			
+
+		public:
 			/**
 			 * @brief Looks up a type in the registry by its string identifier.
 			 * @param name The name of the type.
@@ -548,7 +576,8 @@ namespace uranite::semantic {
 			 * short-name registry entry when no file-specific match exists.
 			 */
 			TypeSharedPointer resolveTypeByNameInFile( const std::string& name, const std::string& sourceFileName ) const;
-			
+
+		private:
 			/**
 			 * @brief Single cohesive implementation behind name and file-scoped type resolution.
 			 *
