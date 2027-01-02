@@ -130,9 +130,15 @@ public function fiberTrampoline() -> Void:
     adapter thunk, whose signature is `fn( ptr %env ) -> R` and which reads
     that zero as a null environment. A one-parameter thunk
     `fn( i64 %arg, ptr %env ) -> R` would observe zero as its integer argument
-    and an undefined environment register, so parameterized or capturing
-    callables are rejected by the Fiber/SimpleFuture/SimpleTask/SimpleCoroutine
-    constructors before their address reaches this trampoline.
+    and an undefined environment register. The two rejection mechanisms are
+    distinct: a parameterized callable (anything other than the zero-parameter
+    `Callable<I64, <>>`, for example `Callable<I64, <I64>>`) does not match the
+    constructor parameter type and is rejected by the static type system at the
+    call site; a zero-parameter callable that is capturing (non-null
+    environment), null, or has a null target pointer does type-check and is
+    instead rejected by the runtime guards in the
+    Fiber/SimpleFuture/SimpleTask/SimpleCoroutine constructors before its
+    address reaches this trampoline.
 
     Complexity:
         Time: O(1)
