@@ -1,34 +1,250 @@
-package testing
 
-from uranite.io.console import putsln
-from uranite.os.security.capability import Capability
-from uranite.testing.assertions import assertEqualI64, assertFalse, assertTrue
+#
+# @author hxAri (hxari)
+# @create 2027-01-02 00:00
+# @update 2027-01-02 19:18
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-security-capability.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/security/capability.urn: bitmask capability tokens,
+# flag probing, additive and subtractive derivation, containment, union and
+# intersection, and CapabilityFlag enum values as consumed by Capability.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-security-capability
+
+from uranite.language import I32, I64, Void
+from uranite.os.security.capability import Capability, CapabilityFlag
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertEqStr,
+	assertFalse,
+	assertTrue
+}
+
+public class CapabilityFixture extends TestCase:
+
+	"""
+	Fixture tests for Capability bitmask operations.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function CapabilityFixture( self ) -> Void:
+
+		"""
+		Create the capability fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEmptyCapability( self ) -> Void:
+
+		"""
+		Verify a zero mask is empty and has no non-zero permission bits.
+
+		Raises:
+			AssertionError: When empty capability behavior differs.
+		"""
+
+		Capability empty = new Capability( 0 )
+		assertEqI64( 0, empty.getMask(), "empty capability mask is zero" )
+		assertTrue( empty.isEmpty(), "zero mask is empty" )
+		assertFalse( empty.has( 1 ), "empty capability lacks bit 0" )
+		assertFalse( empty.has( 2 ), "empty capability lacks bit 1" )
+		assertFalse( empty.has( 64 ), "empty capability lacks bit 63" )
+
+	public function testAddAndHasFlags( self ) -> Void:
+
+		"""
+		Verify add returns a new capability without mutating the original.
+
+		Raises:
+			AssertionError: When add/has semantics differ.
+		"""
+
+		Capability base = new Capability( 1 )
+		Capability extended = base.add( 2 ).add( 8 )
+		assertEqI64( 1, base.getMask(), "original capability remains unchanged" )
+		assertEqI64( 11, extended.getMask(), "extended mask combines bits 0, 1, 3" )
+		assertTrue( extended.has( 1 ), "extended has bit 0" )
+		assertTrue( extended.has( 2 ), "extended has bit 1" )
+		assertTrue( extended.has( 8 ), "extended has bit 3" )
+		assertFalse( extended.has( 4 ), "extended lacks bit 2" )
+		assertFalse( extended.has( 16 ), "extended lacks bit 4" )
+		Capability same = extended.add( 2 )
+		assertEqI64( 11, same.getMask(), "adding an existing bit is idempotent" )
+
+	public function testRemoveAndAttenuation( self ) -> Void:
+
+		"""
+		Verify remove clears individual bits on a derived capability.
+
+		Raises:
+			AssertionError: When remove semantics differ.
+		"""
+
+		Capability full = new Capability( 15 )
+		Capability withoutWrite = full.remove( 2 )
+		assertEqI64( 15, full.getMask(), "original full capability unchanged" )
+		assertEqI64( 13, withoutWrite.getMask(), "clearing bit 1 leaves 13" )
+		assertTrue( withoutWrite.has( 1 ), "bit 0 retained" )
+		assertFalse( withoutWrite.has( 2 ), "bit 1 removed" )
+		assertTrue( withoutWrite.has( 4 ), "bit 2 retained" )
+		assertTrue( withoutWrite.has( 8 ), "bit 3 retained" )
+		Capability cleared = withoutWrite.remove( 1 ).remove( 4 ).remove( 8 )
+		assertEqI64( 0, cleared.getMask(), "removing all bits yields zero mask" )
+		assertTrue( cleared.isEmpty(), "fully attenuated capability is empty" )
+
+	public function testContainsAndEmptyContainment( self ) -> Void:
+
+		"""
+		Verify contains checks permission inclusion, including empty subsets.
+
+		Raises:
+			AssertionError: When containment results differ.
+		"""
+
+		Capability granting = new Capability( 7 )
+		assertTrue( granting.contains( new Capability( 0 ) ), "every capability contains empty" )
+		assertTrue( granting.contains( new Capability( 1 ) ), "contains single bit 0" )
+		assertTrue( granting.contains( new Capability( 5 ) ), "contains bits 0 and 2" )
+		assertTrue( granting.contains( granting ), "contains itself" )
+		assertFalse( granting.contains( new Capability( 8 ) ), "does not contain bit 3" )
+		assertFalse( granting.contains( new Capability( 15 ) ), "does not contain superset" )
+		assertTrue( new Capability( 0 ).contains( new Capability( 0 ) ), "empty contains empty" )
+		assertFalse( new Capability( 0 ).contains( new Capability( 1 ) ), "empty does not contain bit 0" )
+
+	public function testMergeUnion( self ) -> Void:
+
+		"""
+		Verify merge computes the union of two capabilities.
+
+		Raises:
+			AssertionError: When union results differ.
+		"""
+
+		Capability read = new Capability( 1 | 4 )
+		Capability write = new Capability( 2 | 8 )
+		Capability combined = read.merge( write )
+		assertEqI64( 5, read.getMask(), "read operand unchanged" )
+		assertEqI64( 10, write.getMask(), "write operand unchanged" )
+		assertEqI64( 15, combined.getMask(), "union collects all bits" )
+		assertTrue( combined.contains( read ), "union contains left operand" )
+		assertTrue( combined.contains( write ), "union contains right operand" )
+		assertEqI64( 15, write.merge( read ).getMask(), "merge is commutative" )
+		assertEqI64( 15, combined.merge( read ).getMask(), "merge is idempotent" )
+
+	public function testIntersectionAndAttenuationChains( self ) -> Void:
+
+		"""
+		Verify intersection computes common permission bits and chains with
+		contains-based attenuation.
+
+		Raises:
+			AssertionError: When intersection results differ.
+		"""
+
+		Capability granted = new Capability( 31 )
+		Capability requested = new Capability( 6 | 16 )
+		Capability common = granted.intersect( requested )
+		assertEqI64( 22, common.getMask(), "intersection of 31 and 22 is 22" )
+		assertTrue( granted.contains( common ), "granted contains the intersection" )
+		assertTrue( common.contains( requested ), "intersection retains all requested bits" )
+		assertEqI64( 0, granted.intersect( new Capability( 64 ) ).getMask(), "disjoint intersection is empty" )
+		assertTrue( granted.intersect( new Capability( 64 ) ).isEmpty(), "disjoint intersection is empty predicate" )
+		Capability attenuated = granted.merge( new Capability( 64 ) ).remove( 1 ).intersect( new Capability( 62 ) )
+		assertEqI64( 30, attenuated.getMask(), "chained merge/remove/intersect yields bits 1..4" )
+
+	public function testCapabilityFlagEnumValues( self ) -> Void:
+
+		"""
+		Verify CapabilityFlag ordinal values observed when used with Capability
+		mask operations (the enum exposes sequential ordinals 0..9).
+
+		Raises:
+			AssertionError: When enum ordinal values differ.
+		"""
+
+		assertEqStr( "0", "" + CapabilityFlag.Read, "Read enum ordinal is 0" )
+		assertEqStr( "1", "" + CapabilityFlag.Write, "Write enum ordinal is 1" )
+		assertEqStr( "2", "" + CapabilityFlag.Execute, "Execute enum ordinal is 2" )
+		assertEqStr( "9", "" + CapabilityFlag.Inspect, "Inspect enum ordinal is 9" )
+		Capability fromFlag = new Capability( CapabilityFlag.Write )
+		assertEqI64( 1, fromFlag.getMask(), "Write ordinal 1 is raw mask bit 0" )
+		assertTrue( fromFlag.has( 1 ), "Write ordinal 1 corresponds to bit 0" )
+		Capability fromRead = new Capability( CapabilityFlag.Read )
+		assertEqI64( 0, fromRead.getMask(), "Read ordinal 0 produces empty mask" )
+		assertTrue( fromRead.isEmpty(), "Read ordinal 0 is empty capability" )
 
 public function main() -> I32:
-    putsln( "OS Security Capability Tests" )
-    Capability cap = new Capability( 7 )
-    assertEqualI64( 7, cap.getMask(), "mask 7" )
-    assertTrue( cap.has( 1 ), "has 1" )
-    assertTrue( cap.has( 2 ), "has 2" )
-    assertTrue( cap.has( 4 ), "has 4" )
-    assertFalse( cap.has( 8 ), "not has 8" )
-    putsln( "Capability OK" )
-    Capability added = cap.add( 8 )
-    assertEqualI64( 15, added.getMask(), "add(8) = 15" )
-    Capability removed = cap.remove( 2 )
-    assertEqualI64( 5, removed.getMask(), "remove(2) = 5" )
-    putsln( "add/remove OK" )
-    Capability other = new Capability( 3 )
-    assertTrue( cap.contains( other ), "7 contains 3" )
-    Capability merged = cap.merge( other )
-    assertEqualI64( 7, merged.getMask(), "merge 7|3 = 7" )
-    Capability intersected = cap.intersect( other )
-    assertEqualI64( 3, intersected.getMask(), "intersect 7&3 = 3" )
-    putsln( "merge/intersect OK" )
-    Capability disjoint = new Capability( 8 )
-    assertFalse( cap.contains( disjoint ), "7 not contains 8" )
-    assertEqualI64( 15, cap.merge( disjoint ).getMask(), "merge 7|8 = 15" )
-    assertEqualI64( 0, cap.intersect( disjoint ).getMask(), "intersect 7&8 = 0" )
-    putsln( "disjoint OK" )
-    putsln( "All capability tests passed" )
-    return 0
+
+	"""
+	Run every capability test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	CapabilityFixture test = new CapabilityFixture()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "empty capability", test, test.testEmptyCapability )
+	suite.runCase( "add and has flags", test, test.testAddAndHasFlags )
+	suite.runCase( "remove and attenuation", test, test.testRemoveAndAttenuation )
+	suite.runCase( "contains and empty containment", test, test.testContainsAndEmptyContainment )
+	suite.runCase( "merge union", test, test.testMergeUnion )
+	suite.runCase( "intersection and attenuation chains", test, test.testIntersectionAndAttenuationChains )
+	suite.runCase( "capability flag enum values", test, test.testCapabilityFlagEnumValues )
+	assertEqI64( 7, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 7, test.tearDownCount, "tearDown ran once per case" )
+	return suite.exitCode()
