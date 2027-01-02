@@ -1,24 +1,308 @@
-package testing
 
-from uranite.io.console import putsln
+#
+# @author hxAri (hxari)
+# @create 2027-01-02 00:00
+# @update 2027-01-02 19:18
+# @github https://github.com/uranite-lang/uranite/blob/prod/testing/test-os-scheduler.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Tests for stdlibs/os/scheduler/scheduler.urn: intrusive FIFO run queue,
+# idle task registration, task identifier allocation, None handling, unblock
+# re-enqueueing, task time-slice accounting, and queue interaction with
+# Task state transitions.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.testing.test-os-scheduler
+
+from uranite.language import Boolean, I32, I64, Void
 from uranite.os.scheduler.scheduler import Scheduler
-from uranite.os.task.task import Task
-from uranite.testing.assertions import assertEqualI64, assertTrue
+from uranite.os.task.task import BlockReason, Task, TaskState
+from uranite.testing import {
+	Test,
+	TestCase,
+	assertEqI64,
+	assertFalse,
+	assertTrue
+}
+
+public class SchedulerFixture extends TestCase:
+
+	"""
+	Fixture tests for Scheduler queue and task metadata behavior.
+	"""
+
+	public I64 setUpCount
+	""" Number of setUp invocations observed by this fixture. """
+
+	public I64 tearDownCount
+	""" Number of tearDown invocations observed by this fixture. """
+
+	public function SchedulerFixture( self ) -> Void:
+
+		"""
+		Create the scheduler fixture with zeroed counters.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		parent( self.__qualified__ )
+		self.setUpCount = 0
+		self.tearDownCount = 0
+
+	public override function setUp( self ) -> Void:
+
+		"""
+		Prepare fixture state before each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.setUpCount++
+
+	public override function tearDown( self ) -> Void:
+
+		"""
+		Clear fixture state after each test method.
+
+		Complexity:
+			Time: O(1)
+			Space: O(1)
+		"""
+
+		self.tearDownCount++
+
+	public function testEmptySchedulerInitialState( self ) -> Void:
+
+		"""
+		Verify a newly constructed scheduler starts empty and idle.
+
+		Raises:
+			AssertionError: When initial scheduler state differs.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		assertEqI64( 0, scheduler.getTaskCount(), "fresh scheduler has empty run queue" )
+		assertTrue( scheduler.getCurrentTask() == None, "fresh scheduler has no current task" )
+		assertTrue( scheduler.isIdle(), "fresh scheduler reports idle" )
+		assertTrue( scheduler.dequeue() == None, "dequeue from empty queue returns None" )
+
+	public function testMonotonicTaskIdAllocation( self ) -> Void:
+
+		"""
+		Verify allocateTaskId yields strictly increasing identifiers.
+
+		Raises:
+			AssertionError: When identifiers are not monotonic.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		I64 firstId = scheduler.allocateTaskId()
+		I64 secondId = scheduler.allocateTaskId()
+		I64 thirdId = scheduler.allocateTaskId()
+		assertEqI64( 1, firstId, "first allocated task id is 1" )
+		assertEqI64( 2, secondId, "second allocated task id is 2" )
+		assertEqI64( 3, thirdId, "third allocated task id is 3" )
+		Task task = new Task( scheduler.allocateTaskId(), 4096, 5 )
+		assertEqI64( 4, task.id, "task constructed with allocated id keeps it" )
+		assertEqI64( 0, scheduler.getTaskCount(), "id allocation does not enqueue tasks" )
+
+	public function testEnqueueDequeueFifoOrder( self ) -> Void:
+
+		"""
+		Verify enqueued tasks are dequeued in FIFO order with Ready state.
+
+		Raises:
+			AssertionError: When FIFO order or task state differs.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		Task first = new Task( 10, 4096, 1 )
+		Task second = new Task( 20, 4096, 2 )
+		Task third = new Task( 30, 4096, 3 )
+		scheduler.enqueue( first )
+		scheduler.enqueue( second )
+		scheduler.enqueue( third )
+		assertEqI64( 3, scheduler.getTaskCount(), "three tasks enqueued" )
+		assertTrue( first.getState() == TaskState.Ready, "enqueue makes first Ready" )
+		assertTrue( second.getState() == TaskState.Ready, "enqueue makes second Ready" )
+		assertTrue( third.getState() == TaskState.Ready, "enqueue makes third Ready" )
+		assertTrue( first.getNext() == second, "first links to second" )
+		assertTrue( second.getNext() == third, "second links to third" )
+		assertTrue( third.getNext() == None, "tail has no next link" )
+
+		?Task dequeuedFirst = scheduler.dequeue()
+		assertTrue( dequeuedFirst == first, "first dequeued task is first enqueued" )
+		assertTrue( dequeuedFirst.getNext() == None, "dequeue clears head next link" )
+		assertEqI64( 2, scheduler.getTaskCount(), "count drops after first dequeue" )
+		?Task dequeuedSecond = scheduler.dequeue()
+		assertTrue( dequeuedSecond == second, "second dequeued task is second enqueued" )
+		?Task dequeuedThird = scheduler.dequeue()
+		assertTrue( dequeuedThird == third, "third dequeued task is third enqueued" )
+		assertEqI64( 0, scheduler.getTaskCount(), "queue drained" )
+		assertTrue( scheduler.dequeue() == None, "dequeue on drained queue returns None" )
+
+	public function testEnqueueNoneAndDequeueEmpty( self ) -> Void:
+
+		"""
+		Verify enqueue(None) is ignored and does not alter the queue.
+
+		Raises:
+			AssertionError: When None enqueue changes scheduler state.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		scheduler.enqueue( None )
+		assertEqI64( 0, scheduler.getTaskCount(), "enqueue(None) keeps count zero" )
+		Task task = new Task( 7, 4096, 4 )
+		scheduler.enqueue( None )
+		scheduler.enqueue( task )
+		scheduler.enqueue( None )
+		assertEqI64( 1, scheduler.getTaskCount(), "only non-None task is enqueued" )
+		assertTrue( scheduler.dequeue() == task, "dequeue returns the single task" )
+		assertEqI64( 0, scheduler.getTaskCount(), "count returns to zero" )
+
+	public function testIdleTaskRegistrationAndTickWithoutCurrent( self ) -> Void:
+
+		"""
+		Verify registering an idle task readies it and tick without a current
+		task leaves the queue untouched.
+
+		Raises:
+			AssertionError: When idle registration or empty tick differs.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		Task idle = new Task( scheduler.allocateTaskId(), 2048, 0 )
+		scheduler.setIdleTask( idle )
+		assertTrue( idle.getState() == TaskState.Ready, "idle task is marked Ready" )
+		assertTrue( idle.isRunnable(), "idle task is runnable" )
+		assertEqI64( 0, scheduler.getTaskCount(), "idle task is not placed in run queue" )
+		assertTrue( scheduler.getCurrentTask() == None, "idle registration does not set current task" )
+		assertTrue( scheduler.isIdle(), "scheduler remains idle" )
+		scheduler.tick()
+		assertEqI64( 0, idle.timeUsed, "tick without current task does not tick idle task" )
+		assertEqI64( 0, scheduler.getTaskCount(), "tick without current task leaves queue empty" )
+
+	public function testUnblockEnqueuesReadyTask( self ) -> Void:
+
+		"""
+		Verify unblock transitions a blocked task to Ready and enqueues it.
+
+		Raises:
+			AssertionError: When unblock transition differs.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		Task waiter = new Task( 42, 4096, 6 )
+		waiter.block( BlockReason.Semaphore )
+		assertTrue( waiter.isBlocked(), "task starts blocked" )
+		assertTrue( waiter.blockReason == BlockReason.Semaphore, "block reason recorded" )
+		assertEqI64( 0, scheduler.getTaskCount(), "blocked task is not queued" )
+		scheduler.unblock( None )
+		assertEqI64( 0, scheduler.getTaskCount(), "unblock(None) is ignored" )
+		scheduler.unblock( waiter )
+		assertTrue( waiter.isRunnable(), "unblocked task is Ready" )
+		assertFalse( waiter.isBlocked(), "unblocked task no longer Blocked" )
+		assertTrue( waiter.blockReason == BlockReason.Unblocked, "block reason cleared" )
+		assertEqI64( 1, scheduler.getTaskCount(), "unblocked task is enqueued" )
+		assertTrue( scheduler.dequeue() == waiter, "dequeue returns unblocked task" )
+
+	public function testInterleavedEnqueueDequeueAndTaskLinks( self ) -> Void:
+
+		"""
+		Verify interleaved enqueue/dequeue preserves tail links and counts.
+
+		Raises:
+			AssertionError: When queue links or counts differ.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		Task alpha = new Task( 1, 4096, 1 )
+		Task beta = new Task( 2, 4096, 1 )
+		Task gamma = new Task( 3, 4096, 1 )
+		Task delta = new Task( 4, 4096, 1 )
+		scheduler.enqueue( alpha )
+		assertTrue( scheduler.dequeue() == alpha, "first enqueued task dequeued immediately" )
+		assertEqI64( 0, scheduler.getTaskCount(), "queue empty after single dequeue" )
+		scheduler.enqueue( beta )
+		scheduler.enqueue( gamma )
+		assertTrue( scheduler.dequeue() == beta, "beta dequeued before gamma" )
+		assertEqI64( 1, scheduler.getTaskCount(), "gamma remains queued" )
+		scheduler.enqueue( delta )
+		assertTrue( gamma.getNext() == delta, "existing tail links to new tail" )
+		assertTrue( delta.getNext() == None, "new tail has no next link" )
+		assertEqI64( 2, scheduler.getTaskCount(), "gamma and delta queued" )
+		assertTrue( scheduler.dequeue() == gamma, "gamma dequeued before delta" )
+		assertTrue( scheduler.dequeue() == delta, "delta dequeued last" )
+		assertEqI64( 0, scheduler.getTaskCount(), "interleaved queue drained" )
+
+	public function testTaskTimeSliceAccountingAlongsideScheduler( self ) -> Void:
+
+		"""
+		Verify Task tick and time-slice helpers work with scheduler-managed tasks
+		without invoking the interrupt-based schedule path.
+
+		Raises:
+			AssertionError: When time-slice accounting differs.
+		"""
+
+		Scheduler scheduler = new Scheduler()
+		Task worker = new Task( scheduler.allocateTaskId(), 8192, 9 )
+		assertEqI64( 10, worker.timeSlice, "default task time slice is 10" )
+		assertEqI64( 0, worker.timeUsed, "new task has zero used time" )
+		assertFalse( worker.isTimeSliceExpired(), "new task slice is not expired" )
+		scheduler.enqueue( worker )
+		assertEqI64( 0, worker.timeUsed, "enqueue resets time usage" )
+		I64 tickIndex = 0
+		while tickIndex < 10:
+			worker.tick()
+			tickIndex = tickIndex + 1
+		assertEqI64( 10, worker.timeUsed, "ten ticks recorded" )
+		assertTrue( worker.isTimeSliceExpired(), "slice expired at ten ticks" )
+		scheduler.enqueue( worker )
+		assertEqI64( 0, worker.timeUsed, "re-enqueue resets time usage" )
+		assertFalse( worker.isTimeSliceExpired(), "re-enqueued task slice not expired" )
+		assertTrue( scheduler.dequeue() == worker, "task dequeued after slice reset" )
+		scheduler.tick()
+		assertEqI64( 0, worker.timeUsed, "tick with no current task does not charge worker" )
 
 public function main() -> I32:
-    putsln( "OS Scheduler Tests" )
-    Scheduler sched = new Scheduler()
-    assertEqualI64( 0, sched.getTaskCount(), "taskCount 0" )
-    assertTrue( sched.isIdle(), "idle" )
-    ?Task ct = sched.getCurrentTask()
-    assertTrue( ct == None, "no current task" )
-    putsln( "initial state OK" )
-    I64 tid1 = sched.allocateTaskId()
-    assertEqualI64( 1, tid1, "tid1" )
-    I64 tid2 = sched.allocateTaskId()
-    assertEqualI64( 2, tid2, "tid2" )
-    I64 tid3 = sched.allocateTaskId()
-    assertEqualI64( 3, tid3, "tid3" )
-    putsln( "allocateTaskId OK" )
-    putsln( "All scheduler tests passed" )
-    return 0
+
+	"""
+	Run every scheduler test case and verify fixture counters.
+
+	Returns:
+		I32: Zero when all cases pass, non-zero otherwise.
+
+	Complexity:
+		Time: O(n) where n is the number of cases.
+		Space: O(1)
+	"""
+
+	SchedulerFixture test = new SchedulerFixture()
+	Test suite = new Test( test.__qualified__ )
+	suite.runCase( "empty scheduler initial state", test, test.testEmptySchedulerInitialState )
+	suite.runCase( "monotonic task id allocation", test, test.testMonotonicTaskIdAllocation )
+	suite.runCase( "enqueue dequeue FIFO order", test, test.testEnqueueDequeueFifoOrder )
+	suite.runCase( "enqueue None and dequeue empty", test, test.testEnqueueNoneAndDequeueEmpty )
+	suite.runCase( "idle task registration and tick without current", test, test.testIdleTaskRegistrationAndTickWithoutCurrent )
+	suite.runCase( "unblock enqueues ready task", test, test.testUnblockEnqueuesReadyTask )
+	suite.runCase( "interleaved enqueue dequeue and task links", test, test.testInterleavedEnqueueDequeueAndTaskLinks )
+	suite.runCase( "task time slice accounting alongside scheduler", test, test.testTaskTimeSliceAccountingAlongsideScheduler )
+	assertEqI64( 8, test.setUpCount, "setUp ran once per case" )
+	assertEqI64( 8, test.tearDownCount, "tearDown ran once per case" )
+	return suite.exitCode()
