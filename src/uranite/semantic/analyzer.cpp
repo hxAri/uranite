@@ -50,6 +50,7 @@ namespace uranite::semantic {
 	// used by the declaration-collection routines above; declared here so the
 	// translation unit compiles without relying on definition order.
 	static std::string typeDeclarationSourceFile( const TypeSharedPointer& type );
+	static bool scopeIsTypeOwnerScope( const ScopeSharedPointer& scope );
 	bool substitutionMapIsSelfReferential( const std::unordered_map<std::string, TypeSharedPointer>& substitutionMap );
 	static TypeSharedPointer findAdoptableSyntheticType(
 		Registry& typeRegistry,
@@ -4583,8 +4584,7 @@ namespace uranite::semantic {
 			if( this->isInUserCode_ && identifierDeclaredInModule == false ) {
 				ScopeSharedPointer enclosingScopeCursor = this->currentScope;
 				while( enclosingScopeCursor != nullptr ) {
-					if( enclosingScopeCursor->kind() == Scope::Kind::Class &&
-						enclosingScopeCursor->classType != nullptr &&
+					if( scopeIsTypeOwnerScope( enclosingScopeCursor ) &&
 						enclosingScopeCursor->classType->qualified.empty() == false &&
 						typeFromRegistry->qualified == fmt::format( "{}.{}", enclosingScopeCursor->classType->qualified, expression.name ) ) {
 						nestedTypeVisibleFromEnclosingScope = true;
@@ -6184,6 +6184,7 @@ namespace uranite::semantic {
 					}
 					else if( expressionType->kind == Type::Kind::Class ) {
 						ClassTypeSharedPointer classType = std::static_pointer_cast<ClassType>( expressionType );
+						this->populateClassMembers( classType );
 						for( TypeSharedPointer& interfaceType : classType->interfaces ) {
 							if( interfaceType && interfaceType->qualified == qualname::Throwable ) {
 								isThrowable = true;
@@ -6193,6 +6194,7 @@ namespace uranite::semantic {
 						TypeSharedPointer baseType = classType->baseClass;
 						while( baseType && isThrowable == false && baseType->kind == Type::Kind::Class ) {
 							ClassTypeSharedPointer baseClass = std::static_pointer_cast<ClassType>( baseType );
+							this->populateClassMembers( baseClass );
 							for( TypeSharedPointer& interfaceType : baseClass->interfaces ) {
 								if( interfaceType && interfaceType->qualified == qualname::Throwable ) {
 									isThrowable = true;
@@ -7244,7 +7246,10 @@ namespace uranite::semantic {
 			}
 			std::string nestedRelativeName = fmt::format( "{}.{}", relativeParentName, shortName );
 			if( nestedRelativeName.empty() == false && nestedRelativeName != shortName && nestedRelativeName != thisQualified ) {
-				this->typeRegistry.registerType( nestedRelativeName, type );
+				TypeSharedPointer existingRelativeType = this->typeRegistry.lookupType( nestedRelativeName );
+				if( existingRelativeType == nullptr || existingRelativeType->qualified == type->qualified ) {
+					this->typeRegistry.registerType( nestedRelativeName, type );
+				}
 			}
 		}
 	}
@@ -7660,6 +7665,36 @@ namespace uranite::semantic {
 	}
 	
 	/**
+	 * @brief Reports whether a lexical scope is owned by a user type whose nested names participate
+	 *        in enclosing-scope visibility.
+	 *
+	 * Every type declaration (class, struct, enum, interface, trait and impl block) pushes the
+	 * single Scope::Kind::Class kind and stores its own semantic type in classType; the owner kind
+	 * is therefore read from the type rather than the scope kind.
+	 *
+	 * Parameters:
+	 * - scope: Scope node to inspect; may be nullptr.
+	 *
+	 * Returns:
+	 * True when the scope carries a Class/Struct/Enum/Interface/Trait owner type.
+	 */
+	static bool scopeIsTypeOwnerScope( const ScopeSharedPointer& scope ) {
+		if( scope == nullptr || scope->kind() != Scope::Kind::Class || scope->classType == nullptr ) {
+			return false;
+		}
+		switch( scope->classType->kind ) {
+			case Type::Kind::Class:
+			case Type::Kind::Struct:
+			case Type::Kind::Enum:
+			case Type::Kind::Interface:
+			case Type::Kind::Trait:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/**
 	 * @brief Ranks a same-file type candidate by its enclosing lexical scope.
 	 *
 	 * A nested type whose qualified name is `<enclosing-qualified>.<name>` for one of the active
@@ -7667,17 +7702,13 @@ namespace uranite::semantic {
 	 *
 	 * Parameters:
 	 * - candidate: Registry type being ranked.
-	 * - shortName: Bare name being resolved.
+	 * - shortName: Bare name being resolved (last segment when the source spelling is dotted).
 	 * - enclosingQualifiedPrefixes: Qualified names of the active class scopes, innermost first.
 	 *
 	 * Returns:
 	 * A rank where 3 is an enclosing nested match, 2 is a top-level match, and 1 is another nested type.
 	 */
-	static int fileScopedTypeRank(
-		const TypeSharedPointer& candidate,
-		const std::string& shortName,
-		const std::vector<std::string>& enclosingQualifiedPrefixes
-	) {
+	static int fileScopedTypeRank( const TypeSharedPointer& candidate, const std::string& shortName, const std::vector<std::string>& enclosingQualifiedPrefixes ) {
 		if( candidate == nullptr ) {
 			return 0;
 		}
@@ -7710,12 +7741,7 @@ namespace uranite::semantic {
 	 * Returns:
 	 * True when the new candidate should replace the current one.
 	 */
-	static bool fileScopedCandidatePreferred(
-		const TypeSharedPointer& candidate,
-		const TypeSharedPointer& current,
-		int candidateRank,
-		int currentRank
-	) {
+	static bool fileScopedCandidatePreferred( const TypeSharedPointer& candidate, const TypeSharedPointer& current, int candidateRank, int currentRank ) {
 		if( current == nullptr ) {
 			return true;
 		}
@@ -7741,6 +7767,12 @@ namespace uranite::semantic {
 			kind == Type::Kind::Interface || kind == Type::Kind::Trait;
 	}
 	
+	TypeSharedPointer Analyzer::resolveTypeForDeclaration( Type::Kind expectedKind, const std::string& declarationName, const lookup::SourceSharedPointer& declarationSource, const void* declarationIdentity ) {
+		return lookupTypeForDeclaration(
+			this->typeRegistry, expectedKind, declarationName, declarationSource, declarationIdentity
+		);
+	}
+
 	TypeSharedPointer Analyzer::resolveTypeByName( const std::string& name ) const {
 		return this->resolveTypeName( name, std::string() );
 	}
@@ -7753,9 +7785,7 @@ namespace uranite::semantic {
 		if( name.empty() ) {
 			return nullptr;
 		}
-		if( name.find( '.' ) != std::string::npos ) {
-			return this->typeRegistry.lookupType( name );
-		}
+		const bool isDottedName = name.find( '.' ) != std::string::npos;
 		TypeSharedPointer globalType = this->typeRegistry.lookupType( name );
 		std::string activeSourceFile = explicitSourceFile.empty() ? this->currentSourceFile_ : explicitSourceFile;
 		if( activeSourceFile.empty() ) {
@@ -7768,7 +7798,7 @@ namespace uranite::semantic {
 			typeDeclarationAstIdentity( globalType ) == nullptr &&
 			globalType->package.empty() &&
 			( globalType->qualified.empty() || globalType->qualified.find( '.' ) == std::string::npos );
-		if( globallyUniqueNonCompound || compilerBuiltinPlaceholder ) {
+		if( isDottedName == false && ( globallyUniqueNonCompound || compilerBuiltinPlaceholder ) ) {
 			return globalType;
 		}
 		const ModuleImportScope* activeScope = nullptr;
@@ -7778,28 +7808,31 @@ namespace uranite::semantic {
 				activeScope = &scopeIterator->second;
 			}
 		}
+		std::string originLookupName = name;
+		if( isDottedName ) {
+			originLookupName = name.substr( 0, name.find( '.' ) );
+		}
 		const std::unordered_set<std::string>* activeOrigins = nullptr;
 		if( explicitSourceFile.empty() ) {
-			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = this->currentImportOrigins_.find( name );
+			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = this->currentImportOrigins_.find( originLookupName );
 			if( originIterator != this->currentImportOrigins_.end() ) {
 				activeOrigins = &originIterator->second;
 			}
 		}
 		else if( activeScope != nullptr ) {
-			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = activeScope->origins.find( name );
+			std::unordered_map<std::string, std::unordered_set<std::string>>::const_iterator originIterator = activeScope->origins.find( originLookupName );
 			if( originIterator != activeScope->origins.end() ) {
 				activeOrigins = &originIterator->second;
 			}
 		}
-		if( globalType == nullptr && this->registeredTypeShortNames_.count( name ) == 0 ) {
+		if( globalType == nullptr && isDottedName == false && this->registeredTypeShortNames_.count( name ) == 0 ) {
 			return nullptr;
 		}
 		std::vector<std::string> enclosingQualifiedPrefixes;
 		if( explicitSourceFile.empty() || explicitSourceFile == this->currentSourceFile_ ) {
 			ScopeSharedPointer scopeCursor = this->currentScope;
 			while( scopeCursor != nullptr ) {
-				if( scopeCursor->kind() == Scope::Kind::Class &&
-					scopeCursor->classType != nullptr &&
+				if( scopeIsTypeOwnerScope( scopeCursor ) &&
 					scopeCursor->classType->qualified.empty() == false ) {
 					enclosingQualifiedPrefixes.push_back( scopeCursor->classType->qualified );
 				}
@@ -7812,9 +7845,34 @@ namespace uranite::semantic {
 		int originBestRank = 0;
 		std::unordered_set<Type*> seenSameFile;
 		std::unordered_set<Type*> seenOrigins;
+		std::string rankShortName = name;
+		if( isDottedName ) {
+			rankShortName = name.substr( name.rfind( '.' ) + 1 );
+		}
+		std::string dottedSuffix;
+		if( isDottedName ) {
+			dottedSuffix = "." + name;
+		}
+		auto candidateMatchesRequestedName = [&]( const TypeSharedPointer& candidate ) -> bool {
+			if( candidate == nullptr ) {
+				return false;
+			}
+			if( candidate->name == name ) {
+				return true;
+			}
+			if( isDottedName == false ) {
+				return false;
+			}
+			if( candidate->qualified == name ) {
+				return true;
+			}
+			return candidate->qualified.size() > dottedSuffix.size() &&
+				candidate->qualified.compare( candidate->qualified.size() - dottedSuffix.size(), dottedSuffix.size(), dottedSuffix ) == 0;
+		};
 		for( const std::pair<const std::string, TypeSharedPointer>& typeEntry : this->typeRegistry.getUserTypes() ) {
 			const TypeSharedPointer& candidate = typeEntry.second;
-			if( candidate == nullptr || candidate->name != name || isUserCompoundTypeKind( candidate->kind ) == false ) {
+			if( candidate == nullptr || candidateMatchesRequestedName( candidate ) == false ||
+				isUserCompoundTypeKind( candidate->kind ) == false ) {
 				continue;
 			}
 			std::string candidateSourceFile = typeDeclarationSourceFile( candidate );
@@ -7822,7 +7880,7 @@ namespace uranite::semantic {
 				continue;
 			}
 			if( candidateSourceFile == activeSourceFile && seenSameFile.insert( candidate.get() ).second ) {
-				int candidateRank = fileScopedTypeRank( candidate, name, enclosingQualifiedPrefixes );
+				int candidateRank = fileScopedTypeRank( candidate, rankShortName, enclosingQualifiedPrefixes );
 				if( fileScopedCandidatePreferred( candidate, sameFileBest, candidateRank, sameFileBestRank ) ) {
 					sameFileBest = candidate;
 					sameFileBestRank = candidateRank;
@@ -7830,7 +7888,7 @@ namespace uranite::semantic {
 			}
 			if( activeOrigins != nullptr && activeOrigins->count( candidateSourceFile ) > 0 &&
 				seenOrigins.insert( candidate.get() ).second ) {
-				int candidateRank = fileScopedTypeRank( candidate, name, std::vector<std::string>() );
+				int candidateRank = fileScopedTypeRank( candidate, rankShortName, std::vector<std::string>() );
 				if( fileScopedCandidatePreferred( candidate, originBest, candidateRank, originBestRank ) ) {
 					originBest = candidate;
 					originBestRank = candidateRank;
