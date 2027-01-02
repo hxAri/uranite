@@ -377,7 +377,8 @@ TEST_F( CrossModuleTypesTest, SameFileNestedSameNameEnumsRemainDistinct ) {
 
 /**
  * @test NestedSameNameEnumsCompileEndToEnd
- * @brief User-facing regression: sibling nested same-name enums compile together.
+ * @brief Sibling nested same-name enums compile and their `.name` metadata resolves to the
+ *        declaring nested enum (qualified lookup), emitting each variant name into the binary.
  */
 TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 	this->writeSource( "nested-e2e.urn",
@@ -392,10 +393,7 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 		"    public function A( self ) -> Void:\n"
 		"        self.state = State.Ready\n"
 		"    public function report( self ) -> Void:\n"
-		"        if self.state == State.Ready:\n"
-		"            putsln( \"Ready\" )\n"
-		"        else:\n"
-		"            putsln( \"Busy\" )\n"
+		"        putsln( self.state.name )\n"
 		"\n"
 		"public class B:\n"
 		"    public enum State:\n"
@@ -405,10 +403,7 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 		"    public function B( self ) -> Void:\n"
 		"        self.state = State.Open\n"
 		"    public function report( self ) -> Void:\n"
-		"        if self.state == State.Open:\n"
-		"            putsln( \"Open\" )\n"
-		"        else:\n"
-		"            putsln( \"Closed\" )\n"
+		"        putsln( self.state.name )\n"
 		"\n"
 		"public function main() -> I32:\n"
 		"    A a = new A()\n"
@@ -420,8 +415,9 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 	CommandResult compiled = this->compile( "nested-e2e.urn" );
 	EXPECT_EQ( compiled.status, 0 ) << compiled.output;
 
-	// A binary that compiles but crashes or prints the wrong variant names is still a failure:
-	// execute it and assert both sibling nested enums report their own first variant.
+	// A binary that compiles but crashes or prints the wrong/empty variant names is still a
+	// failure: execute it and assert both sibling nested enums report their own variant name
+	// through the direct `.name` metadata path (no equality-branch workaround).
 	const std::string binaryPath = this->temporary + "/out-nested-e2e.urn.bin";
 	CommandResult executed = this->runCommand( binaryPath + " 2>&1" );
 	EXPECT_EQ( executed.status, 0 ) << "binary output:\n" << executed.output;
@@ -429,6 +425,10 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 		<< "expected A.State.Ready in output:\n" << executed.output;
 	EXPECT_NE( executed.output.find( "Open" ), std::string::npos )
 		<< "expected B.State.Open in output:\n" << executed.output;
+	EXPECT_EQ( executed.output.find( "Busy" ), std::string::npos )
+		<< "constructor selected Ready, not Busy:\n" << executed.output;
+	EXPECT_EQ( executed.output.find( "Closed" ), std::string::npos )
+		<< "constructor selected Open, not Closed:\n" << executed.output;
 }
 
 /**
@@ -1000,4 +1000,239 @@ TEST_F( CrossModuleTypesTest, DependencyImportScopeResolvesViaCanonicalPath ) {
 	ASSERT_NE( stateField, nullptr );
 	ASSERT_NE( stateField->type, nullptr );
 	EXPECT_EQ( stateField->type->qualified, "canondep.base.BaseState" );
+}
+
+/**
+ * @test BoolTypeNameCompilationRejectedEndToEnd
+ * @brief The unsupported `Bool` spelling is rejected by the real compiler pipeline, not only by
+ *        the analyzer unit path, so no codegen or builtin alias silently accepts it.
+ */
+TEST_F( CrossModuleTypesTest, BoolTypeNameCompilationRejectedEndToEnd ) {
+	this->writeSource( "bool-e2e.urn",
+		"package booltypoguard\n"
+		"\n"
+		"public class Holder:\n"
+		"    public Bool flag\n"
+	);
+	CommandResult compiled = this->compile( "bool-e2e.urn" );
+	EXPECT_NE( compiled.status, 0 ) << "Bool must not compile as a type:\n" << compiled.output;
+	EXPECT_NE( compiled.output.find( "unknown type" ), std::string::npos ) << compiled.output;
+	EXPECT_NE( compiled.output.find( "\"Bool\"" ), std::string::npos ) << compiled.output;
+}
+
+/**
+ * @test CrossPackageSameNameClassMethodsEmitDistinctSymbolsEndToEnd
+ * @brief Two packages declaring same-named `Task` classes with `start` methods keep distinct
+ *        canonical LLVM symbols and execute their own implementations through aliased imports.
+ */
+TEST_F( CrossModuleTypesTest, CrossPackageSameNameClassMethodsEmitDistinctSymbolsEndToEnd ) {
+	const std::string moduleRoot = this->temporary + "/taskmods";
+	std::filesystem::create_directories( moduleRoot + "/taska" );
+	std::filesystem::create_directories( moduleRoot + "/taskb" );
+	this->writeSource( "taskmods/taska/task.urn",
+		"package taska\n"
+		"\n"
+		"public class Task:\n"
+		"    public function Task( self ) -> Void:\n"
+		"        return\n"
+		"    public function start( self ) -> String:\n"
+		"        return \"taska-start\"\n"
+	);
+	this->writeSource( "taskmods/taskb/task.urn",
+		"package taskb\n"
+		"\n"
+		"public class Task:\n"
+		"    public function Task( self ) -> Void:\n"
+		"        return\n"
+		"    public function start( self ) -> String:\n"
+		"        return \"taskb-start\"\n"
+	);
+	this->writeSource( "task-main.urn",
+		"package taskcollision\n"
+		"\n"
+		"from uranite.io.console import putsln\n"
+		"from taska.task import Task as TaskA\n"
+		"from taskb.task import Task as TaskB\n"
+		"\n"
+		"public function main() -> I32:\n"
+		"    TaskA first = new TaskA()\n"
+		"    TaskB second = new TaskB()\n"
+		"    putsln( first.start() )\n"
+		"    putsln( second.start() )\n"
+		"    return 0\n"
+	);
+
+	const std::string sourcePath = this->temporary + "/task-main.urn";
+	const std::string binaryPath = this->temporary + "/task-collision.bin";
+	const std::string compileCommand = fmt::format(
+		"{} -O fast -I {} {} -o {} 2>&1", this->compiler, moduleRoot, sourcePath, binaryPath
+	);
+	CommandResult compiled = this->runCommand( compileCommand );
+	EXPECT_EQ( compiled.status, 0 ) << compiled.output;
+
+	CommandResult executed = this->runCommand( binaryPath + " 2>&1" );
+	EXPECT_EQ( executed.status, 0 ) << "binary output:\n" << executed.output;
+	EXPECT_NE( executed.output.find( "taska-start" ), std::string::npos ) << executed.output;
+	EXPECT_NE( executed.output.find( "taskb-start" ), std::string::npos ) << executed.output;
+
+	const std::string irPath = this->temporary + "/task-collision.ll";
+	const std::string emitCommand = fmt::format(
+		"{} --emit-llvm -I {} {} -o {} 2>&1", this->compiler, moduleRoot, sourcePath, irPath
+	);
+	CommandResult emitted = this->runCommand( emitCommand );
+	EXPECT_EQ( emitted.status, 0 ) << emitted.output;
+
+	std::ifstream irFile( irPath );
+	ASSERT_TRUE( irFile.is_open() ) << "expected emitted LLVM IR at " << irPath;
+	std::string irLine;
+	int taskaDefinitions = 0;
+	int taskbDefinitions = 0;
+	while( std::getline( irFile, irLine ) ) {
+		if( irLine.find( "define" ) == std::string::npos ) {
+			continue;
+		}
+		if( irLine.find( "@taska.Task.start" ) != std::string::npos ) {
+			taskaDefinitions++;
+		}
+		if( irLine.find( "@taskb.Task.start" ) != std::string::npos ) {
+			taskbDefinitions++;
+		}
+	}
+	EXPECT_EQ( taskaDefinitions, 1 ) << "expected exactly one taska.Task.start definition";
+	EXPECT_EQ( taskbDefinitions, 1 ) << "expected exactly one taskb.Task.start definition";
+}
+
+/**
+ * @test CrossPackageNestedRelativeNamesRemainIsolated
+ * @brief `pkg1.A.State` and `pkg2.A.State` keep distinct qualified identities and variants and
+ *        resolve from their declaring files and import origins instead of the global relative
+ *        `A.State` slot overwriting one package with the other.
+ */
+TEST_F( CrossModuleTypesTest, CrossPackageNestedRelativeNamesRemainIsolated ) {
+	const std::string moduleRoot = this->temporary + "/nested-mods";
+	const std::string pkg1File = moduleRoot + "/pkg1/a.urn";
+	const std::string pkg2File = moduleRoot + "/pkg2/a.urn";
+	const std::string pkg1Source =
+		"package pkg1\n"
+		"\n"
+		"public class A:\n"
+		"    public enum State:\n"
+		"        unit Ready1\n"
+		"        unit Busy1\n";
+	const std::string pkg2Source =
+		"package pkg2\n"
+		"\n"
+		"public class A:\n"
+		"    public enum State:\n"
+		"        unit Open2\n"
+		"        unit Closed2\n";
+	std::filesystem::create_directories( moduleRoot + "/pkg1" );
+	std::filesystem::create_directories( moduleRoot + "/pkg2" );
+	this->writeSource( "nested-mods/pkg1/a.urn", pkg1Source );
+	this->writeSource( "nested-mods/pkg2/a.urn", pkg2Source );
+
+	// Full per-module analysis populates the nested enum variants; the Driver's accumulated
+	// stub registry only carries identity, so verify variants against each analyzed module.
+	{
+		uranite::ast::nodes::ProgramSharedPointer pkg1Program = this->parseProgram( pkg1Source, pkg1File );
+		ASSERT_NE( pkg1Program, nullptr );
+		uranite::semantic::Analyzer pkg1Analyzer( this->diagnostic );
+		ASSERT_TRUE( pkg1Analyzer.analyze( *pkg1Program ) );
+		std::shared_ptr<uranite::semantic::EnumType> statePkg1 =
+			std::dynamic_pointer_cast<uranite::semantic::EnumType>(
+				pkg1Analyzer.types().lookupType( "pkg1.A.State" )
+			);
+		ASSERT_NE( statePkg1, nullptr );
+		EXPECT_EQ( enumVariantNames( statePkg1 ), ( std::vector<std::string>{ "Ready1", "Busy1" } ) );
+	}
+	{
+		uranite::ast::nodes::ProgramSharedPointer pkg2Program = this->parseProgram( pkg2Source, pkg2File );
+		ASSERT_NE( pkg2Program, nullptr );
+		uranite::semantic::Analyzer pkg2Analyzer( this->diagnostic );
+		ASSERT_TRUE( pkg2Analyzer.analyze( *pkg2Program ) );
+		std::shared_ptr<uranite::semantic::EnumType> statePkg2 =
+			std::dynamic_pointer_cast<uranite::semantic::EnumType>(
+				pkg2Analyzer.types().lookupType( "pkg2.A.State" )
+			);
+		ASSERT_NE( statePkg2, nullptr );
+		EXPECT_EQ( enumVariantNames( statePkg2 ), ( std::vector<std::string>{ "Open2", "Closed2" } ) );
+	}
+
+	uranite::compiler::Options options;
+	options.output.source = this->temporary + "/nested-root.urn";
+	options.includePaths.push_back( moduleRoot );
+	options.maximumErrorCount = 200;
+	uranite::compiler::Driver driver( options );
+	uranite::ast::nodes::ProgramSharedPointer rootProgram =
+		this->parseProgram( "package nestedroot\n", "nested-root.urn" );
+	ASSERT_NE( rootProgram, nullptr );
+	EXPECT_TRUE( driver.loadModule( pkg1File, *rootProgram ) );
+	EXPECT_TRUE( driver.loadModule( pkg2File, *rootProgram ) );
+
+	const std::unordered_map<std::string, uranite::semantic::TypeSharedPointer>& types =
+		driver.accumulatedModuleTypes();
+	std::shared_ptr<uranite::semantic::EnumType> statePkg1 =
+		std::dynamic_pointer_cast<uranite::semantic::EnumType>( lookupAccumulatedType( types, "pkg1.A.State" ) );
+	std::shared_ptr<uranite::semantic::EnumType> statePkg2 =
+		std::dynamic_pointer_cast<uranite::semantic::EnumType>( lookupAccumulatedType( types, "pkg2.A.State" ) );
+	ASSERT_NE( statePkg1, nullptr );
+	ASSERT_NE( statePkg2, nullptr );
+	EXPECT_NE( statePkg1.get(), statePkg2.get() );
+	EXPECT_EQ( statePkg1->qualified, "pkg1.A.State" );
+	EXPECT_EQ( statePkg2->qualified, "pkg2.A.State" );
+
+	uranite::semantic::Analyzer scopedAnalyzer( this->diagnostic );
+	scopedAnalyzer.importModuleTypes( types );
+
+	uranite::semantic::TypeSharedPointer resolvedPkg1 =
+		scopedAnalyzer.resolveTypeByNameInFile( "A.State", pkg1File );
+	uranite::semantic::TypeSharedPointer resolvedPkg2 =
+		scopedAnalyzer.resolveTypeByNameInFile( "A.State", pkg2File );
+	ASSERT_NE( resolvedPkg1, nullptr );
+	ASSERT_NE( resolvedPkg2, nullptr );
+	EXPECT_EQ( resolvedPkg1->qualified, "pkg1.A.State" );
+	EXPECT_EQ( resolvedPkg2->qualified, "pkg2.A.State" );
+
+	const std::string importingRootFile = this->temporary + "/nested-importing-root.urn";
+	uranite::semantic::ModuleImportScope importingScope;
+	importingScope.origins["A"].insert( pkg2File );
+	std::unordered_map<std::string, uranite::semantic::ModuleImportScope> scopes;
+	scopes[importingRootFile] = importingScope;
+	scopedAnalyzer.setModuleImportScopes( scopes );
+	uranite::semantic::TypeSharedPointer importedResolution =
+		scopedAnalyzer.resolveTypeByNameInFile( "A.State", importingRootFile );
+	ASSERT_NE( importedResolution, nullptr );
+	EXPECT_EQ( importedResolution->qualified, "pkg2.A.State" );
+}
+
+/**
+ * @test ConcurrentLibraryFilesEmitLLVMAsRootModules
+ * @brief The six concurrent library files that used to fail with a spurious
+ *        "XError does not implement Throwable" when compiled as the root module now emit LLVM.
+ */
+TEST_F( CrossModuleTypesTest, ConcurrentLibraryFilesEmitLLVMAsRootModules ) {
+	std::string stdlibDirectory = "stdlibs";
+	if( std::filesystem::exists( stdlibDirectory + "/concurrent" ) == false ) {
+		stdlibDirectory = "../stdlibs";
+	}
+	const std::vector<std::string> rootModules = {
+		"concurrent/coroutine/channel.urn",
+		"concurrent/coroutine/coroutine.urn",
+		"concurrent/coroutine/future.urn",
+		"concurrent/coroutine/scheduler.urn",
+		"concurrent/coroutine/task.urn",
+		"concurrent/fiber/fiber.urn"
+	};
+	for( size_t moduleIndex = 0; moduleIndex < rootModules.size(); moduleIndex++ ) {
+		const std::string sourcePath = stdlibDirectory + "/" + rootModules[moduleIndex];
+		const std::string irOutputPath = fmt::format( "{}/concurrent-root-{}.ll", this->temporary, moduleIndex );
+		const std::string command = fmt::format(
+			"{} --emit-llvm {} -o {} 2>&1", this->compiler, sourcePath, irOutputPath
+		);
+		CommandResult result = this->runCommand( command );
+		EXPECT_EQ( result.status, 0 ) << rootModules[moduleIndex] << ":\n" << result.output;
+		std::error_code fileErrorCode;
+		EXPECT_TRUE( std::filesystem::exists( irOutputPath, fileErrorCode ) )
+			<< "missing LLVM output for " << rootModules[moduleIndex];
+	}
 }
