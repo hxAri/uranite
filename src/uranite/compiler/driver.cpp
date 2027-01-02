@@ -77,7 +77,78 @@ namespace uranite::compiler {
 		}
 		return false;
 	}
-	
+
+	/**
+	 * @brief Reports whether a declaration kind occupies the cross-module type-name merge space.
+	 *
+	 * Parameters:
+	 * - declarationKind: AST node kind of the declaration.
+	 *
+	 * Returns:
+	 * True for class, struct, enum, interface and type-alias declarations.
+	 */
+	static bool isTypeDeclarationMergeKind( const ast::Node::Kind declarationKind ) {
+		return declarationKind == ast::Node::Kind::ClassDeclaration ||
+			declarationKind == ast::Node::Kind::StructDeclaration ||
+			declarationKind == ast::Node::Kind::EnumDeclaration ||
+			declarationKind == ast::Node::Kind::InterfaceDeclaration ||
+			declarationKind == ast::Node::Kind::TypeAliasDeclaration;
+	}
+
+	/**
+	 * @brief Builds the source-qualified identity used to deduplicate merged type declarations.
+	 *
+	 * A bare declaration name is only unique within its declaring file/package; the same class or
+	 * enum name in two packages (for example `taska.Task` and `taskb.Task`) must remain distinct
+	 * declarations in the merged root program.
+	 *
+	 * Parameters:
+	 * - declarationKind: AST node kind of the declaration.
+	 * - sourceFileName: Declaring source file attached to the AST node; empty for generated nodes.
+	 * - declarationName: Bare declaration name.
+	 *
+	 * Returns:
+	 * A composite key of source file, node kind and bare name.
+	 */
+	static std::string declarationMergeIdentityKey(
+		const ast::Node::Kind declarationKind,
+		const std::string& sourceFileName,
+		const std::string& declarationName
+	) {
+		return fmt::format( "{}#{}#{}", sourceFileName, static_cast<int>( declarationKind ), declarationName );
+	}
+
+	/**
+	 * @brief Extracts the bare name of a mergeable class/struct/enum declaration.
+	 *
+	 * Parameters:
+	 * - declaration: Declaration node whose name is read.
+	 *
+	 * Returns:
+	 * The declared bare name, or an empty string for unsupported declaration kinds.
+	 */
+	static std::string typeDeclarationMergeName( const ast::nodes::DeclarationSharedPointer& declaration ) {
+		if( declaration == nullptr ) {
+			return "";
+		}
+		if( declaration->kind == ast::Node::Kind::ClassDeclaration ) {
+			return static_cast<const ast::nodes::ClassDeclaration&>( *declaration ).name;
+		}
+		if( declaration->kind == ast::Node::Kind::StructDeclaration ) {
+			return static_cast<const ast::nodes::StructDeclaration&>( *declaration ).name;
+		}
+		if( declaration->kind == ast::Node::Kind::EnumDeclaration ) {
+			return static_cast<const ast::nodes::EnumDeclaration&>( *declaration ).name;
+		}
+		if( declaration->kind == ast::Node::Kind::InterfaceDeclaration ) {
+			return static_cast<const ast::nodes::InterfaceDeclaration&>( *declaration ).name;
+		}
+		if( declaration->kind == ast::Node::Kind::TypeAliasDeclaration ) {
+			return static_cast<const ast::nodes::TypeAliasDeclaration&>( *declaration ).name;
+		}
+		return "";
+	}
+
 	Driver::Driver( const Options& options ) : options( options ) {
 		this->diagnostic.setMaxErrors( options.maximumErrorCount );
 	}
@@ -398,6 +469,7 @@ namespace uranite::compiler {
 			}
 		}
 		std::set<std::string> existingDeclarationNames;
+		std::set<std::string> existingTypeDeclarationKeys;
 		std::set<std::string> existingFunctionSignatures;
 		std::set<std::string> existingExternKeys;
 		for( const ast::nodes::DeclarationSharedPointer& existingDeclaration : targetProgram.declarations ) {
@@ -437,6 +509,13 @@ namespace uranite::compiler {
 			}
 			if( existingIdentifier.empty() == false ) {
 				existingDeclarationNames.insert( existingIdentifier );
+			}
+			if( existingIdentifier.empty() == false && isTypeDeclarationMergeKind( existingDeclaration->kind ) ) {
+				std::string existingSourceFile = ( existingDeclaration->source != nullptr )
+					? existingDeclaration->source->filename : std::string();
+				existingTypeDeclarationKeys.insert(
+					declarationMergeIdentityKey( existingDeclaration->kind, existingSourceFile, existingIdentifier )
+				);
 			}
 		}
 		std::set<std::string> foundImportedIdentifiers;
@@ -507,8 +586,25 @@ namespace uranite::compiler {
 				targetProgram.declarations.push_back( moduleDeclaration );
 				continue;
 			}
-			else if( declarationIdentifier.empty() == false && existingDeclarationNames.count( declarationIdentifier ) > 0 ) {
-				continue;
+			else if( declarationIdentifier.empty() == false ) {
+				bool duplicateMergedDeclaration = false;
+				if( isTypeDeclarationMergeKind( moduleDeclaration->kind ) ) {
+					std::string moduleSourceFile = ( moduleDeclaration->source != nullptr )
+						? moduleDeclaration->source->filename : std::string();
+					std::string typeIdentityKey = declarationMergeIdentityKey(
+						moduleDeclaration->kind, moduleSourceFile, declarationIdentifier
+					);
+					duplicateMergedDeclaration = existingTypeDeclarationKeys.count( typeIdentityKey ) > 0;
+					if( duplicateMergedDeclaration == false ) {
+						existingTypeDeclarationKeys.insert( typeIdentityKey );
+					}
+				}
+				else {
+					duplicateMergedDeclaration = existingDeclarationNames.count( declarationIdentifier ) > 0;
+				}
+				if( duplicateMergedDeclaration ) {
+					continue;
+				}
 			}
 			if( declarationIdentifier.empty() == false ) {
 				existingDeclarationNames.insert( declarationIdentifier );
@@ -704,21 +800,82 @@ namespace uranite::compiler {
 				return false;
 			}
 			if( importDeclaration->isFromImport ) {
+				ModuleInfo* aliasOriginModule = nullptr;
+				std::string aliasCanonicalModulePath = resolvedModulePath;
+				try {
+					aliasCanonicalModulePath = std::filesystem::canonical( resolvedModulePath ).string();
+				}
+				catch( ... ) {
+				}
+				std::unordered_map<std::string, ModuleInfo>::iterator aliasModuleIterator =
+					this->modules.find( aliasCanonicalModulePath );
+				if( aliasModuleIterator != this->modules.end() ) {
+					aliasOriginModule = &aliasModuleIterator->second;
+				}
 				for( const ast::nodes::ImportItem& importItem : importDeclaration->importItems ) {
 					if( importItem.alias.empty() ) {
 						continue;
 					}
-					std::unordered_map<std::string, semantic::TypeSharedPointer>::iterator typeIterator =
-						this->accumulatedModuleTypes_.find( importItem.name );
-					if( typeIterator != this->accumulatedModuleTypes_.end() ) {
-						semantic::TypeSharedPointer aliasedType = typeIterator->second;
+					// Resolve the alias through the owning module's qualified identity so a
+					// same-named declaration from another package occupying the global bare slot
+					// cannot hijack the alias target. The owning module's types are reachable both
+					// from its analyzed map and, when the stub pass pre-registered them, from the
+					// accumulated map under the same package-qualified key.
+					semantic::TypeSharedPointer aliasedType;
+					std::string moduleQualifiedName;
+					if( aliasOriginModule != nullptr && aliasOriginModule->packageName.empty() == false ) {
+						moduleQualifiedName = fmt::format(
+							"{}.{}", aliasOriginModule->packageName, importItem.name
+						);
+						std::unordered_map<std::string, semantic::TypeSharedPointer>::const_iterator qualifiedTypeIterator =
+							aliasOriginModule->analyzedTypes.find( moduleQualifiedName );
+						if( qualifiedTypeIterator != aliasOriginModule->analyzedTypes.end() ) {
+							aliasedType = qualifiedTypeIterator->second;
+						}
+						if( aliasedType == nullptr ) {
+							qualifiedTypeIterator = this->accumulatedModuleTypes_.find( moduleQualifiedName );
+							if( qualifiedTypeIterator != this->accumulatedModuleTypes_.end() ) {
+								aliasedType = qualifiedTypeIterator->second;
+							}
+						}
+						if( aliasedType == nullptr ) {
+							std::unordered_map<std::string, semantic::TypeSharedPointer>::const_iterator ownTypeIterator =
+								aliasOriginModule->analyzedTypes.find( importItem.name );
+							if( ownTypeIterator != aliasOriginModule->analyzedTypes.end() ) {
+								aliasedType = ownTypeIterator->second;
+							}
+						}
+					}
+					if( aliasedType == nullptr ) {
+						std::unordered_map<std::string, semantic::TypeSharedPointer>::const_iterator globalTypeIterator =
+							this->accumulatedModuleTypes_.find( importItem.name );
+						if( globalTypeIterator != this->accumulatedModuleTypes_.end() ) {
+							aliasedType = globalTypeIterator->second;
+						}
+					}
+					if( aliasedType != nullptr ) {
 						this->accumulatedModuleTypes_[importItem.alias] = aliasedType;
 					}
-					std::unordered_map<std::string, std::vector<semantic::SymbolSharedPointer>>::iterator symbolIterator =
-						this->accumulatedModuleSymbols_.find( importItem.name );
-					if( symbolIterator != this->accumulatedModuleSymbols_.end() ) {
-						std::vector<semantic::SymbolSharedPointer> aliasedSymbols = symbolIterator->second;
-						this->accumulatedModuleSymbols_[importItem.alias] = aliasedSymbols;
+					std::vector<semantic::SymbolSharedPointer> aliasedSymbols;
+					bool resolvedOwningSymbols = false;
+					if( aliasOriginModule != nullptr ) {
+						std::unordered_map<std::string, std::vector<semantic::SymbolSharedPointer>>::const_iterator ownSymbolIterator =
+							aliasOriginModule->analyzedSymbols.find( importItem.name );
+						if( ownSymbolIterator != aliasOriginModule->analyzedSymbols.end() &&
+							ownSymbolIterator->second.empty() == false ) {
+							aliasedSymbols = ownSymbolIterator->second;
+							resolvedOwningSymbols = true;
+						}
+					}
+					if( resolvedOwningSymbols == false ) {
+						std::unordered_map<std::string, std::vector<semantic::SymbolSharedPointer>>::const_iterator globalSymbolIterator =
+							this->accumulatedModuleSymbols_.find( importItem.name );
+						if( globalSymbolIterator != this->accumulatedModuleSymbols_.end() ) {
+							aliasedSymbols = globalSymbolIterator->second;
+						}
+					}
+					if( aliasedSymbols.empty() == false ) {
+						this->accumulatedModuleSymbols_[importItem.alias] = std::move( aliasedSymbols );
 					}
 				}
 			}
@@ -1515,24 +1672,27 @@ namespace uranite::compiler {
 			if( this->options.verbose ) {
 				spdlog::info( "borrow check passed" );
 			}
-			std::set<std::string> existingClassNames;
 			std::set<std::string> existingConstantNames;
-			std::set<std::string> existingEnumNames;
+			std::set<std::string> existingTypeMergeKeys;
+			std::function<bool( const ast::Node::Kind declarationKind )> isAppendedTypeDeclarationKind = []( const ast::Node::Kind declarationKind ) -> bool {
+				return declarationKind == ast::Node::Kind::ClassDeclaration ||
+					declarationKind == ast::Node::Kind::StructDeclaration ||
+					declarationKind == ast::Node::Kind::EnumDeclaration;
+			};
 			for( const ast::nodes::DeclarationSharedPointer& existingDeclaration : programRoot->declarations ) {
 				if( existingDeclaration == nullptr ) {
 					continue;
 				}
-				if( existingDeclaration->kind == ast::Node::Kind::ClassDeclaration ) {
-					existingClassNames.insert( static_cast<const ast::nodes::ClassDeclaration&>( *existingDeclaration ).name );
-				}
-				else if( existingDeclaration->kind == ast::Node::Kind::StructDeclaration ) {
-					existingClassNames.insert( static_cast<const ast::nodes::StructDeclaration&>( *existingDeclaration ).name );
-				}
-				else if( existingDeclaration->kind == ast::Node::Kind::ConstantDeclaration ) {
+				if( existingDeclaration->kind == ast::Node::Kind::ConstantDeclaration ) {
 					existingConstantNames.insert( static_cast<const ast::nodes::ConstantDeclaration&>( *existingDeclaration ).name );
 				}
-				else if( existingDeclaration->kind == ast::Node::Kind::EnumDeclaration ) {
-					existingEnumNames.insert( static_cast<const ast::nodes::EnumDeclaration&>( *existingDeclaration ).name );
+				else if( isAppendedTypeDeclarationKind( existingDeclaration->kind ) ) {
+					std::string typeName = typeDeclarationMergeName( existingDeclaration );
+					std::string sourceFileName = ( existingDeclaration->source != nullptr )
+						? existingDeclaration->source->filename : std::string();
+					existingTypeMergeKeys.insert(
+						declarationMergeIdentityKey( existingDeclaration->kind, sourceFileName, typeName )
+					);
 				}
 			}
 			for( std::pair<const std::string, ModuleInfo>& moduleEntry : this->modules ) {
@@ -1543,18 +1703,15 @@ namespace uranite::compiler {
 					if( moduleDeclaration == nullptr ) {
 						continue;
 					}
-					if( moduleDeclaration->kind == ast::Node::Kind::ClassDeclaration ) {
-						std::string className = static_cast<ast::nodes::ClassDeclaration&>( *moduleDeclaration ).name;
-						if( existingClassNames.count( className ) == 0 ) {
+					if( isAppendedTypeDeclarationKind( moduleDeclaration->kind ) ) {
+						std::string typeName = typeDeclarationMergeName( moduleDeclaration );
+						std::string sourceFileName = ( moduleDeclaration->source != nullptr )
+							? moduleDeclaration->source->filename : std::string();
+						std::string typeIdentityKey = declarationMergeIdentityKey(
+							moduleDeclaration->kind, sourceFileName, typeName
+						);
+						if( existingTypeMergeKeys.insert( typeIdentityKey ).second ) {
 							programRoot->declarations.push_back( moduleDeclaration );
-							existingClassNames.insert( className );
-						}
-					}
-					else if( moduleDeclaration->kind == ast::Node::Kind::StructDeclaration ) {
-						std::string structName = static_cast<ast::nodes::StructDeclaration&>( *moduleDeclaration ).name;
-						if( existingClassNames.count( structName ) == 0 ) {
-							programRoot->declarations.push_back( moduleDeclaration );
-							existingClassNames.insert( structName );
 						}
 					}
 					else if( moduleDeclaration->kind == ast::Node::Kind::ConstantDeclaration ) {
@@ -1562,13 +1719,6 @@ namespace uranite::compiler {
 						if( existingConstantNames.count( constantName ) == 0 ) {
 							programRoot->declarations.push_back( moduleDeclaration );
 							existingConstantNames.insert( constantName );
-						}
-					}
-					else if( moduleDeclaration->kind == ast::Node::Kind::EnumDeclaration ) {
-						std::string enumName = static_cast<ast::nodes::EnumDeclaration&>( *moduleDeclaration ).name;
-						if( existingEnumNames.count( enumName ) == 0 ) {
-							programRoot->declarations.push_back( moduleDeclaration );
-							existingEnumNames.insert( enumName );
 						}
 					}
 				}
