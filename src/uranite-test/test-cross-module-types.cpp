@@ -233,9 +233,11 @@ class CrossModuleTypesTest : public ::testing::Test {
 			if( program == nullptr ) {
 				return nullptr;
 			}
-			std::unique_ptr<uranite::semantic::Analyzer> analyzer =
-				std::make_unique<uranite::semantic::Analyzer>( this->diagnostic );
-			analyzer->analyze( *program );
+			std::unique_ptr<uranite::semantic::Analyzer> analyzer = std::make_unique<uranite::semantic::Analyzer>( this->diagnostic );
+			bool analysisSucceeded = analyzer->analyze( *program );
+			if( analysisSucceeded == false ) {
+				return nullptr;
+			}
 			return analyzer;
 		}
 
@@ -277,7 +279,17 @@ class CrossModuleTypesTest : public ::testing::Test {
 				result.output += buffer;
 			}
 			int rawStatus = pclose( pipe );
-			result.status = WEXITSTATUS( rawStatus );
+			// A signal death (SIGSEGV/SIGABRT) must never be reported through WEXITSTATUS,
+			// which can read as 0 and turn a compiler crash into a false-green test.
+			if( rawStatus == -1 ) {
+				result.status = -1;
+			}
+			else if( WIFEXITED( rawStatus ) == false ) {
+				result.status = 128 + WTERMSIG( rawStatus );
+			}
+			else {
+				result.status = WEXITSTATUS( rawStatus );
+			}
 			return result;
 		}
 
@@ -380,7 +392,10 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 		"    public function A( self ) -> Void:\n"
 		"        self.state = State.Ready\n"
 		"    public function report( self ) -> Void:\n"
-		"        putsln( self.state.name )\n"
+		"        if self.state == State.Ready:\n"
+		"            putsln( \"Ready\" )\n"
+		"        else:\n"
+		"            putsln( \"Busy\" )\n"
 		"\n"
 		"public class B:\n"
 		"    public enum State:\n"
@@ -390,7 +405,10 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 		"    public function B( self ) -> Void:\n"
 		"        self.state = State.Open\n"
 		"    public function report( self ) -> Void:\n"
-		"        putsln( self.state.name )\n"
+		"        if self.state == State.Open:\n"
+		"            putsln( \"Open\" )\n"
+		"        else:\n"
+		"            putsln( \"Closed\" )\n"
 		"\n"
 		"public function main() -> I32:\n"
 		"    A a = new A()\n"
@@ -401,12 +419,29 @@ TEST_F( CrossModuleTypesTest, NestedSameNameEnumsCompileEndToEnd ) {
 	);
 	CommandResult compiled = this->compile( "nested-e2e.urn" );
 	EXPECT_EQ( compiled.status, 0 ) << compiled.output;
+
+	// A binary that compiles but crashes or prints the wrong variant names is still a failure:
+	// execute it and assert both sibling nested enums report their own first variant.
+	const std::string binaryPath = this->temporary + "/out-nested-e2e.urn.bin";
+	CommandResult executed = this->runCommand( binaryPath + " 2>&1" );
+	EXPECT_EQ( executed.status, 0 ) << "binary output:\n" << executed.output;
+	EXPECT_NE( executed.output.find( "Ready" ), std::string::npos )
+		<< "expected A.State.Ready in output:\n" << executed.output;
+	EXPECT_NE( executed.output.find( "Open" ), std::string::npos )
+		<< "expected B.State.Open in output:\n" << executed.output;
 }
 
 /**
  * @test GenericInstantiationsAreNotMerged
- * @brief `Box<I64>` and `Box<Bool>` remain distinct monomorphized types and are never
+ * @brief `Box<I64>` and `Box<Boolean>` remain distinct monomorphized types and are never
  *        collapsed into the base generic declaration by declaration collection.
+ *
+ * The bare unit-test registry names the core primitives with their internal spelling
+ * (`IntegerType(64, true)` -> `i64`, the bool singleton -> `bool`); production loads the
+ * stdlib `I64`/`Boolean` wrapper classes and renders the source spelling. The expected mono
+ * names are therefore derived from the registry-resolved argument type names instead of
+ * hardcoding one layer's spelling. `Bool` is intentionally NOT used: it is not a Uranite type
+ * and is covered by `BoolTypeNameIsNotARegisteredType`.
  */
 TEST_F( CrossModuleTypesTest, GenericInstantiationsAreNotMerged ) {
 	const std::string source =
@@ -419,8 +454,8 @@ TEST_F( CrossModuleTypesTest, GenericInstantiationsAreNotMerged ) {
 		"\n"
 		"public function useBoxes() -> I64:\n"
 		"    Box<I64> intBox = new Box<I64>( 42 )\n"
-		"    Box<Bool> boolBox = new Box<Bool>( True )\n"
-		"    if boolBox.item:\n"
+		"    Box<Boolean> booleanBox = new Box<Boolean>( True )\n"
+		"    if booleanBox.item:\n"
 		"        return intBox.item\n"
 		"    return 0\n";
 
@@ -431,6 +466,15 @@ TEST_F( CrossModuleTypesTest, GenericInstantiationsAreNotMerged ) {
 	ASSERT_NE( baseBox, nullptr );
 	EXPECT_EQ( baseBox->name, "Box" );
 	EXPECT_EQ( baseBox->kind, uranite::semantic::Type::Kind::Class );
+
+	// Resolve the same primitive identities the monomorphizer uses so the expected strings are
+	// exact regardless of whether a registry stores the source or internal primitive spelling.
+	uranite::semantic::TypeSharedPointer i64Argument = analyzer->types().lookupType( "I64" );
+	uranite::semantic::TypeSharedPointer booleanArgument = analyzer->types().lookupType( "Boolean" );
+	ASSERT_NE( i64Argument, nullptr );
+	ASSERT_NE( booleanArgument, nullptr );
+	const std::string expectedIntegerMonomorphName = "Box<" + i64Argument->name + ">";
+	const std::string expectedBooleanMonomorphName = "Box<" + booleanArgument->name + ">";
 
 	std::vector<uranite::semantic::TypeSharedPointer> monomorphized;
 	std::unordered_set<uranite::semantic::Type*> seen;
@@ -446,9 +490,12 @@ TEST_F( CrossModuleTypesTest, GenericInstantiationsAreNotMerged ) {
 			monomorphized.push_back( candidate );
 		}
 	}
-	ASSERT_GE( monomorphized.size(), 2u );
+	ASSERT_EQ( monomorphized.size(), 2u );
 	EXPECT_NE( monomorphized[0].get(), monomorphized[1].get() );
+	std::unordered_set<std::string> monomorphizedNames;
 	for( const uranite::semantic::TypeSharedPointer& mono : monomorphized ) {
+		ASSERT_NE( mono, nullptr );
+		monomorphizedNames.insert( mono->name );
 		EXPECT_NE( mono.get(), baseBox.get() );
 		std::shared_ptr<uranite::semantic::ClassType> monoClass =
 			std::static_pointer_cast<uranite::semantic::ClassType>( mono );
@@ -456,6 +503,45 @@ TEST_F( CrossModuleTypesTest, GenericInstantiationsAreNotMerged ) {
 			std::static_pointer_cast<uranite::semantic::ClassType>( baseBox );
 		EXPECT_EQ( monoClass->astDeclaration, baseClass->astDeclaration );
 	}
+	// Exact monomorphized identities: the two type arguments must not be collapsed or renamed.
+	EXPECT_EQ( monomorphizedNames.size(), 2u );
+	EXPECT_TRUE( monomorphizedNames.count( expectedIntegerMonomorphName ) == 1 )
+		<< "missing " << expectedIntegerMonomorphName << "; names: " << ::testing::PrintToString( monomorphizedNames );
+	EXPECT_TRUE( monomorphizedNames.count( expectedBooleanMonomorphName ) == 1 )
+		<< "missing " << expectedBooleanMonomorphName << "; names: " << ::testing::PrintToString( monomorphizedNames );
+}
+
+/**
+ * @test BoolTypeNameIsNotARegisteredType
+ * @brief `Bool` is deliberately not a Uranite type name. The boolean type is `Boolean`
+ *        (stdlib wrapper) / the `bool` primitive, so typo/spelling `Bool` must produce an
+ *        unknown-type diagnostic and must never be silently aliased by tests or the compiler.
+ */
+TEST_F( CrossModuleTypesTest, BoolTypeNameIsNotARegisteredType ) {
+	const std::string source =
+		"package typoguard\n"
+		"\n"
+		"public class Holder:\n"
+		"    public Bool flag\n";
+
+	uranite::ast::nodes::ProgramSharedPointer program = this->parseProgram( source, "bool-typo.urn" );
+	ASSERT_NE( program, nullptr );
+	uranite::semantic::Analyzer analyzer( this->diagnostic );
+
+	// No bare-registry primitive alias exists for `Bool` before or after analysis.
+	EXPECT_EQ( analyzer.types().lookupType( "Bool" ), nullptr );
+	EXPECT_FALSE( analyzer.analyze( *program ) );
+	EXPECT_EQ( analyzer.types().lookupType( "Bool" ), nullptr );
+
+	bool hasUnknownBoolDiagnostic = false;
+	for( const uranite::diagnostic::Diagnostic& diagnosticEntry : this->diagnostic.diagnostics() ) {
+		if( diagnosticEntry.messages.find( "unknown type" ) != std::string::npos &&
+			diagnosticEntry.messages.find( "\"Bool\"" ) != std::string::npos ) {
+			hasUnknownBoolDiagnostic = true;
+		}
+	}
+	EXPECT_TRUE( hasUnknownBoolDiagnostic )
+		<< "expected an `unknown type \"Bool\"` diagnostic for the unsupported Bool spelling";
 }
 
 /**
@@ -683,4 +769,235 @@ TEST_F( CrossModuleTypesTest, DriverImportedFieldResolvesToOriginModule ) {
 	ASSERT_NE( phaseField->type, nullptr );
 	EXPECT_EQ( phaseField->type->qualified, "phaseb.Phase" );
 	EXPECT_EQ( phaseField->type.get(), phaseB.get() );
+}
+
+/**
+ * @test ForeignBarePlaceholderDoesNotShadowLocalType
+ * @brief A declaration-less foreign compound placeholder in the global bare slot must not be
+ *        returned by resolveTypeName when the active file declares the same short name.
+ */
+TEST_F( CrossModuleTypesTest, ForeignBarePlaceholderDoesNotShadowLocalType ) {
+	const std::string source =
+		"package localpkg\n"
+		"public enum TaskState:\n"
+		"    unit LocalA\n"
+		"    unit LocalB\n";
+
+	uranite::ast::nodes::ProgramSharedPointer program = this->parseProgram( source, "local.urn" );
+	ASSERT_NE( program, nullptr );
+	uranite::semantic::Analyzer analyzer( this->diagnostic );
+	EXPECT_TRUE( analyzer.analyzeModuleRegistration( *program ) );
+
+	// Foreign forward/descriptor placeholder: no AST, non-empty foreign package, but a bare
+	// (constructor-default) qualified name. This is the shape that used to take the fast path.
+	std::shared_ptr<uranite::semantic::EnumType> foreign =
+		std::make_shared<uranite::semantic::EnumType>( "TaskState" );
+	foreign->package = "foreignpkg";
+	foreign->qualified = "TaskState";
+	analyzer.types().registerType( "TaskState", foreign );
+
+	uranite::semantic::TypeSharedPointer resolved =
+		analyzer.resolveTypeByNameInFile( "TaskState", "local.urn" );
+	ASSERT_NE( resolved, nullptr );
+	EXPECT_NE( resolved.get(), foreign.get() );
+	EXPECT_EQ( resolved->qualified, "localpkg.TaskState" );
+	EXPECT_EQ( enumVariantNames( resolved ), ( std::vector<std::string>{ "LocalA", "LocalB" } ) );
+}
+
+/**
+ * @test ForeignBarePlaceholderIsNotAdoptedByLocalDeclaration
+ * @brief A bare-qualified placeholder owned by another package is rejected by the qualified
+ *        identity check and is never mutated into the local declaration's identity.
+ */
+TEST_F( CrossModuleTypesTest, ForeignBarePlaceholderIsNotAdoptedByLocalDeclaration ) {
+	const std::string source =
+		"package localpkg\n"
+		"public enum TaskState:\n"
+		"    unit LocalA\n"
+		"    unit LocalB\n";
+
+	uranite::ast::nodes::ProgramSharedPointer program = this->parseProgram( source, "local.urn" );
+	ASSERT_NE( program, nullptr );
+	uranite::semantic::Analyzer analyzer( this->diagnostic );
+
+	std::shared_ptr<uranite::semantic::EnumType> foreign =
+		std::make_shared<uranite::semantic::EnumType>( "TaskState" );
+	foreign->package = "foreignpkg";
+	foreign->qualified = "TaskState";
+	analyzer.types().registerType( "TaskState", foreign );
+
+	EXPECT_TRUE( analyzer.analyzeModuleRegistration( *program ) );
+
+	std::shared_ptr<uranite::semantic::EnumType> localEnum =
+		std::dynamic_pointer_cast<uranite::semantic::EnumType>( analyzer.types().lookupType( "localpkg.TaskState" ) );
+	ASSERT_NE( localEnum, nullptr );
+	EXPECT_NE( localEnum.get(), foreign.get() );
+	EXPECT_NE( localEnum->astDeclaration, nullptr );
+	EXPECT_EQ( enumVariantNames( localEnum ), ( std::vector<std::string>{ "LocalA", "LocalB" } ) );
+
+	// The foreign placeholder keeps its own package/qualified identity instead of being adopted.
+	EXPECT_EQ( foreign->package, "foreignpkg" );
+	EXPECT_EQ( foreign->qualified, "TaskState" );
+}
+
+/**
+ * @test TopLevelAndNestedStateStayIsolated
+ * @brief A top-level `State` and a nested `Outer.State` keep distinct qualified identities and
+ *        the bare global slot resolves to the top-level declaration outside the enclosing class.
+ */
+TEST_F( CrossModuleTypesTest, TopLevelAndNestedStateStayIsolated ) {
+	const std::string source =
+		"package iso\n"
+		"public enum State:\n"
+		"    unit Global\n"
+		"public class Outer:\n"
+		"    public enum State:\n"
+		"        unit Inner\n"
+		"    public State inner\n"
+		"    public function Outer( self ) -> Void:\n"
+		"        self.inner = State.Inner\n"
+		"public function useGlobal() -> State:\n"
+		"    return State.Global\n";
+
+	uranite::ast::nodes::ProgramSharedPointer program = this->parseProgram( source, "iso.urn" );
+	ASSERT_NE( program, nullptr );
+	uranite::semantic::Analyzer analyzer( this->diagnostic );
+	EXPECT_TRUE( analyzer.analyze( *program ) );
+
+	std::shared_ptr<uranite::semantic::EnumType> globalState =
+		std::dynamic_pointer_cast<uranite::semantic::EnumType>( analyzer.types().lookupType( "iso.State" ) );
+	std::shared_ptr<uranite::semantic::EnumType> nestedState =
+		std::dynamic_pointer_cast<uranite::semantic::EnumType>( analyzer.types().lookupType( "iso.Outer.State" ) );
+	ASSERT_NE( globalState, nullptr );
+	ASSERT_NE( nestedState, nullptr );
+	EXPECT_NE( globalState.get(), nestedState.get() );
+	EXPECT_EQ( enumVariantNames( globalState ), ( std::vector<std::string>{ "Global" } ) );
+	EXPECT_EQ( enumVariantNames( nestedState ), ( std::vector<std::string>{ "Inner" } ) );
+
+	// Outside Outer the bare name resolves to the top-level State, never the nested one.
+	uranite::semantic::TypeSharedPointer bare = analyzer.resolveTypeByNameInFile( "State", "iso.urn" );
+	ASSERT_NE( bare, nullptr );
+	EXPECT_EQ( bare->qualified, "iso.State" );
+}
+
+/**
+ * @test NestedStateOutsideOuterIsRejectedNotForeign
+ * @brief A bare nested type name used outside its enclosing class is an undefined identifier even
+ *        when an unrelated module's global same-named type occupies the registry slot.
+ */
+TEST_F( CrossModuleTypesTest, NestedStateOutsideOuterIsRejectedNotForeign ) {
+	const std::string source =
+		"package nestedguard\n"
+		"public class Outer:\n"
+		"    public enum State:\n"
+		"        unit Ready\n"
+		"    public State state\n"
+		"    public function Outer( self ) -> Void:\n"
+		"        self.state = State.Ready\n"
+		"public function outside() -> I64:\n"
+		"    State selected = State.Ready\n"
+		"    return 0\n";
+
+	uranite::ast::nodes::ProgramSharedPointer program = this->parseProgram( source, "nested-guard.urn" );
+	ASSERT_NE( program, nullptr );
+	uranite::semantic::Analyzer analyzer( this->diagnostic );
+
+	// Unrelated module's global State in the bare slot (declaration-less placeholder shape).
+	std::shared_ptr<uranite::semantic::EnumType> foreignGlobalState =
+		std::make_shared<uranite::semantic::EnumType>( "State" );
+	foreignGlobalState->package = "otherpkg";
+	foreignGlobalState->qualified = "otherpkg.State";
+	analyzer.types().registerType( "State", foreignGlobalState );
+
+	// Mirror the driver's module-flat set: top-level names only; the nested `State` is absent.
+	uranite::semantic::ModuleImportScope fileScope;
+	fileScope.identifiers.insert( "Outer" );
+	fileScope.identifiers.insert( "outside" );
+	std::unordered_map<std::string, uranite::semantic::ModuleImportScope> scopes;
+	scopes["nested-guard.urn"] = fileScope;
+	analyzer.setModuleImportScopes( scopes );
+
+	EXPECT_FALSE( analyzer.analyze( *program ) );
+	bool hasUndefinedState = false;
+	for( const uranite::diagnostic::Diagnostic& diagnosticEntry : this->diagnostic.diagnostics() ) {
+		if( diagnosticEntry.messages.find( "State" ) != std::string::npos &&
+			diagnosticEntry.messages.find( "undefined" ) != std::string::npos ) {
+			hasUndefinedState = true;
+		}
+	}
+	EXPECT_TRUE( hasUndefinedState ) << "expected an undefined-identifier diagnostic for bare State outside Outer";
+}
+
+/**
+ * @test DependencyImportScopeResolvesViaCanonicalPath
+ * @brief A dependency loaded through a symlinked modules path records distinct source and
+ *        canonical spellings, and cross-module imported field types still resolve while the
+ *        dependency registration scopes are keyed under both spellings.
+ */
+TEST_F( CrossModuleTypesTest, DependencyImportScopeResolvesViaCanonicalPath ) {
+	const std::string modulesReal = this->temporary + "/canonmods";
+	const std::string packageDirectory = modulesReal + "/canondep";
+	std::filesystem::create_directories( packageDirectory );
+
+	const std::string baseModulePath = packageDirectory + "/base.urn";
+	const std::string middleModulePath = packageDirectory + "/mid.urn";
+	{
+		std::ofstream baseFile( baseModulePath );
+		baseFile <<
+			"package canondep.base\n"
+			"public enum BaseState:\n"
+			"    unit BaseReady\n";
+	}
+	{
+		std::ofstream middleFile( middleModulePath );
+		middleFile <<
+			"package canondep.mid\n"
+			"from canondep.base import BaseState\n"
+			"public class MidHolder:\n"
+			"    public BaseState state\n"
+			"    public function MidHolder( self ) -> Void:\n"
+			"        self.state = BaseState.BaseReady\n";
+	}
+
+	// Symlink alias that canonicalizes to the real modules directory, forcing sourceFile (the
+	// symlink spelling) to differ from ModuleInfo.canonicalPath.
+	const std::string modulesLink = this->temporary + "/canonlink";
+	std::error_code linkErrorCode;
+	std::filesystem::create_directory_symlink( modulesReal, modulesLink, linkErrorCode );
+	ASSERT_FALSE( linkErrorCode ) << "could not create modules symlink: " << linkErrorCode.message();
+
+	uranite::compiler::Options options;
+	options.output.source = this->temporary + "/canon-main.urn";
+	options.modulesPath = modulesLink;
+	// Non-stdlib qualnames are resolved through the include-path search (not modulesPath), so
+	// point it at the symlinked modules root to exercise the source/canonical spelling split.
+	options.includePaths.push_back( modulesLink );
+	options.maximumErrorCount = 200;
+	uranite::compiler::Driver driver( options );
+	uranite::ast::nodes::ProgramSharedPointer target = this->parseProgram( "package canonroot\n", "canon-main.urn" );
+	ASSERT_NE( target, nullptr );
+
+	const std::string linkedMiddlePath = modulesLink + "/canondep/mid.urn";
+	EXPECT_TRUE( driver.loadModule( linkedMiddlePath, *target ) );
+
+	bool sawDistinctCanonicalSpelling = false;
+	for( const std::pair<const std::string, uranite::compiler::ModuleInfo>& moduleEntry : driver.getModules() ) {
+		const uranite::compiler::ModuleInfo& moduleInfo = moduleEntry.second;
+		if( moduleInfo.canonicalPath.find( "canondep/base.urn" ) != std::string::npos &&
+			moduleInfo.sourceFile.find( "canonlink" ) != std::string::npos &&
+			moduleInfo.sourceFile != moduleInfo.canonicalPath ) {
+			sawDistinctCanonicalSpelling = true;
+		}
+	}
+	EXPECT_TRUE( sawDistinctCanonicalSpelling ) << "dependency should retain distinct symlink source and canonical paths";
+
+	const std::unordered_map<std::string, uranite::semantic::TypeSharedPointer>& types =
+		driver.accumulatedModuleTypes();
+	std::shared_ptr<uranite::semantic::ClassType> middleHolder =
+		std::dynamic_pointer_cast<uranite::semantic::ClassType>( lookupAccumulatedType( types, "canondep.mid.MidHolder" ) );
+	ASSERT_NE( middleHolder, nullptr );
+	const uranite::semantic::FieldInfo* stateField = findClassField( middleHolder, "state" );
+	ASSERT_NE( stateField, nullptr );
+	ASSERT_NE( stateField->type, nullptr );
+	EXPECT_EQ( stateField->type->qualified, "canondep.base.BaseState" );
 }
