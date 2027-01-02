@@ -1,0 +1,792 @@
+
+#
+# @author hxAri (hxari)
+# @create 2026-05-11 00:00
+# @update 2027-01-02 19:18
+# @github https://github.com/uranite-lang/uranite/blob/prod/stdlibs/framework/colorize/colorize.urn
+#
+# Uranite Copyright (c) 2025 - hxAri <hxari@proton.me>
+# Uranite License under GNU General Public License v3
+#
+# Provides the colorize function for automatically highlighting structured text
+# with ANSI terminal colors. The function recognizes numbers, definitions,
+# symbols, brackets, booleans, common type names, links, versions, author
+# names, comments, and quoted strings while preserving existing ANSI escape
+# sequences already present in the input.
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# any later version.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+
+package uranite.framework.colorize.colorize
+
+from uranite.collection.array-list import ArrayList
+from uranite.functions.builtin import length, substring
+from uranite.language import Boolean, I32, I64, Int, String, Void
+from uranite.regexp.match import Match
+from uranite.regexp.regexp import RegExp
+from uranite.string.builder import StringBuilder
+
+public class ColorizeRule:
+
+    """
+    Describes one syntax-highlighting rule used by the colorize function.
+
+    A rule matches a named capture group from the combined highlighting
+    pattern and applies either a static ANSI color format or a custom
+    handler that returns an already-colorized token. A rule can also
+    request rematching of selected rule names inside its matched token.
+    """
+
+    public String name
+    """Named capture group name for this rule."""
+
+    public String pattern
+    """Regular expression source for this rule's capture group."""
+
+    public String format
+    """ANSI format prefix/suffix template applied as color + token + escape."""
+
+    public Boolean hasHandler
+    """Whether this rule uses a custom token handler."""
+
+    public Boolean hasRematch
+    """Whether this rule rematches selected rules inside its matched token."""
+
+    public ArrayList<String> rematchs = []
+    """Rule names to rematch inside the matched token when rematch is enabled."""
+
+    public function ColorizeRule( self, String name, String pattern, String format ) -> Void:
+
+        """
+        Create a rule that uses static color formatting.
+
+        Parameters:
+            name (String):
+                Named capture group name.
+            pattern (String):
+                Regular expression source.
+            format (String):
+                ANSI color format applied to matched text.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.name = name
+        self.pattern = pattern
+        self.format = format
+        self.hasHandler = False
+        self.hasRematch = False
+        self.rematchs = []
+
+    public function ColorizeRule( self, String name, String pattern, String format, Boolean hasHandler ) -> Void:
+
+        """
+        Create a rule with an explicit handler flag.
+
+        Parameters:
+            name (String):
+                Named capture group name.
+            pattern (String):
+                Regular expression source.
+            format (String):
+                ANSI color format applied to matched text.
+            hasHandler (Boolean):
+                True when matched text should be transformed by a handler.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.name = name
+        self.pattern = pattern
+        self.format = format
+        self.hasHandler = hasHandler
+        self.hasRematch = False
+        self.rematchs = []
+
+    public function ColorizeRule( self, String name, String pattern, String format, Boolean hasHandler, ArrayList<String> rematchs ) -> Void:
+
+        """
+        Create a rule with handler and rematch configuration.
+
+        Parameters:
+            name (String):
+                Named capture group name.
+            pattern (String):
+                Regular expression source.
+            format (String):
+                ANSI color format applied to matched text.
+            hasHandler (Boolean):
+                True when matched text should be transformed by a handler.
+            rematchs (ArrayList<String>):
+                Rule names to rematch inside the matched token.
+
+        Complexity:
+            Time: O(1)
+            Space: O(1)
+        """
+
+        self.name = name
+        self.pattern = pattern
+        self.format = format
+        self.hasHandler = hasHandler
+        self.hasRematch = rematchs.length > 0
+        self.rematchs = rematchs
+
+private function isAnsiEscapeStart( String text, I64 index, I64 textLength ) -> Boolean:
+
+    """
+    Check whether the byte at index starts an ANSI CSI escape sequence.
+
+    Parameters:
+        text (String):
+            Input text.
+        index (I64):
+            Byte index to inspect.
+        textLength (I64):
+            Length of the input text.
+
+    Returns:
+        Boolean:
+            True when index points to ESC '['.
+
+    Complexity:
+        Time: O(1)
+        Space: O(1)
+    """
+
+    if index < 0 or index + 1 >= textLength:
+        return False
+    return substring( text, index, index + 1 ) == "\x1b" and substring( text, index + 1, index + 2 ) == "["
+
+private function readAnsiEscape( String text, I64 index, I64 textLength ) -> String:
+
+    """
+    Read one ANSI CSI escape sequence starting at index.
+
+    Parameters:
+        text (String):
+            Input text containing the escape sequence.
+        index (I64):
+            Byte index of the ESC character.
+        textLength (I64):
+            Length of the input text.
+
+    Returns:
+        String:
+            The ANSI escape sequence, or an empty string when malformed.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    I64 cursor = index
+    if isAnsiEscapeStart( text, cursor, textLength ) == False:
+        return ""
+    I64 endIndex = cursor + 2
+    while endIndex < textLength:
+        String current = substring( text, endIndex, endIndex + 1 )
+        if current == "m":
+            return substring( text, cursor, endIndex + 1 )
+        endIndex = endIndex + 1
+    return ""
+
+private function replaceByPattern( String input, String pattern, String replacement, String activeEscape ) -> String:
+
+    """
+    Replace regex matches in a token while preserving the active ANSI color.
+
+    Parameters:
+        input (String):
+            Token text to transform.
+        pattern (String):
+            Regular expression pattern to replace.
+        replacement (String):
+            ANSI color to apply to each matched fragment.
+        activeEscape (String):
+            ANSI color restored after each matched fragment.
+
+    Returns:
+        String:
+            Transformed token text.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    RegExp regex = new RegExp( pattern )
+    StringBuilder builder = new StringBuilder()
+    I64 searchIndex = 0
+    I64 inputLength = length( input )
+    while searchIndex <= inputLength:
+        Match matched = regex.findFrom( input, searchIndex )
+        if matched.matched == False:
+            builder.append( substring( input, searchIndex, inputLength ) )
+            return builder.toString()
+        if matched.end <= matched.start:
+            builder.append( substring( input, searchIndex, inputLength ) )
+            return builder.toString()
+        builder.append( substring( input, searchIndex, matched.start ) )
+        builder.append( replacement )
+        builder.append( matched.group() )
+        builder.append( activeEscape )
+        searchIndex = matched.end
+    return builder.toString()
+
+private function colorizeDefinedToken( String token, String activeEscape ) -> String:
+
+    """
+    Colorize a definition token by highlighting separators.
+
+    Parameters:
+        token (String):
+            Matched definition token.
+        activeEscape (String):
+            ANSI color restored after separator highlighting.
+
+    Returns:
+        String:
+            Colorized definition token content.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    return replaceByPattern( token, "(\\.|\\-){1,}", "\x1b[1;38;2;137;221;255m", "\x1b[1;38;2;125;207;255m" )
+
+private function colorizeLinkedToken( String token, String activeEscape ) -> String:
+
+    """
+    Colorize a URL token by highlighting punctuation characters.
+
+    Parameters:
+        token (String):
+            Matched URL token.
+        activeEscape (String):
+            ANSI color restored after punctuation highlighting.
+
+    Returns:
+        String:
+            Colorized URL token content.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    return replaceByPattern( token, "(\\\\|\\:|\\*|-|\\+|/|&|%|=|\\;|,|\\.|\\?|\\!|\\||<|>|\\~){1,}", "\x1b[1;38;2;137;221;255m", "\x1b[1;38;2;115;218;202m" )
+
+private function colorizeVersionToken( String token, String activeEscape ) -> String:
+
+    """
+    Colorize a version token by highlighting numeric segments.
+
+    Parameters:
+        token (String):
+            Matched version token.
+        activeEscape (String):
+            ANSI color restored after numeric highlighting.
+
+    Returns:
+        String:
+            Colorized version token content.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    return replaceByPattern( token, "([\\d\\.]+)", "\x1b[1;38;2;255;158;100m", "\x1b[1;38;2;158;206;106m" )
+
+private function colorizeStringToken( String token, String activeEscape ) -> String:
+
+    """
+    Colorize a quoted string token by highlighting escape sequences.
+
+    Parameters:
+        token (String):
+            Matched quoted string token.
+        activeEscape (String):
+            ANSI color restored after escape highlighting.
+
+    Returns:
+        String:
+            Colorized quoted string content.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    return replaceByPattern( token, "(\\\\\"|\\\\'|\\\\`|\\\\r|\\\\t|\\\\n|\\\\s)", "\x1b[1;38;2;255;158;100m", "\x1b[1;38;2;158;206;106m" )
+
+private function applyRuleHandler( String ruleName, String token, String activeEscape ) -> String:
+
+    """
+    Apply a rule-specific token transformer.
+
+    Parameters:
+        ruleName (String):
+            Rule name selecting the handler.
+        token (String):
+            Matched token text.
+        activeEscape (String):
+            Active ANSI escape sequence.
+
+    Returns:
+        String:
+            Transformed token content.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    if ruleName == "define":
+        return colorizeDefinedToken( token, activeEscape )
+    if ruleName == "linked":
+        return colorizeLinkedToken( token, activeEscape )
+    if ruleName == "version":
+        return colorizeVersionToken( token, activeEscape )
+    if ruleName == "string":
+        return colorizeStringToken( token, activeEscape )
+    return token
+
+private function buildCombinedPattern( ArrayList<ColorizeRule> rules ) -> String:
+
+    """
+    Build the combined alternation pattern for all colorize rules.
+
+    Parameters:
+        rules (ArrayList<ColorizeRule>):
+            Ordered rules to combine.
+
+    Returns:
+        String:
+            A single alternation regex matching any configured token.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    StringBuilder builder = new StringBuilder()
+    builder.append( "(?:" )
+    for Int ruleIndex = 0; ruleIndex < rules.length; ruleIndex++:
+        if ruleIndex > 0:
+            builder.append( "|" )
+        builder.append( rules.get( ruleIndex ).pattern )
+    builder.append( ")" )
+    return builder.toString()
+
+private function findMatchedRuleIndex( Match matched, ArrayList<ColorizeRule> rules ) -> I32:
+
+    """
+    Find the rule index whose named capture group participated in a match.
+
+    Parameters:
+        matched (Match):
+            Regex match containing capture slots.
+        rules (ArrayList<ColorizeRule>):
+            Ordered rules corresponding to capture groups.
+
+    Returns:
+        I32:
+            Matching rule index, or -1 when no rule group matched.
+
+    Complexity:
+        Time: O(n)
+        Space: O(1)
+    """
+
+    I64 groupIndex = 1
+    while groupIndex <= matched.groupCount() and groupIndex <= rules.length:
+        ?String captured = matched.group( groupIndex )
+        if captured != None:
+            return groupIndex - 1
+        groupIndex = groupIndex + 1
+    return -1
+
+private function formatColorizedToken( String format, String tokenContent, String activeEscape ) -> String:
+
+    """
+    Format a colorized token using the rule's color template.
+
+    Parameters:
+        format (String):
+            Template containing two `{}` placeholders.
+        tokenContent (String):
+            Token content to insert.
+        activeEscape (String):
+            Escape sequence restored after the token.
+
+    Returns:
+        String:
+            Formatted token string.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    StringBuilder builder = new StringBuilder()
+    I64 formatLength = length( format )
+    I64 cursor = 0
+    I32 placeholderIndex = 0
+    while cursor < formatLength:
+        if cursor + 1 < formatLength and substring( format, cursor, cursor + 1 ) == "{" and substring( format, cursor + 1, cursor + 2 ) == "}":
+            if placeholderIndex == 0:
+                builder.append( tokenContent )
+            else:
+                builder.append( activeEscape )
+            placeholderIndex = placeholderIndex + 1
+            cursor = cursor + 2
+        else:
+            builder.append( substring( format, cursor, cursor + 1 ) )
+            cursor = cursor + 1
+    return builder.toString()
+
+private function selectRulesByNames( ArrayList<ColorizeRule> rules, ArrayList<String> ruleNames ) -> ArrayList<ColorizeRule>:
+
+    """
+    Select rules whose names are present in the provided name list.
+
+    Parameters:
+        rules (ArrayList<ColorizeRule>):
+            Available rules to search.
+        ruleNames (ArrayList<String>):
+            Rule names to select, in selection order.
+
+    Returns:
+        ArrayList<ColorizeRule>:
+            Selected rules in the requested name order.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(k)
+    """
+
+    ArrayList<ColorizeRule> selectedRules = new ArrayList<ColorizeRule>()
+    for Int nameIndex = 0; nameIndex < ruleNames.length; nameIndex++:
+        String ruleName = ruleNames.get( nameIndex )
+        for Int ruleIndex = 0; ruleIndex < rules.length; ruleIndex++:
+            ColorizeRule candidate = rules.get( ruleIndex )
+            if candidate.name == ruleName:
+                selectedRules.add( candidate )
+                break
+    return selectedRules
+
+private function colorizeTokenWithRematch( String token, String activeEscape, ColorizeRule rule, ArrayList<ColorizeRule> allRules ) -> String:
+
+    """
+    Colorize a matched token and optionally rematch selected rules inside it.
+
+    The token is first rendered in the rule's color. When rematching is
+    enabled, selected rules are applied to the token content using the
+    rule's own color as the base active escape.
+
+    Parameters:
+        token (String):
+            Matched token text.
+        activeEscape (String):
+            Active ANSI escape to restore after the token.
+        rule (ColorizeRule):
+            Rule that matched the token.
+        allRules (ArrayList<ColorizeRule>):
+            Full rule list used to resolve rematch rule names.
+
+    Returns:
+        String:
+            Colorized token output.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    String tokenContent = token
+    if rule.hasHandler:
+        tokenContent = applyRuleHandler( rule.name, token, activeEscape )
+    if rule.hasRematch == False:
+        return formatColorizedToken( rule.format, tokenContent, activeEscape )
+    ArrayList<ColorizeRule> rematchRules = selectRulesByNames( allRules, rule.rematchs )
+    if rematchRules.length == 0:
+        return formatColorizedToken( rule.format, tokenContent, activeEscape )
+    String ruleActiveEscape = formatColorizedToken( rule.format, "", "" )
+    if length( ruleActiveEscape ) == 0:
+        ruleActiveEscape = activeEscape
+    RegExp rematchPattern = new RegExp( buildCombinedPattern( rematchRules ), "s" )
+    StringBuilder builder = new StringBuilder()
+    I64 searchIndex = 0
+    I64 tokenLength = length( tokenContent )
+    while searchIndex <= tokenLength:
+        Match matched = rematchPattern.findFrom( tokenContent, searchIndex )
+        if matched.matched == False:
+            builder.append( ruleActiveEscape )
+            builder.append( substring( tokenContent, searchIndex, tokenLength ) )
+            builder.append( activeEscape )
+            return builder.toString()
+        if matched.end <= matched.start:
+            builder.append( ruleActiveEscape )
+            builder.append( substring( tokenContent, searchIndex, tokenLength ) )
+            builder.append( activeEscape )
+            return builder.toString()
+        I32 rematchRuleIndex = findMatchedRuleIndex( matched, rematchRules )
+        String matchedToken = matched.group()
+        builder.append( ruleActiveEscape )
+        builder.append( substring( tokenContent, searchIndex, matched.start ) )
+        if rematchRuleIndex >= 0:
+            ColorizeRule rematchRule = rematchRules.get( rematchRuleIndex )
+            String rematchContent = matchedToken
+            if rematchRule.hasHandler:
+                rematchContent = applyRuleHandler( rematchRule.name, matchedToken, ruleActiveEscape )
+            builder.append( formatColorizedToken( rematchRule.format, rematchContent, ruleActiveEscape ) )
+        else:
+            builder.append( matchedToken )
+        searchIndex = matched.end
+    builder.append( activeEscape )
+    return builder.toString()
+
+private function colorizeSegment( String segment, String activeEscape, RegExp combinedPattern, ArrayList<ColorizeRule> rules ) -> String:
+
+    """
+    Colorize a plain text segment while preserving the active ANSI escape.
+
+    Parameters:
+        segment (String):
+            Plain text segment without ANSI escape prefixes.
+        activeEscape (String):
+            ANSI escape active before this segment.
+        combinedPattern (RegExp):
+            Compiled combined token pattern.
+        rules (ArrayList<ColorizeRule>):
+            Ordered highlighting rules.
+
+    Returns:
+        String:
+            Colorized segment content.
+
+    Complexity:
+        Time: O(n * m)
+        Space: O(n)
+    """
+
+    StringBuilder builder = new StringBuilder()
+    I64 searchIndex = 0
+    I64 segmentLength = length( segment )
+    while searchIndex <= segmentLength:
+        Match matched = combinedPattern.findFrom( segment, searchIndex )
+        if matched.matched == False:
+            builder.append( activeEscape )
+            builder.append( substring( segment, searchIndex, segmentLength ) )
+            return builder.toString()
+        if matched.end <= matched.start:
+            builder.append( activeEscape )
+            builder.append( substring( segment, searchIndex, segmentLength ) )
+            return builder.toString()
+        I32 ruleIndex = findMatchedRuleIndex( matched, rules )
+        String token = matched.group()
+        builder.append( activeEscape )
+        builder.append( substring( segment, searchIndex, matched.start ) )
+        if ruleIndex >= 0:
+            ColorizeRule rule = rules.get( ruleIndex )
+            builder.append( colorizeTokenWithRematch( token, activeEscape, rule, rules ) )
+        else:
+            builder.append( token )
+        searchIndex = matched.end
+    if searchIndex == 0 and segmentLength == 0:
+        builder.append( activeEscape )
+    return builder.toString()
+
+private function replaceTabsWithSpaces( String text ) -> String:
+
+    """
+    Replace tab characters with four spaces.
+
+    Parameters:
+        text (String):
+            Input text that may contain tab characters.
+
+    Returns:
+        String:
+            Text with every tab character replaced by four spaces.
+
+    Complexity:
+        Time: O(n)
+        Space: O(n)
+    """
+
+    StringBuilder builder = new StringBuilder()
+    I64 textLength = length( text )
+    I64 index = 0
+    while index < textLength:
+        String current = substring( text, index, index + 1 )
+        if current == "\t":
+            builder.append( "    " )
+        else:
+            builder.append( current )
+        index = index + 1
+    return builder.toString()
+
+public function colorize( String text, ?String base = None ) -> String:
+
+    """
+    Automatically colorize structured text using ANSI terminal escape codes.
+
+    The function preserves existing ANSI CSI escape sequences from the input,
+    applies a base color to plain text, and highlights recognized tokens such
+    as numbers, definitions, symbols, brackets, booleans, common type names,
+    links, versions, author names, comments, and quoted strings. Tab
+    characters in the input are expanded to four spaces.
+
+    Parameters:
+        text (String):
+            Input text to colorize.
+        base (?String):
+            Base ANSI escape sequence used for plain text. When `None`, the
+            default reset sequence is used.
+
+    Returns:
+        String:
+            Colorized text with ANSI escape sequences.
+
+    Complexity:
+        Time: O(n * m) where n is input length and m is token matching cost.
+        Space: O(n)
+    """
+
+    String normalizedText = replaceTabsWithSpaces( text )
+    String baseEscape = "\x1b[0m"
+    if base != None:
+        baseEscape = base
+    ArrayList<ColorizeRule> rules = [
+        new ColorizeRule(
+            name="number",
+            pattern="(?<number>\\b(?:\\d+)\\b)",
+            format="\x1b[1;38;2;255;158;100m{}{}"
+        ),
+        new ColorizeRule(
+            name="define",
+            pattern="(?<define>(?:@|\\$)[a-zA-Z0-9_\\-\\.]+)",
+            format="\x1b[1;38;2;125;207;255m{}{}",
+            hasHandler=True
+        ),
+        new ColorizeRule(
+            name="symbol",
+            pattern="(?<symbol>\\\\|\\:|\\*|-|\\+|/|&|%|=|\\;|,|\\.|\\?|\\!|\\||<|>|\\~){1,}",
+            format="\x1b[1;38;2;137;221;255m{}{}"
+        ),
+        new ColorizeRule(
+            name="bracket",
+            pattern="(?<bracket>\\{|\\}|\\[|\\]|\\(|\\)){1,}",
+            format="\x1b[1;38;2;169;177;214m{}{}"
+        ),
+        new ColorizeRule(
+            name="boolean",
+            pattern="(?<boolean>\\b(?:False|True|None)\\b)",
+            format="\x1b[1;38;2;255;158;100m{}{}"
+        ),
+        new ColorizeRule(
+            name="keyword",
+            pattern="(?<keyword>\\b(?:abstract|addressof|and|as|asm|async|await|backed|break|case|class|const|continue|defer|delete|else|elif|enum|except|export|extends|extern|False|final|finally|for|from|function|if|implements|import|in|instanceof|interface|is|lambda|match|move|mut|naked|native|new|None|not|or|override|own|package|parent|pass|private|property|protect|public|raise|raises|[rR]eadonly|reference|return|self|static|struct|subclassof|switch|trait|True|try|type|unit|unsafe|use|virtual|volatile|where|while|yield)\\b)",
+            format="\x1b[1;38;2;187;154;247m{}{}"
+        ),
+        new ColorizeRule(
+            name="extern",
+            pattern="(?<extern>\\b(?:__uranite_release_traceback_of|calloc|clock|exit|free|malloc|memcpy|memset|printf|putchar|puts|realloc|snprintf|sqrt|strcat|strcmp|strlen|uraniteAtomicAdd|uraniteAtomicCompareExchange|uraniteAtomicLoad|uraniteAtomicStore|uraniteAtomicSub|uraniteCondVarBroadcast|uraniteCondVarCreate|uraniteCondVarDestroy|uraniteCondVarSignal|uraniteCondVarTimedWait|uraniteCondVarWait|uraniteMutexCreate|uraniteMutexDestroy|uraniteMutexLock|uraniteMutexTryLock|uraniteMutexUnlock|uranitePipeCloseRead|uranitePipeCloseWrite|uranitePipeCreate|uranitePipeDestroy|uranitePipeRead|uranitePipeReadFd|uranitePipeWrite|uranitePipeWriteFd|uraniteProcessExec|uraniteProcessFree|uraniteProcessIsRunning|uraniteProcessKill|uraniteProcessPid|uraniteProcessResultFree|uraniteProcessRun|uraniteProcessSpawn|uraniteProcessWait|uraniteRWLockCreate|uraniteRWLockDestroy|uraniteRWLockReadLock|uraniteRWLockUnlock|uraniteRWLockWriteLock|uraniteSemaphoreAcquire|uraniteSemaphoreCreate|uraniteSemaphoreDestroy|uraniteSemaphoreRelease|uraniteSemaphoreTryAcquire|uraniteSharedMemoryClose|uraniteSharedMemoryCreate|uraniteSharedMemoryOpen|uraniteSharedMemoryPtr|uraniteSharedMemorySize|uraniteSharedMemoryUnlink|uraniteThreadCreate|uraniteThreadDestroy|uraniteThreadDetach|uraniteThreadId|uraniteThreadJoin|uraniteThreadSleep|uranite_dlclose|uranite_dlerror|uranite_dlopen|uranite_dlsym|uranite_ffi_get_errno|uranite_ffi_is_valid_handle|uranite_ffi_set_errno)\\b)",
+            format="\x1b[1;38;2;247;118;142m{}{}"
+        ),
+        new ColorizeRule(
+            name="typing",
+            pattern="(?<typing>\\b(?:Boolean|Byte|Callable|Char|Double|F32|F64|Float|I16|I32|I64|I8|Int|Integer|Long|NoneType|Object|String|U16|U32|U64|U8|UInt|Void)\\b)",
+            format="\x1b[1;38;2;42;195;222m{}{}"
+        ),
+        new ColorizeRule(
+            name="object",
+            pattern="(?<object>\\b(?:Addable|AddressInUseError|AddressSpace|AesCipher|AesContext|AllocationError|Application|Args|ArpTable|ArrayList|ArrayListIterator|AssertionError|AsyncChannel|AsyncRuntimeError|AtomicBoolean|AtomicI64|AuthMiddleware|BacktrackingVm|BackwardBitReader|BadRequestError|Barrier|Base64Error|Base64State|BigInt|BinaryBuffer|BinaryReader|BinaryWriter|BitReader|BitWriter|BlockReason|BodyParser|BrokenPipeError|BtFrame|BufferCache|BufferEntry|BufferOverflowError|BufferedChannel|BufferedReader|BufferedWriter|BytecodeCompiler|BytecodeInstruction|CMYK|CPU|CString|CStringError|Capability|CapabilityFlag|CapacityError|ChannelError|ChannelInner|CharClassData|ClockError|Collection|Color|ColorDatabase|ColorNameEntry|ColorPalette|ColorizeRule|Comparable|CompiledProgram|CompressionError|CondVar|Config|ConnectionError|ConnectionRefusedError|ConnectionResetError|ConsoleHandler|Controller|ConversionError|Coroutine|CoroutineError|CoroutineFuture|CoroutineScheduler|CorsMiddleware|Crc32State|Crc32cState|Csprng|DateParseError|DateTime|DateTimeError|DecodedText|DeflateError|DerElement|DevRandom|DevUrandom|DirectoryEntry|DirectoryIterator|DirectoryNotEmptyError|Dividable|DmaChannel|DmaDescriptor|DmaDirection|DnsResolver|Driver|DriverDescriptor|DriverRegistry|DriverState|Droper|Duration|DynamicLibrary|EntryType|Equatable|EthernetFrame|Event|EventLog|ExceptionHandler|Ext4FileSystem|Ext4Inode|Ext4Superblock|FFIError|Fat32DirEntry|Fat32FileSystem|Fat32Info|Fiber|FiberError|FiberScheduler|FiberState|File|FileDescriptor|FileDescriptorTable|FileExistsError|FileHandler|FileNotFoundError|FileSystem|FileSystemType|FileType|Filter|Float|ForeignSymbol|ForwardBitReader|Frame|FseEncoder|Future|FutureBase|FutureError|FutureState|GateType|Gdt|GdtEntry|GdtPointer|Generator|GzipError|HSL|HSV|HTTPError|HandleEntry|HandleTable|HashMap|HashMapIterator|HashSet|HashSetIterator|Hashable|HostAddress|HttpConnectionError|HttpError|HttpHeaders|HttpParseError|HttpRequest|HttpResponse|HttpTimeoutError|HuffmanState|HuffmanTable|IOError|Idt|IdtEntry|IdtPointer|ImmutableMapping|ImmutableSequence|IndexError|Indexable|InputStream|Interceptor|InterruptTable|InterruptVector|InvalidDateError|InvalidUrlError|Invokeable|IoRequestQueue|Ipv4Header|IrqEntry|IsADirectoryError|Iterable|Iterator|JoinHandle|KernelHeap|KernelLogHandler|KernelLogLevel|KernelMutex|KernelObject|KeyError|KeyState|KeyStore|KeyType|KeyboardInterruptError|Kwargs|KwargsIterator|LibraryLoadError|LineIterator|LogFormatter|LogLevel|Logger|LoggerMiddleware|LoggingError|LookupError|Lz4Error|Map|Match|Message|Middleware|Modulable|MountEntry|MountTable|Multipliable|MutableMapping|MutableSequence|MutableSet|Mutex|MutexGuard|NativeScheduler|Negatable|NetworkStack|NotADirectoryError|NotImplementedError|OSError|ObjectOps|ObjectType|Offset|Once|OutputStream|PageTable|PageTableEntry|Pair|PanicContext|PanicHandler|PanicReason|ParallelPool|PatternParser|PciBus|PciDevice|PemBlock|PerfCounters|PermissionError|PhysicalMemoryManager|PikeVm|Pipe|PipeError|PoolHandle|PoolTask|Port|PowerManager|Process|ProcessCancellationError|ProcessCommunicationError|ProcessCrashedError|ProcessCreationError|ProcessError|ProcessFuture|ProcessFutureBase|ProcessFutureState|ProcessHandle|ProcessIdentity|ProcessPool|ProcessPoolError|ProcessPoolExecutor|ProcessPoolHandle|ProcessPoolTask|ProcessRuntime|ProcessSubmitter0|ProcessSubmitter1|ProcessSubmitter2|ProcessSubmitter3|ProcessTimeoutError|RGB|ReadGuard|ReadWriteLock|Receiver|RegExp|RegExpError|RegExpMatchIterator|RegexAstNode|RegexRuntimeError|RegexSyntaxError|Registers|RepeatOffsets|Request|RequestError|RequestStatus|RequestType|Response|Route|RouteNotFoundError|Router|RoutingTable|RsaPublicKey|RwLock|Scheduler|SchedulerError|ScopedProcess|ScopedThread|SecureKeyStore|SecureRandom|Semaphore|Sender|Sequence|SequenceTables|Server|Session|Set|Sha256|Sha512|Shared|SharedMemoryRegistry|SharedRegion|SimpleCoroutine|SimpleFuture|SimpleTask|SlabAllocator|SlabCache|SnappyError|SocketError|SocketTable|Sortable|Spinlock|SpinlockIrq|StateError|StaticFiles|StringBuilder|StringReader|StringWriter|Stringable|StyledConsoleHandler|Subprocess|SubprocessError|SubprocessResult|Subtractable|SymbolNotFoundError|SyscallDispatch|SyscallError|SyscallNumber|SyscallResult|SystemClock|Task|TaskError|TaskState|TaskSubmitter0|TaskSubmitter1|TaskSubmitter2|TaskSubmitter3|TcpConnectionTable|TcpHeader|TcpListener|TcpSocket|TcpState|Test|TestCase|Thread|ThreadCancellationError|ThreadChannelError|ThreadConfig|ThreadError|ThreadPoisonError|ThreadPool|ThreadPoolExecutor|ThreadRuntime|ThreadTimeoutError|Throwable|TimeoutError|Timer|TimerEntry|TimerWheel|Timezone|TimezoneError|TlsSocket|TooManyRedirectsError|Traversable|Tuple|TupleIterator|TypeError|UdpBindTable|UdpHeader|UraniteFileSystem|UraniteFsInode|UraniteFsSuperblock|Url|VNode|VNodeCache|VNodeType|ValueError|VmThread|WebError|WriteGuard|ZstdBitWriter|ZstdError)\\b)",
+            format="\x1b[1;38;2;224;175;104m{}{}"
+        ),
+        new ColorizeRule(
+            name="function",
+            pattern="(?<function>(?:[a-zA-Z0-9_\\-\\.]+)(?=\\())",
+            format="\x1b[1;38;2;122;162;247m{}{}"
+        ),
+        new ColorizeRule(
+            name="linked",
+            pattern="(?<linked>\\bhttps?://[^\\s]+)",
+            format="\x1b[1;38;2;115;218;202m\x1b[4m{}{}",
+            hasHandler=True
+        ),
+        new ColorizeRule(
+            name="version",
+            pattern="(?<version>\\b[vV][\\d\\.]+\\b)",
+            format="\x1b[1;38;2;158;206;106m{}{}",
+            hasHandler=True
+        ),
+        new ColorizeRule(
+            name="author",
+            pattern="(?<author>\\b(?:hx[aA]ri)\\b)",
+            format="\x1b[1;38;2;122;162;247m{}{}"
+        ),
+        new ColorizeRule(
+            name="comment",
+            pattern="(?<comment>\\#[^\\n]*)",
+            format="\x1b[1;38;2;86;95;137m{}{}",
+            hasHandler=False,
+            rematchs=[ 
+                "define", 
+                "linked", 
+                "author", 
+                "version" 
+            ] 
+        ),
+        new ColorizeRule(
+            name="string",
+            pattern="(?<string>(?<!\\\\)(\\\"\\\"\\\".*?(?<!\\\\)\\\"\\\"\\\"|'''.*?(?<!\\\\)'''|\\\".*?(?<!\\\\)\\\"|'.*?(?<!\\\\)'|`.*?(?<!\\\\)`))",
+            format="\x1b[1;38;2;158;206;106m{}{}",
+            hasHandler=True
+        )
+    ]
+    RegExp combinedPattern = new RegExp( buildCombinedPattern( rules ), "s" )
+    StringBuilder result = new StringBuilder()
+    I64 textLength = length( normalizedText )
+    I64 cursor = 0
+    String activeEscape = baseEscape
+    while cursor < textLength:
+        if isAnsiEscapeStart( normalizedText, cursor, textLength ):
+            StringBuilder escapeBuilder = new StringBuilder()
+            while cursor < textLength and isAnsiEscapeStart( normalizedText, cursor, textLength ):
+                String escapeSequence = readAnsiEscape( normalizedText, cursor, textLength )
+                if length( escapeSequence ) == 0:
+                    break
+                escapeBuilder.append( escapeSequence )
+                activeEscape = escapeSequence
+                cursor = cursor + length( escapeSequence )
+            String escapeText = escapeBuilder.toString()
+            if length( escapeText ) > 0:
+                result.append( escapeText )
+                continue
+        I64 segmentStart = cursor
+        while cursor < textLength and isAnsiEscapeStart( normalizedText, cursor, textLength ) == False:
+            cursor = cursor + 1
+        String segment = substring( normalizedText, segmentStart, cursor )
+        if length( segment ) > 0:
+            result.append( colorizeSegment( segment, activeEscape, combinedPattern, rules ) )
+    return result.toString()
+
+export {
+    ColorizeRule,
+    colorize
+}
